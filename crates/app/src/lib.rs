@@ -1,4 +1,5 @@
 pub mod clock;
+pub mod inbox;
 pub mod levels;
 pub mod preview;
 pub mod room;

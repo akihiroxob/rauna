@@ -1,3 +1,5 @@
+mod inbox_client;
+mod messages;
 mod room;
 mod settings;
 mod ui;
@@ -52,14 +54,36 @@ enum MainScene {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+    let arguments: Vec<_> = std::env::args().skip(1).collect();
+    let demo = arguments.as_slice() == ["--demo"];
+    let mut scene = match arguments.as_slice() {
         [] => MainScene::Room(room::Preview::new()?),
+        [flag] if flag == "--demo" || flag == "--awake" => MainScene::Room(room::Preview::new()?),
         [flag] if flag == "--model" => MainScene::Model(Renderer::milna_home()?),
         [flag] if flag == "--fox" => MainScene::Model(Renderer::new(&FOX.0)?),
-        _ => return Err("Usage: rauna-simulator [--model | --fox]".into()),
+        _ => return Err("Usage: rauna-simulator [--demo | --awake | --model | --fox]".into()),
     };
     let mut window = Window::new("Rauna Simulator", WIDTH, HEIGHT, WindowOptions::default())?;
     window.set_target_fps(30);
+    if (demo || arguments.as_slice() == ["--awake"])
+        && let MainScene::Room(room) = &mut scene
+    {
+        room.start_present(&mut window);
+    }
+    let mut sync = if demo {
+        None
+    } else {
+        inbox_client::Client::from_env()?.map(inbox_client::Sync::new)
+    };
+    let mut inbox = if demo {
+        messages::demo()
+    } else {
+        Default::default()
+    };
+    let mut messages = messages::View::default();
+    let mut sync_online = demo;
+    let mut previous_online = false;
+    let mut lid_was_closed = false;
 
     let mut screen = vec![0; WIDTH * HEIGHT];
     let mut dimmed = vec![0; WIDTH * HEIGHT];
@@ -94,6 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let wall_time = if let MainScene::Room(room) = &mut scene {
             let time = room.update(&mut window);
             if room.lid_closed() {
+                lid_was_closed = true;
                 navigation.handle(rauna_app::ui::PointerEvent::Cancel);
                 mouse = ui::MouseInput::default();
                 dimmed.fill(0);
@@ -105,7 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             SystemTime::now()
         };
 
-        mouse.update(&window, &mut navigation);
+        let click = mouse.update(&window, &mut navigation);
         let request = navigation.wifi().request();
         if let Some(id) = request {
             let (current_id, since) = *scan.get_or_insert((id, now));
@@ -143,6 +168,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let wifi = navigation.wifi();
         let current = navigation.screen();
+        let show_messages = current == Screen::Messages;
+        let messages_opened = show_messages && previous_screen != Screen::Messages;
+        let refresh = std::mem::take(&mut lid_was_closed)
+            || messages_opened
+            || (wifi.enabled() && !previous_wifi);
+        let update = sync
+            .as_mut()
+            .and_then(|sync| sync.tick(&mut inbox, wifi.enabled(), refresh, show_messages));
+        if let Some(online) = update {
+            sync_online = online;
+        }
+        let online = sync_online && wifi.enabled();
+        if messages_opened {
+            messages.reset();
+        }
+        let inbox_input = show_messages
+            && previous_screen == Screen::Messages
+            && messages.input(&window, click, &mut inbox);
         if current == Screen::Clock && window.is_key_pressed(Key::B, KeyRepeat::No) {
             battery_index = (battery_index + 1) % battery_levels.len();
         }
@@ -179,6 +222,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     draw_frame(renderer, &mut screen, dt_ms)?;
                 }
             }
+            if inbox.has_unread() {
+                messages::envelope(&mut screen);
+            }
+        } else if show_messages {
+            if messages_opened || inbox_input || update == Some(true) || online != previous_online {
+                messages.draw(&mut screen, &mut inbox, online)?;
+            }
         } else if current != previous_screen
             || levels != previous_levels
             || wifi.revision() != wifi_revision
@@ -194,6 +244,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         previous_screen = current;
         previous_clock = clock;
         previous_levels = levels;
+        previous_online = online;
 
         let brightness = u32::from(levels.get(Level::Brightness));
         if brightness == 100 {

@@ -28,6 +28,12 @@ impl Preview {
         })
     }
 
+    pub fn start_present(&mut self, window: &mut Window) {
+        let (_, timestamp, time) = SCENARIOS[0];
+        self.fixed_time = Some(UNIX_EPOCH + Duration::from_secs(timestamp));
+        window.set_title(&format!("Rauna Simulator · {time} JST"));
+    }
+
     pub fn update(&mut self, window: &mut Window) -> SystemTime {
         for (key, timestamp, time) in SCENARIOS {
             if window.is_key_pressed(key, KeyRepeat::No) {

@@ -10,10 +10,11 @@ use crate::rgb565_to_rgb888;
 #[derive(Default)]
 pub struct MouseInput {
     was_pressed: bool,
+    start: Option<Point>,
 }
 
 impl MouseInput {
-    pub fn update(&mut self, window: &Window, nav: &mut Navigation) {
+    pub fn update(&mut self, window: &Window, nav: &mut Navigation) -> Option<Point> {
         let pressed = window.get_mouse_down(MouseButton::Left);
         let previous = std::mem::replace(&mut self.was_pressed, pressed);
         let point = window.get_mouse_pos(MouseMode::Pass).map(|(x, y)| Point {
@@ -21,13 +22,36 @@ impl MouseInput {
             y: y.floor() as i32,
         });
         match (previous, pressed, point) {
-            (false, true, Some(point)) => nav.handle(PointerEvent::Down(point)),
-            (true, true, Some(point)) => nav.handle(PointerEvent::Move(point)),
-            (true, false, Some(point)) => nav.handle(PointerEvent::Up(point)),
-            (_, _, None) => nav.handle(PointerEvent::Cancel),
+            (false, true, Some(point)) => {
+                self.start = Some(point);
+                nav.handle(PointerEvent::Down(point));
+            }
+            (true, true, Some(point)) => {
+                if self.start.is_some_and(|start| !near(start, point)) {
+                    self.start = None;
+                }
+                nav.handle(PointerEvent::Move(point));
+            }
+            (true, false, Some(point)) => {
+                nav.handle(PointerEvent::Up(point));
+                return self
+                    .start
+                    .take()
+                    .filter(|start| near(*start, point))
+                    .map(|_| point);
+            }
+            (_, _, None) => {
+                self.start = None;
+                nav.handle(PointerEvent::Cancel);
+            }
             (false, false, _) => {}
         }
+        None
     }
+}
+
+fn near(a: Point, b: Point) -> bool {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y)) <= 12
 }
 
 pub fn draw_preview(
@@ -43,8 +67,8 @@ pub fn draw_clock(face: Face, pixels: &mut [u32]) -> Result<(), &'static str> {
     copy_preview(&rauna_app::preview::decode_clock(face)?, pixels)
 }
 
-fn copy_preview(rgb565: &[u8], pixels: &mut [u32]) -> Result<(), &'static str> {
-    if pixels.len() != WIDTH * HEIGHT {
+pub fn copy_preview(rgb565: &[u8], pixels: &mut [u32]) -> Result<(), &'static str> {
+    if pixels.len() != WIDTH * HEIGHT || rgb565.len() != pixels.len() * 2 {
         return Err("Invalid window buffer dimensions");
     }
     for (pixel, &bytes) in pixels.iter_mut().zip(rgb565.as_chunks::<2>().0) {

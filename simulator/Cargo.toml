@@ -7,3 +7,9 @@ edition = "2024"
 rauna-app = { path = "../crates/app" }
 minifb = "0.29"
 rauna-renderer = { path = "../crates/renderer" }
+serde = { version = "1", features = ["derive"] }
+ureq = { version = "3.5", features = ["json"] }
+miniz_oxide = "0.8"
+
+[build-dependencies]
+cc = "1"

@@ -116,6 +116,7 @@ try writePreview("clock", svg: """
 """)
 try writePreview("settings", svg: rootScreen(title: "設定", content: settings))
 try writePreview("messages", svg: rootScreen(title: "メッセージ", content: messages))
+try writePreview("messages_inbox", svg: rootScreen(title: "メッセージ", content: ""))
 for name in ["brightness", "volume", "device_info"] {
     try writePreview(name, svg: enlargeBack(try readSvg(name)))
 }
