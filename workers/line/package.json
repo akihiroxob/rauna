@@ -1,0 +1,21 @@
+{
+  "name": "rauna-line",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=browser --format=esm --outfile=.build/worker.mjs",
+    "test": "npm run build && node --test",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "dev": "wrangler dev --local"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261210.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261208.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.173.1"
+  },
+  "dependencies": {
+    "hono": "5.0.1"
+  }
+}

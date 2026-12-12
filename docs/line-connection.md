@@ -1,0 +1,76 @@
+# LINE メッセージの受信
+
+Rauna の LINE Worker は、公式アカウントに届く個別トークのテキストを D1 に保存し、端末が取得できるようにする。今の実装はローカルの Worker と D1 で試せる。LINE 公式アカウントとの疎通、Mac と ESP32-S3 のメッセージ画面への取り込み、端末からの送信は今後の作業。
+
+## ディレクトリ構成
+
+```text
+workers/line/
+├── migrations/         D1 のテーブル定義
+├── src/
+│   ├── index.ts        Worker の入口
+│   ├── domain/         受信・取消・端末に渡す変更の型
+│   ├── application/    端末認証と同期の処理、保存先のインターフェース
+│   ├── infrastructure/ D1 の読み書き
+│   └── http/           Hono のルートと LINE Webhook の署名検証
+└── test/               Worker と D1 を一緒に動かすテスト
+```
+
+受信データを LINE の形式から変換する処理は HTTP 層に置く。アプリケーション層は Hono や D1 の型に依存せず、保存と検索は D1 の実装に任せる。送信取消の記録と元の本文の消去は同じ D1 バッチで行う。[Hono](https://hono.dev/)・[D1 のバッチ処理](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)
+
+## Mac で確認する
+
+Node.js 22.19 以上を使い、リポジトリのルートで実行する。テストは架空のチャネルと連絡先を使い、ローカルの D1 をテストごとに作る。LINE や Cloudflare のアカウントは不要。
+
+```sh
+npm --prefix workers/line ci
+npm --prefix workers/line test
+```
+
+ローカルにデータを残して試す場合は、`workers/line/.dev.vars` に開発用の値を設定する。テストの実行だけなら、このファイルは不要。
+
+```dotenv
+LINE_CHANNEL_SECRET=local-channel-secret
+LINE_DESTINATION=UlocalBot
+```
+
+```sh
+npm --prefix workers/line run db:local
+npm --prefix workers/line run dev
+```
+
+Webhook の空イベントはチャネルの疎通確認に使える。アプリを起動した状態で次のコマンドを実行すると、開発用のシークレットで署名した空イベントを送信し、HTTP 200 を返す。[LINE の署名検証](https://developers.line.biz/ja/docs/messaging-api/verify-webhook-signature/)
+
+```sh
+node --input-type=module <<'JS'
+import { createHmac } from 'node:crypto';
+
+const body = JSON.stringify({ destination: 'UlocalBot', events: [] });
+const signature = createHmac('sha256', 'local-channel-secret').update(body).digest('base64');
+const response = await fetch('http://127.0.0.1:8787/webhooks/line', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'x-line-signature': signature },
+  body,
+});
+console.log(response.status);
+if (response.status !== 200) process.exitCode = 1;
+JS
+```
+
+## 端末向け API
+
+| API | 内容 |
+| --- | --- |
+| `POST /webhooks/line` | 受け取った本文で署名を検証し、チャネルの宛先を照合する。登録した連絡先の個別テキストと送信取消を処理する。 |
+| `GET /v1/contacts` | 端末に登録した有効な連絡先の内部 ID と表示名を返す。 |
+| `GET /v1/sync?after=0&limit=50` | 端末に届いた受信と送信取消を連番順に返す。 |
+
+端末向けの2つの API には `Authorization: Bearer <token>` が必要。トークンはランダムな32バイトをパディングなしの Base64URL にした文字列を使う。D1 にはトークン文字列の SHA-256 を保存する。応答に LINE のユーザー ID は含めない。
+
+Webhook 1回あたりの上限は128 KiB と50イベント。上限を超えるリクエストには HTTP 413 を返す。D1 に保存できなかったときは HTTP 503 を返す。
+
+同期の `after` は最後に保存した変更の連番。初回は `0` を使う。`limit` は1〜50件で、既定値は50件。取得結果を端末に保存してから `next_cursor` を記録し、`has_more` が真の間は次のページを取りに行く。`message.deleted` を受け取ったら、同じ `message_id` の本文を端末の保存領域から消す。取消が先に届いたときは、後から届いた元の本文を保存しない。[LINE の Webhook イベント](https://developers.line.biz/ja/reference/messaging-api/#webhook-event-objects)
+
+## LINE 公式アカウントとの接続に必要な設定
+
+公開する Worker には実際の D1 を割り当て、チャネルシークレットを Worker のシークレットとして設定する。Webhook の `destination` に対応するボットのユーザー ID を `LINE_DESTINATION` に設定する。端末と連絡先は管理者が D1 の `devices` と `contacts` に登録する。受信を始める段階ではチャネルアクセストークンは不要。[LINE Developers の設定手順](https://developers.line.biz/ja/docs/messaging-api/getting-started/)
