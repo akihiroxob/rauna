@@ -1054,6 +1054,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "miniz_oxide",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

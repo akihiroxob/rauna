@@ -22,6 +22,10 @@ impl Display {
     }
 
     pub fn draw_preview_rows(&mut self, data: &[u8], rows: Range<usize>) {
+        self.draw_room_rows(data, rows, false);
+    }
+
+    pub fn draw_room_rows(&mut self, data: &[u8], rows: Range<usize>, unread: bool) {
         let mut tile = vec![0; WIDTH * TILE_ROWS];
         let region = &data[rows.start * WIDTH * 2..rows.end * WIDTH * 2];
         let region_start = rows.start;
@@ -31,7 +35,19 @@ impl Display {
             for (pixel, &raw) in pixels.iter_mut().zip(bytes.as_chunks::<2>().0) {
                 *pixel = u16::from_le_bytes(raw);
             }
-            self.draw_rows(region_start + index * TILE_ROWS, rows, pixels);
+            let top = region_start + index * TILE_ROWS;
+            if unread {
+                for y in top..top + rows {
+                    if rauna_app::inbox::bitmap::ENVELOPE_ROWS.contains(&y) {
+                        for x in 18..50 {
+                            if let Some(color) = rauna_app::inbox::bitmap::envelope_pixel(x, y) {
+                                pixels[(y - top) * WIDTH + x] = color;
+                            }
+                        }
+                    }
+                }
+            }
+            self.draw_rows(top, rows, pixels);
         }
     }
 

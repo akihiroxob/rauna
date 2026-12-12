@@ -19,7 +19,20 @@ ESPFLASH_PORT=/dev/cu.usbmodem101 cargo run --locked --release
 
 メイン画面で上端から下へスワイプすると時計、下端から上へスワイプすると設定、左端から右へスワイプするとメッセージが開く。逆向きのスワイプは反対側の端から始めるとメイン画面に戻る。設定の項目をタップすると詳細が開き、左端中央の矢印をタップすると設定に戻る。
 
-シリアルモニターでは初期化時に `Touch initialized`、画面を切り替えたときに `Screen: Settings` などを確認できる。メッセージは固定のプレビューを表示する。
+シリアルモニターでは初期化時に `Touch initialized`、画面を切り替えたときに `Screen: Settings` などを確認できる。
+
+## メッセージを読む
+
+未読があると部屋の左端に金色の封筒が出る。左端から右へスワイプし、連絡先をタップすると本文が開いて既読になる。長い本文は画面下の矢印でページを送る。同じ連絡先の次のメッセージも矢印で開ける。左上の矢印で連絡先一覧へ戻る。本文にはひらがな、カタカナ、JIS X 0208 の漢字などを表示できる。絵文字など収録していない文字は `□` で表示する。
+
+LINE を設定する前は `inbox-demo` 付きのファームウェアで試せる。ミルナが在室する部屋と架空のメッセージが表示される。デモ中は Worker へのメッセージ同期を行わない。
+
+```sh
+cd firmware
+ESPFLASH_PORT=/dev/cu.usbmodem101 cargo run --locked --release --features inbox-demo
+```
+
+通常版は Wi-Fi に接続し、SNTP で時刻が合ってから HTTPS で取得する。サーバー証明書は ESP-IDF の CA バンドルで検証する。履歴は新しい12件を起動中のメモリに保持する。[Worker と端末トークンの設定](line-connection.md#esp32-s3-の接続設定)・[ESP-IDF の HTTP クライアント](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/protocols/esp_http_client.html)
 
 ## 明るさと音量
 

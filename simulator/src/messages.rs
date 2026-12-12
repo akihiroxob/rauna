@@ -1,5 +1,5 @@
 use minifb::{Key, KeyRepeat, Window};
-use rauna_app::inbox::{Change, Contact, Inbox, Message};
+use rauna_app::inbox::{Inbox, Message};
 use rauna_app::ui::Point;
 use rauna_renderer::{HEIGHT, WIDTH};
 
@@ -21,10 +21,11 @@ pub struct View {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+    use rauna_app::inbox::{Change, demo_inbox};
 
     #[test]
     fn viewing_a_message_and_receiving_an_unsend_updates_unread_and_pixels() {
-        let mut inbox = demo();
+        let mut inbox = demo_inbox();
         let mut pixels = vec![0; WIDTH * HEIGHT];
         let mut view = View::default();
         view.draw(&mut pixels, &mut inbox, true).unwrap();
@@ -259,36 +260,6 @@ fn message_position(messages: &[&Message], id: Option<&str>) -> usize {
         .iter()
         .position(|message| Some(message.id.as_str()) == id)
         .unwrap_or(0)
-}
-
-pub fn demo() -> Inbox {
-    let mut inbox = Inbox::default();
-    let contacts = [("demo-mama", "ママ"), ("demo-papa", "パパ")].map(|(id, name)| Contact {
-        id: id.into(),
-        name: name.into(),
-    });
-    let changes = [
-        ("1", "demo-mama", "帰りにパンを買っていくね。"),
-        (
-            "2",
-            "demo-mama",
-            "おかえり！元気だった？\nおやつは台所にあるよ。",
-        ),
-        ("3", "demo-papa", "土曜日に公園へ行こうね。"),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (id, contact_id, text))| {
-        Change::Created(Message {
-            id: id.into(),
-            contact_id: contact_id.into(),
-            text: text.into(),
-            occurred_at_ms: i as i64,
-        })
-    })
-    .collect();
-    inbox.apply(contacts.into(), changes, 3);
-    inbox
 }
 
 pub fn envelope(pixels: &mut [u32]) {

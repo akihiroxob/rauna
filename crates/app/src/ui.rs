@@ -62,6 +62,7 @@ pub struct Navigation {
     levels: Levels,
     committed_levels: Levels,
     wifi: Wifi,
+    message_tap: Option<Point>,
 }
 
 struct Gesture {
@@ -120,6 +121,10 @@ impl Navigation {
         self.screen
     }
 
+    pub fn take_message_tap(&mut self) -> Option<Point> {
+        self.message_tap.take()
+    }
+
     pub fn handle(&mut self, event: PointerEvent) {
         match event {
             PointerEvent::Down(start) => {
@@ -173,6 +178,9 @@ impl Navigation {
                     });
                     if let Some(next) = next {
                         self.screen = next;
+                        self.message_tap = None;
+                    } else if self.screen == Screen::Messages && is_tap {
+                        self.message_tap = Some(end);
                     }
                 }
             }

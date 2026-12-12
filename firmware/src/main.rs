@@ -1,11 +1,15 @@
 mod battery;
 mod display;
+mod inbox_client;
+#[cfg(feature = "inbox-provision")]
+mod inbox_provision;
 mod settings;
 mod touch;
 mod wifi;
 
 use display::Display;
 use rauna_app::clock::Face;
+use rauna_app::inbox::{Inbox, bitmap};
 use rauna_app::levels::Level;
 use rauna_app::preview;
 use rauna_app::room::{Occupancy, RoomState};
@@ -54,6 +58,26 @@ fn main() {
             Err(error) => println!("Saved Wi-Fi connection could not be read: {error}"),
         }
     }
+    let mut inbox_sync =
+        settings_store
+            .as_ref()
+            .and_then(|store| match inbox_client::Credentials::load(store) {
+                Ok(config) => config.map(inbox_client::Sync::new),
+                Err(_) => {
+                    println!("Inbox configuration could not be read");
+                    None
+                }
+            });
+    let demo = cfg!(feature = "inbox-demo");
+    let mut inbox = if demo {
+        rauna_app::inbox::demo_inbox()
+    } else {
+        Inbox::default()
+    };
+    let mut inbox_view = bitmap::View::default();
+    let mut sync_online = false;
+    let mut previous_online = false;
+    let mut previous_unread = false;
     let settings_store = settings_store.map(|store| Arc::new(Mutex::new(store)));
     let navigation = Arc::new(Mutex::new(initial_navigation));
     let peripherals = Peripherals::take().expect("Peripherals unavailable");
@@ -71,6 +95,12 @@ fn main() {
         }
     };
     let pins = peripherals.pins;
+    #[cfg(feature = "inbox-provision")]
+    if let Some(store) = settings_store.clone()
+        && inbox_provision::start(peripherals.usb_serial, pins.gpio19, pins.gpio20, store).is_err()
+    {
+        println!("Inbox provisioning could not start");
+    }
     let mut battery = match battery::Battery::new(peripherals.adc1, pins.gpio4) {
         Ok(battery) => Some(battery),
         Err(error) => {
@@ -110,7 +140,16 @@ fn main() {
         let battery_percent = battery.as_mut().and_then(|sensor| sensor.update(now));
         let wall_time = clock_synced.load(Ordering::Relaxed).then(SystemTime::now);
 
-        let (screen, levels, committed, wifi_enabled, wifi_view, clock) = {
+        let (
+            screen,
+            levels,
+            committed,
+            wifi_enabled,
+            wifi_connected,
+            wifi_view,
+            clock,
+            message_tap,
+        ) = {
             let mut nav = navigation.lock().unwrap();
             if !wifi_available {
                 if let Some(request) = nav.wifi().request() {
@@ -136,10 +175,35 @@ fn main() {
                 nav.levels(),
                 nav.committed_levels(),
                 wifi.enabled(),
+                wifi.is_connected(),
                 redraw.then(|| wifi.view()),
                 clock,
+                nav.take_message_tap(),
             )
         };
+
+        let show_messages = screen == Screen::Messages;
+        let opened = show_messages && previous_screen != Screen::Messages;
+        let ready = wifi_enabled && wifi_connected && wall_time.is_some();
+        let update = if demo {
+            None
+        } else {
+            inbox_sync
+                .as_mut()
+                .and_then(|sync| sync.tick(&mut inbox, ready, opened, show_messages))
+        };
+        if let Some(result) = update {
+            if result != sync_online {
+                println!("Inbox sync: {}", if result { "online" } else { "offline" });
+            }
+            sync_online = result;
+        }
+        let online = demo || (ready && sync_online);
+        if opened {
+            inbox_view = Default::default();
+        }
+        let inbox_input =
+            show_messages && message_tap.is_some_and(|point| inbox_view.tap(point, &inbox));
 
         if wifi_enabled != previous_wifi {
             if let Some(store) = &settings_store
@@ -176,7 +240,7 @@ fn main() {
             if previous_screen != Screen::Main {
                 preview_frame = Vec::new();
             }
-            let state = wall_time.map_or(
+            let state = wall_time.filter(|_| !demo).map_or(
                 RoomState {
                     occupancy: Occupancy::Present,
                     night: false,
@@ -184,8 +248,11 @@ fn main() {
                 RoomState::at,
             );
             let updated = room.draw(state, dt_ms).expect("Room rendering failed");
+            let unread = inbox.has_unread();
             let rows = if previous_screen != Screen::Main {
                 0..HEIGHT
+            } else if previous_unread != unread && updated.is_empty() {
+                bitmap::ENVELOPE_ROWS
             } else {
                 updated
             };
@@ -196,8 +263,21 @@ fn main() {
                 stats_time = Instant::now();
             }
             if !rows.is_empty() {
-                display.draw_preview_rows(room.frame(), rows);
+                display.draw_room_rows(room.frame(), rows, unread);
                 frames += 1;
+            }
+            previous_unread = unread;
+        } else if show_messages {
+            if opened || inbox_input || update == Some(true) || online != previous_online {
+                let next = inbox_view
+                    .draw(&mut inbox, online)
+                    .expect("Decoding inbox preview failed");
+                if opened {
+                    display.draw_preview_rows(&next, 0..HEIGHT);
+                } else {
+                    display.draw_changed_rows(&preview_frame, &next);
+                }
+                preview_frame = next;
             }
         } else if wifi_view.is_some() || clock != previous_clock && clock.is_some() {
             let next = if let Some(face) = clock {
@@ -223,6 +303,7 @@ fn main() {
         }
         previous_clock = clock;
         previous_levels = levels;
+        previous_online = online;
 
         if screen != previous_screen {
             println!("Screen: {screen:?}");

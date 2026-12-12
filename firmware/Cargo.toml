@@ -3,6 +3,10 @@ name = "rauna-firmware"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+inbox-demo = []
+inbox-provision = []
+
 [profile.release]
 opt-level = "s"
 

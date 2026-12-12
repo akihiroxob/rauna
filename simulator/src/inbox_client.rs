@@ -1,51 +1,11 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use rauna_app::inbox::{Change, Contact, Inbox, Message};
-use serde::Deserialize;
+use rauna_app::inbox::{
+    Inbox,
+    api::{self, PageUpdate},
+};
 use ureq::http::Uri;
-
-#[derive(Deserialize)]
-struct Contacts {
-    contacts: Vec<WireContact>,
-}
-
-#[derive(Deserialize)]
-struct WireContact {
-    id: String,
-    display_name: String,
-}
-
-#[derive(Deserialize)]
-struct Page {
-    next_cursor: u64,
-    has_more: bool,
-    events: Vec<Event>,
-}
-
-#[derive(Deserialize)]
-struct Event {
-    seq: u64,
-    #[serde(flatten)]
-    change: WireChange,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type")]
-enum WireChange {
-    #[serde(rename = "message.created")]
-    Created { message: WireMessage },
-    #[serde(rename = "message.deleted")]
-    Deleted { message_id: String },
-}
-
-#[derive(Deserialize)]
-struct WireMessage {
-    id: String,
-    conversation_id: String,
-    text: String,
-    occurred_at_ms: i64,
-}
 
 #[derive(Clone)]
 pub struct Client {
@@ -77,11 +37,7 @@ impl Client {
         if !allowed || uri.path() != "/" || uri.query().is_some() || url.contains('@') {
             return Err(invalid_url);
         }
-        if token.len() != 43
-            || !token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
+        if !api::valid_token(token) {
             return Err("The inbox token must be a 43-character Base64URL string");
         }
         let agent = ureq::Agent::config_builder()
@@ -97,7 +53,7 @@ impl Client {
         })
     }
 
-    fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, ()> {
+    fn get(&self, path: &str) -> Result<Vec<u8>, ()> {
         let response = self
             .agent
             .get(format!("{}{path}", self.url))
@@ -111,59 +67,20 @@ impl Client {
             .into_body()
             .into_with_config()
             .limit(256 * 1024)
-            .read_json()
+            .read_to_vec()
             .map_err(|_| ())
     }
 
-    fn sync(&self, after: u64) -> Result<Update, ()> {
-        let page: Page = self.get(&format!("/v1/sync?after={after}&limit=12"))?;
-        let contacts: Contacts = self.get("/v1/contacts")?;
-        let mut cursor = after;
-        let mut changes = Vec::with_capacity(page.events.len());
-        for event in page.events {
-            if event.seq <= cursor {
-                return Err(());
-            }
-            cursor = event.seq;
-            changes.push(match event.change {
-                WireChange::Created { message } => Change::Created(Message {
-                    id: message.id,
-                    contact_id: message.conversation_id,
-                    text: message.text,
-                    occurred_at_ms: message.occurred_at_ms,
-                }),
-                WireChange::Deleted { message_id } => Change::Deleted(message_id),
-            });
-        }
-        if page.next_cursor != cursor || (page.has_more && cursor == after) {
-            return Err(());
-        }
-        Ok(Update {
-            contacts: contacts
-                .contacts
-                .into_iter()
-                .map(|c| Contact {
-                    id: c.id,
-                    name: c.display_name,
-                })
-                .collect(),
-            changes,
-            cursor,
-            has_more: page.has_more,
-        })
+    fn sync(&self, after: u64) -> Result<PageUpdate, ()> {
+        let page = self.get(&format!("/v1/sync?after={after}&limit=12"))?;
+        let contacts = self.get("/v1/contacts")?;
+        api::decode(after, &page, &contacts).map_err(|_| ())
     }
-}
-
-struct Update {
-    contacts: Vec<Contact>,
-    changes: Vec<Change>,
-    cursor: u64,
-    has_more: bool,
 }
 
 pub struct Sync {
     client: Client,
-    pending: Option<Receiver<Result<Update, ()>>>,
+    pending: Option<Receiver<Result<PageUpdate, ()>>>,
     next: Instant,
     retry: Duration,
 }

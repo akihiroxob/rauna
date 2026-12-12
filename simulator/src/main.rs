@@ -76,7 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         inbox_client::Client::from_env()?.map(inbox_client::Sync::new)
     };
     let mut inbox = if demo {
-        messages::demo()
+        rauna_app::inbox::demo_inbox()
     } else {
         Default::default()
     };
