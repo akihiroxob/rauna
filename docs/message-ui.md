@@ -17,4 +17,4 @@
 
 `simulator/src/messages/compose.rs` と `crates/app/src/inbox/bitmap.rs` は同じ入力状態を受け取る。前者は Mac の画面を描き、後者は ESP32-S3 に渡す画像を作る。変換候補はデモ用のデータから取得する。
 
-今回の候補選択は ESP32-S3 向けにビルドした。実機への書き込みとタッチ操作は未確認。[Mac の操作](macos-simulator.md#ミルナと受信メッセージを試す)・[実機の操作](esp32s3-firmware.md#メッセージを読む)
+ESP32-S3 の実機で「きょう」の変換候補を選び、送信確認のあとに金色の吹き出しが表示されることを確認した。[Mac の操作](macos-simulator.md#ミルナと受信メッセージを試す)・[実機の操作](esp32s3-firmware.md#メッセージを読む)
