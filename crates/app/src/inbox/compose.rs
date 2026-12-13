@@ -8,6 +8,15 @@ impl Rect {
         let Rect(left, top, width, height) = self;
         (left..left + width).contains(&(x as usize)) && (top..top + height).contains(&(y as usize))
     }
+
+    pub fn button_tap(self, release: Release) -> bool {
+        let Rect(x, y, w, h) = self;
+        let inside = |Point { x: px, y: py }: Point| {
+            (x.saturating_sub(6)..x + w + 6).contains(&(px as usize))
+                && (y.saturating_sub(6)..y + h + 6).contains(&(py as usize))
+        };
+        release.near_tap && inside(release.start) && inside(release.end)
+    }
 }
 
 const LIMIT: usize = 60;
@@ -25,9 +34,9 @@ pub const KEYS: [[char; 5]; 12] = [
     ['わ', 'を', 'ん', 'ー', ' '],
     ['、', '。', '？', '！', '…'],
 ];
-pub const REVIEW: Rect = Rect(140, 385, 186, 38);
-pub const SEND: Rect = Rect(239, 369, 119, 43);
-pub const EDIT: Rect = Rect(108, 369, 119, 43);
+pub const REVIEW: Rect = Rect(126, 356, 214, 55);
+pub const SEND: Rect = Rect(242, 340, 128, 57);
+pub const EDIT: Rect = Rect(96, 340, 128, 57);
 pub const DELETE: Rect = Rect(396, 205, 47, 42);
 pub const NEWLINE: Rect = Rect(392, 261, 48, 42);
 
@@ -46,9 +55,11 @@ pub enum Edit {
 
 impl Compose {
     pub fn input(&mut self, release: Release) -> Edit {
-        let Release { start, end, tap } = release;
+        let Release {
+            start, end, tap, ..
+        } = release;
         let hit = |rect: Rect| tap && rect.contains(start) && rect.contains(end);
-        if hit(Rect(8, 185, 68, 95)) || self.review && hit(EDIT) {
+        if hit(Rect(8, 185, 68, 95)) || self.review && EDIT.button_tap(release) {
             if self.review {
                 self.review = false;
                 return Edit::Changed;
@@ -56,12 +67,12 @@ impl Compose {
             return Edit::Back;
         }
         if self.review {
-            if hit(SEND) && !self.body.trim().is_empty() {
+            if SEND.button_tap(release) && !self.body.trim().is_empty() {
                 return Edit::Sent(std::mem::take(&mut self.body));
             }
             return Edit::Unchanged;
         }
-        if hit(REVIEW) && !self.body.trim().is_empty() {
+        if REVIEW.button_tap(release) && !self.body.trim().is_empty() {
             self.review = true;
             return Edit::Changed;
         }
@@ -120,7 +131,7 @@ impl Compose {
 }
 
 pub fn key_rect(index: usize) -> Rect {
-    Rect(83 + index % 3 * 102, 178 + index / 3 * 50, 96, 44)
+    Rect(83 + index % 3 * 102, 165 + index / 3 * 47, 96, 44)
 }
 
 fn direction(start: Point, end: Point) -> usize {

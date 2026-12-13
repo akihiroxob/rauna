@@ -59,6 +59,7 @@ pub struct Release {
     pub start: Point,
     pub end: Point,
     pub tap: bool,
+    pub near_tap: bool,
 }
 
 #[derive(Default)]
@@ -193,6 +194,7 @@ impl Navigation {
                             start: gesture.start,
                             end,
                             tap: is_tap,
+                            near_tap: gesture.furthest_distance_squared <= 24 * 24,
                         });
                     }
                 }

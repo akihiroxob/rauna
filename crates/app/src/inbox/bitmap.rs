@@ -25,7 +25,9 @@ const GOLD: u16 = 0xf652;
 const CARD: u16 = 0x3288;
 const SENT: u16 = 0xc5b1;
 const SENT_INK: u16 = 0x1964;
-const DEMO_SEND: Rect = Rect(138, 401, 190, 36);
+const DEMO_SEND: Rect = Rect(112, 378, 242, 50);
+const DEMO_PAGER_Y: usize = 328;
+const PAGER_Y: usize = 352;
 
 pub const ENVELOPE_ROWS: std::ops::Range<usize> = 222..244;
 
@@ -99,19 +101,11 @@ impl View {
                 }
             };
         }
-        if !release.tap {
-            return false;
-        }
-        if self.demo
-            && online
-            && self.contact.is_some()
-            && DEMO_SEND.contains(release.start)
-            && DEMO_SEND.contains(release.end)
-        {
+        if self.demo && online && self.contact.is_some() && DEMO_SEND.button_tap(release) {
             self.compose = Some(Compose::default());
             return true;
         }
-        self.tap(release.end, inbox)
+        release.tap && self.tap(release.end, inbox)
     }
 
     fn history<'a>(&'a self, contact: &str, inbox: &'a Inbox) -> Vec<&'a Message> {
@@ -131,7 +125,8 @@ impl View {
                 self.message = None;
                 return true;
             }
-            if !(348..404).contains(&y) {
+            let top = self.pager_y() as i32;
+            if !(top - 4..top + if self.demo { 45 } else { 52 }).contains(&y) {
                 return false;
             }
             let messages = self.history(contact, inbox);
@@ -244,6 +239,7 @@ impl View {
         }
         pager(
             &mut frame,
+            PAGER_Y,
             self.contact_page > 0,
             self.contact_page + 1 < pages,
             None,
@@ -261,6 +257,10 @@ impl View {
                 .position(|message| self.message.as_deref() == Some(message.id.as_str()))
                 .unwrap_or(0),
         )
+    }
+
+    fn pager_y(&self) -> usize {
+        if self.demo { DEMO_PAGER_Y } else { PAGER_Y }
     }
 
     fn draw_thread(
@@ -289,7 +289,7 @@ impl View {
             } else {
                 (72, CARD, INK)
             };
-            rectangle(&mut frame, x, 173, 322, 171, fill);
+            rectangle(&mut frame, x, 173, 322, self.pager_y() - 181, fill);
             if self.message.as_deref() != Some(&message.id) {
                 self.body_page = 0;
             }
@@ -310,6 +310,7 @@ impl View {
             }
             pager(
                 &mut frame,
+                self.pager_y(),
                 index > 0 || self.body_page > 0,
                 index + 1 < messages.len() || self.body_page + 1 < pages,
                 Some((index + 1, messages.len())),
@@ -332,21 +333,21 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str) {
     centered(frame, 54, &name.chars().take(11).collect::<String>(), INK);
     if compose.is_review() {
         centered(frame, 109, "デモ送信の確認", MUTED);
-        rectangle(frame, 75, 145, 316, 202, CARD);
+        rectangle(frame, 75, 135, 316, 197, CARD);
         for (row, line) in lines(compose.body()).enumerate() {
-            draw_line(frame, 92, 154 + row * 22, line.chars(), INK);
+            draw_line(frame, 92, 143 + row * 22, line.chars(), INK);
         }
         compose_button(frame, EDIT, "修正する", false);
         compose_button(frame, SEND, "送信する", true);
         return;
     }
-    rectangle(frame, 76, 107, 314, 60, CARD);
+    rectangle(frame, 76, 106, 314, 54, CARD);
     if compose.body().is_empty() {
         centered(frame, 126, "メッセージを入力", MUTED);
     } else {
         let lines: Vec<_> = lines(compose.body()).collect();
         for (row, line) in lines.iter().skip(lines.len().saturating_sub(2)).enumerate() {
-            draw_line(frame, 91, 113 + row * 22, line.chars(), INK);
+            draw_line(frame, 91, 109 + row * 22, line.chars(), INK);
         }
     }
     for (index, key) in KEYS.iter().enumerate() {
@@ -409,15 +410,15 @@ fn body_pages(text: &str) -> usize {
     lines(text).count().div_ceil(BODY_ROWS).max(1)
 }
 
-fn pager(frame: &mut [u8], left: bool, right: bool, position: Option<(usize, usize)>) {
+fn pager(frame: &mut [u8], y: usize, left: bool, right: bool, position: Option<(usize, usize)>) {
     for (show, x, arrow) in [(left, 106, "‹"), (right, 307, "›")] {
         if show {
-            rectangle(frame, x, 352, 52, 44, CARD);
-            draw_line(frame, x + 16, 364, arrow.chars(), INK);
+            rectangle(frame, x, y, 52, 44, CARD);
+            draw_line(frame, x + 16, y + 12, arrow.chars(), INK);
         }
     }
     if let Some((index, count)) = position {
-        centered(frame, 363, &format!("{index}/{count}"), MUTED);
+        centered(frame, y + 11, &format!("{index}/{count}"), MUTED);
     }
 }
 
@@ -532,5 +533,35 @@ mod tests {
         let frame = view.draw(&mut inbox, true).unwrap();
         let position = (210 * SIZE + 405) * 2;
         assert_eq!(&frame[position..position + 2], &SENT.to_le_bytes());
+    }
+
+    #[test]
+    fn lower_buttons_accept_drift_without_sending_across_controls() {
+        let inbox = demo_inbox();
+        let mut view = View::new(true);
+        let mut nav = Navigation::default();
+        let gesture = |nav: &mut Navigation, start: Point, end: Point| {
+            nav.handle(PointerEvent::Down(start));
+            nav.handle(PointerEvent::Move(end));
+            nav.handle(PointerEvent::Up(end));
+            nav.take_message_release()
+        };
+        gesture(&mut nav, Point { x: 25, y: 233 }, Point { x: 160, y: 233 });
+        let mut touch = |start, end| gesture(&mut nav, start, end).unwrap();
+        assert!(view.tap(Point { x: 200, y: 150 }, &inbox));
+        let open = touch(Point { x: 108, y: 398 }, Point { x: 125, y: 407 });
+        assert!(!open.tap && open.near_tap);
+        assert!(view.release(open, &inbox, true));
+
+        let flick = touch(Point { x: 134, y: 185 }, Point { x: 113, y: 185 });
+        assert!(view.release(flick, &inbox, true));
+        let review = touch(Point { x: 230, y: 352 }, Point { x: 230, y: 372 });
+        assert!(view.release(review, &inbox, true));
+        let across = touch(Point { x: 220, y: 369 }, Point { x: 242, y: 369 });
+        assert!(!view.release(across, &inbox, true));
+        assert_eq!(view.sent_count(), 0);
+        let send = touch(Point { x: 290, y: 399 }, Point { x: 291, y: 378 });
+        assert!(view.release(send, &inbox, true));
+        assert_eq!(view.sent[0].text, "い");
     }
 }

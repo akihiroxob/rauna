@@ -12,6 +12,7 @@ pub struct MouseInput {
     was_pressed: bool,
     start: Option<Point>,
     moved: bool,
+    moved_far: bool,
 }
 
 impl MouseInput {
@@ -26,10 +27,12 @@ impl MouseInput {
             (false, true, Some(point)) => {
                 self.start = Some(point);
                 self.moved = false;
+                self.moved_far = false;
                 nav.handle(PointerEvent::Down(point));
             }
             (true, true, Some(point)) => {
                 self.moved |= self.start.is_some_and(|start| !near(start, point));
+                self.moved_far |= self.start.is_some_and(|start| !near_by(start, point, 24));
                 nav.handle(PointerEvent::Move(point));
             }
             (true, false, Some(point)) => {
@@ -38,6 +41,7 @@ impl MouseInput {
                     start,
                     end: point,
                     tap: !self.moved && near(start, point),
+                    near_tap: !self.moved_far && near_by(start, point, 24),
                 });
             }
             (_, _, None) => {
@@ -52,6 +56,11 @@ impl MouseInput {
 
 fn near(a: Point, b: Point) -> bool {
     a.x.abs_diff(b.x).max(a.y.abs_diff(b.y)) <= 12
+}
+
+fn near_by(a: Point, b: Point, limit: u32) -> bool {
+    let (dx, dy) = (a.x.abs_diff(b.x), a.y.abs_diff(b.y));
+    dx <= limit && dy <= limit && dx * dx + dy * dy <= limit * limit
 }
 
 pub fn draw_preview(

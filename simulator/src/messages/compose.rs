@@ -20,10 +20,10 @@ pub(super) fn draw(compose: &Compose, pixels: &mut [u32], recipient: &str) {
             MUTED,
             true,
         );
-        rounded(pixels, Rect(75, 145, 316, 202), 13, CARD, 0, 0..466);
+        rounded(pixels, Rect(75, 135, 316, 197), 13, CARD, 0, 0..466);
         draw_text(
             pixels,
-            Rect(92, 159, 282, 177),
+            Rect(92, 143, 282, 177),
             compose.body(),
             17.0,
             INK,
@@ -33,7 +33,7 @@ pub(super) fn draw(compose: &Compose, pixels: &mut [u32], recipient: &str) {
         button(pixels, SEND, "送信する", true);
         return;
     }
-    rounded(pixels, Rect(76, 107, 314, 60), 13, CARD, 0, 0..466);
+    rounded(pixels, Rect(76, 106, 314, 54), 13, CARD, 0, 0..466);
     let tail: String = compose
         .body()
         .chars()
@@ -55,7 +55,7 @@ pub(super) fn draw(compose: &Compose, pixels: &mut [u32], recipient: &str) {
     } else {
         draw_text(
             pixels,
-            Rect(91, 116, 284, 47),
+            Rect(91, 115, 284, 43),
             &tail,
             18.0,
             INK,

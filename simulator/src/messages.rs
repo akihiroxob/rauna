@@ -117,6 +117,7 @@ mod tests {
             start: Point { x, y },
             end: Point { x, y },
             tap: true,
+            near_tap: true,
         };
         assert!(view.pointer(press(200, 150), &inbox, true));
         assert!(!view.pointer(press(230, 390), &inbox, false));
@@ -126,10 +127,11 @@ mod tests {
         assert!(view.edit(Release {
             start: Point { x: 130, y: 200 },
             end: Point { x: 130, y: 181 },
-            tap: false
+            tap: false,
+            near_tap: true,
         }));
-        assert!(view.edit(press(130, 350)));
-        assert!(view.edit(press(130, 350)));
+        assert!(view.edit(press(130, 330)));
+        assert!(view.edit(press(130, 330)));
         assert!(view.edit(press(230, 403)));
         assert!(view.sent.is_empty());
         assert!(view.edit(press(145, 390)));
