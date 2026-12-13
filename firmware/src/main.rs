@@ -74,7 +74,7 @@ fn main() {
     } else {
         Inbox::default()
     };
-    let mut inbox_view = bitmap::View::default();
+    let mut inbox_view = bitmap::View::new(demo);
     let mut sync_online = false;
     let mut previous_online = false;
     let mut previous_unread = false;
@@ -148,7 +148,7 @@ fn main() {
             wifi_connected,
             wifi_view,
             clock,
-            message_tap,
+            message_release,
         ) = {
             let mut nav = navigation.lock().unwrap();
             if !wifi_available {
@@ -178,7 +178,7 @@ fn main() {
                 wifi.is_connected(),
                 redraw.then(|| wifi.view()),
                 clock,
-                nav.take_message_tap(),
+                nav.take_message_release(),
             )
         };
 
@@ -200,10 +200,14 @@ fn main() {
         }
         let online = demo || (ready && sync_online);
         if opened {
-            inbox_view = Default::default();
+            inbox_view.reset();
         }
-        let inbox_input =
-            show_messages && message_tap.is_some_and(|point| inbox_view.tap(point, &inbox));
+        let sent_before = inbox_view.sent_count();
+        let inbox_input = show_messages
+            && message_release.is_some_and(|release| inbox_view.release(release, &inbox, online));
+        if inbox_view.sent_count() != sent_before {
+            println!("Inbox demo: message confirmed");
+        }
 
         if wifi_enabled != previous_wifi {
             if let Some(store) = &settings_store

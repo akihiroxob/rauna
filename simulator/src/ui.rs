@@ -1,7 +1,7 @@
 use minifb::{MouseButton, MouseMode, Window};
 use rauna_app::clock::Face;
 use rauna_app::levels::Levels;
-use rauna_app::ui::{Navigation, Point, PointerEvent, Screen};
+use rauna_app::ui::{Navigation, Point, PointerEvent, Release, Screen};
 use rauna_app::wifi::WifiView;
 use rauna_renderer::{HEIGHT, WIDTH};
 
@@ -11,10 +11,11 @@ use crate::rgb565_to_rgb888;
 pub struct MouseInput {
     was_pressed: bool,
     start: Option<Point>,
+    moved: bool,
 }
 
 impl MouseInput {
-    pub fn update(&mut self, window: &Window, nav: &mut Navigation) -> Option<Point> {
+    pub fn update(&mut self, window: &Window, nav: &mut Navigation) -> Option<Release> {
         let pressed = window.get_mouse_down(MouseButton::Left);
         let previous = std::mem::replace(&mut self.was_pressed, pressed);
         let point = window.get_mouse_pos(MouseMode::Pass).map(|(x, y)| Point {
@@ -24,21 +25,20 @@ impl MouseInput {
         match (previous, pressed, point) {
             (false, true, Some(point)) => {
                 self.start = Some(point);
+                self.moved = false;
                 nav.handle(PointerEvent::Down(point));
             }
             (true, true, Some(point)) => {
-                if self.start.is_some_and(|start| !near(start, point)) {
-                    self.start = None;
-                }
+                self.moved |= self.start.is_some_and(|start| !near(start, point));
                 nav.handle(PointerEvent::Move(point));
             }
             (true, false, Some(point)) => {
                 nav.handle(PointerEvent::Up(point));
-                return self
-                    .start
-                    .take()
-                    .filter(|start| near(*start, point))
-                    .map(|_| point);
+                return self.start.take().map(|start| Release {
+                    start,
+                    end: point,
+                    tap: !self.moved && near(start, point),
+                });
             }
             (_, _, None) => {
                 self.start = None;

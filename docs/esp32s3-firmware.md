@@ -32,6 +32,8 @@ cd firmware
 ESPFLASH_PORT=/dev/cu.usbmodem101 cargo run --locked --release --features inbox-demo
 ```
 
+デモのトークで「メッセージを送る」をタップすると、ひらがなを入力できる。キーをタップすると中央の文字が入り、周囲の文字はその方向へのフリックで選ぶ。「内容を確認」で本文を確認し、「送信する」をタップするとトークに金色の送信分が表示される。送信分は起動中だけ本体に残る。かな漢字変換と LINE への送信は今後の作業。
+
 通常版は Wi-Fi に接続し、SNTP で時刻が合ってから HTTPS で取得する。サーバー証明書は ESP-IDF の CA バンドルで検証する。履歴は新しい12件を起動中のメモリに保持する。[Worker と端末トークンの設定](line-connection.md#esp32-s3-の接続設定)・[ESP-IDF の HTTP クライアント](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/protocols/esp_http_client.html)
 
 ## 明るさと音量

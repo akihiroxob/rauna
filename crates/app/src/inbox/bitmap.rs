@@ -1,7 +1,10 @@
-use super::{Inbox, Message};
+use super::{
+    Inbox, Message,
+    compose::{Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND, key_rect},
+};
 use crate::{
     preview::decode_background,
-    ui::{DISPLAY_SIZE, Point},
+    ui::{DISPLAY_SIZE, Point, Release},
 };
 
 const FONT: &[u8] = include_bytes!("../../../../assets/ui/fonts/inbox-jp.bin");
@@ -20,6 +23,9 @@ const INK: u16 = 0xf71a;
 const MUTED: u16 = 0xb657;
 const GOLD: u16 = 0xf652;
 const CARD: u16 = 0x3288;
+const SENT: u16 = 0xc5b1;
+const SENT_INK: u16 = 0x1964;
+const DEMO_SEND: Rect = Rect(138, 401, 190, 36);
 
 pub const ENVELOPE_ROWS: std::ops::Range<usize> = 222..244;
 
@@ -40,9 +46,83 @@ pub struct View {
     contact: Option<String>,
     message: Option<String>,
     body_page: usize,
+    demo: bool,
+    compose: Option<Compose>,
+    sent: Vec<Message>,
 }
 
 impl View {
+    pub fn new(demo: bool) -> Self {
+        Self {
+            demo,
+            ..Self::default()
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self {
+            demo: self.demo,
+            sent: std::mem::take(&mut self.sent),
+            ..Self::default()
+        };
+    }
+
+    pub fn sent_count(&self) -> usize {
+        self.sent.len()
+    }
+
+    pub fn release(&mut self, release: Release, inbox: &Inbox, online: bool) -> bool {
+        if let Some(compose) = &mut self.compose {
+            if !online {
+                self.compose = None;
+                return true;
+            }
+            return match compose.input(release) {
+                Edit::Unchanged => false,
+                Edit::Changed => true,
+                Edit::Back => {
+                    self.compose = None;
+                    true
+                }
+                Edit::Sent(text) => {
+                    let id = format!("demo-sent-{}", self.sent.len());
+                    self.sent.push(Message {
+                        id: id.clone(),
+                        contact_id: self.contact.as_ref().unwrap().clone(),
+                        text,
+                        occurred_at_ms: 0,
+                    });
+                    self.message = Some(id);
+                    self.body_page = 0;
+                    self.compose = None;
+                    true
+                }
+            };
+        }
+        if !release.tap {
+            return false;
+        }
+        if self.demo
+            && online
+            && self.contact.is_some()
+            && DEMO_SEND.contains(release.start)
+            && DEMO_SEND.contains(release.end)
+        {
+            self.compose = Some(Compose::default());
+            return true;
+        }
+        self.tap(release.end, inbox)
+    }
+
+    fn history<'a>(&'a self, contact: &str, inbox: &'a Inbox) -> Vec<&'a Message> {
+        self.sent
+            .iter()
+            .rev()
+            .filter(|m| m.contact_id == contact)
+            .chain(inbox.messages(contact))
+            .collect()
+    }
+
     pub fn tap(&mut self, point: Point, inbox: &Inbox) -> bool {
         let Point { x, y } = point;
         if let Some(contact) = self.contact.as_deref() {
@@ -54,7 +134,7 @@ impl View {
             if !(348..404).contains(&y) {
                 return false;
             }
-            let messages = inbox.messages(contact);
+            let messages = self.history(contact, inbox);
             let Some(index) = self.current_message(&messages) else {
                 return false;
             };
@@ -122,14 +202,22 @@ impl View {
         }
         if let Some(id) = self.contact.as_deref() {
             if let Some(contact) = inbox.contacts.iter().find(|contact| contact.id == id) {
+                if let Some(compose) = &self.compose {
+                    let mut frame = decode_background(include_bytes!(
+                        "../../../../assets/ui/messages_thread.rgb565.zlib"
+                    ))?;
+                    draw_compose(&mut frame, compose, &contact.name);
+                    return Ok(frame);
+                }
                 return Ok(self.draw_thread(
                     frame,
                     inbox,
                     contact.id.clone(),
                     contact.name.clone(),
+                    online,
                 ));
             }
-            *self = Self::default();
+            self.reset();
         }
         if inbox.contacts.is_empty() {
             centered(&mut frame, 213, "連絡先はまだありません", MUTED);
@@ -181,14 +269,27 @@ impl View {
         inbox: &mut Inbox,
         contact_id: String,
         name: String,
+        online: bool,
     ) -> Vec<u8> {
         draw_line(&mut frame, 105, 59, "‹".chars(), INK);
         let name: String = name.chars().take(14).collect();
         centered(&mut frame, 132, &name, GOLD);
-        rectangle(&mut frame, 72, 173, 322, 171, CARD);
-        let messages = inbox.messages(&contact_id);
+        let messages: Vec<_> = self
+            .sent
+            .iter()
+            .rev()
+            .filter(|m| m.contact_id == contact_id)
+            .chain(inbox.messages(&contact_id))
+            .collect();
         if let Some(index) = self.current_message(&messages) {
             let message = messages[index];
+            let sent = message.id.starts_with("demo-sent-") && self.demo;
+            let (x, fill, ink) = if sent {
+                (108, SENT, SENT_INK)
+            } else {
+                (72, CARD, INK)
+            };
+            rectangle(&mut frame, x, 173, 322, 171, fill);
             if self.message.as_deref() != Some(&message.id) {
                 self.body_page = 0;
             }
@@ -199,7 +300,13 @@ impl View {
                 .take(BODY_ROWS)
                 .enumerate()
             {
-                draw_line(&mut frame, 93, 184 + row * LINE_HEIGHT, line.chars(), INK);
+                draw_line(
+                    &mut frame,
+                    x + 17,
+                    184 + row * LINE_HEIGHT,
+                    line.chars(),
+                    ink,
+                );
             }
             pager(
                 &mut frame,
@@ -214,8 +321,73 @@ impl View {
             centered(&mut frame, 239, "メッセージはありません", MUTED);
             self.message = None;
         }
+        if online && self.demo {
+            compose_button(&mut frame, DEMO_SEND, "メッセージを送る", true);
+        }
         frame
     }
+}
+
+fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str) {
+    centered(frame, 54, &name.chars().take(11).collect::<String>(), INK);
+    if compose.is_review() {
+        centered(frame, 109, "デモ送信の確認", MUTED);
+        rectangle(frame, 75, 145, 316, 202, CARD);
+        for (row, line) in lines(compose.body()).enumerate() {
+            draw_line(frame, 92, 154 + row * 22, line.chars(), INK);
+        }
+        compose_button(frame, EDIT, "修正する", false);
+        compose_button(frame, SEND, "送信する", true);
+        return;
+    }
+    rectangle(frame, 76, 107, 314, 60, CARD);
+    if compose.body().is_empty() {
+        centered(frame, 126, "メッセージを入力", MUTED);
+    } else {
+        let lines: Vec<_> = lines(compose.body()).collect();
+        for (row, line) in lines.iter().skip(lines.len().saturating_sub(2)).enumerate() {
+            draw_line(frame, 91, 113 + row * 22, line.chars(), INK);
+        }
+    }
+    for (index, key) in KEYS.iter().enumerate() {
+        let rect @ Rect(x, y, _, _) = key_rect(index);
+        let label = if index == 9 {
+            "小゛゜".into()
+        } else {
+            key[0].to_string()
+        };
+        compose_button(frame, rect, &label, false);
+        for (&character, (dx, dy)) in key[1..].iter().zip([(18, 16), (43, 1), (73, 16), (43, 32)]) {
+            if character != '\0' && character != ' ' {
+                draw_glyphs(frame, x + dx, y + dy, [character].into_iter(), MUTED, 2);
+            }
+        }
+    }
+    compose_button(frame, DELETE, "削除", false);
+    compose_button(frame, NEWLINE, "改行", false);
+    compose_button(frame, REVIEW, "内容を確認", compose.can_review());
+}
+
+fn compose_button(frame: &mut [u8], Rect(x, y, w, h): Rect, label: &str, active: bool) {
+    let (fill, color) = if active {
+        (SENT, SENT_INK)
+    } else {
+        (CARD, INK)
+    };
+    for row in 0..h {
+        let inset = [6, 4, 2, 1].get(row.min(h - 1 - row)).copied().unwrap_or(0);
+        rectangle(frame, x + inset, y + row, w - inset * 2, 1, fill);
+    }
+    let step = if w < 50 { 2 } else { 1 };
+    let cell = CELL / step;
+    draw_glyphs(
+        frame,
+        x + (w - label.chars().count() * cell) / 2,
+        y + (h - cell) / 2,
+        label.chars(),
+        color,
+        step,
+    );
 }
 
 fn lines(text: &str) -> impl Iterator<Item = &str> {
@@ -255,11 +427,22 @@ fn centered(frame: &mut [u8], y: usize, text: &str, color: u16) {
 }
 
 fn draw_line(frame: &mut [u8], x: usize, y: usize, chars: impl Iterator<Item = char>, color: u16) {
+    draw_glyphs(frame, x, y, chars, color, 1);
+}
+
+fn draw_glyphs(
+    frame: &mut [u8],
+    x: usize,
+    y: usize,
+    chars: impl Iterator<Item = char>,
+    color: u16,
+    step: usize,
+) {
     let count = usize::from(u16::from_le_bytes([FONT[0], FONT[1]]));
     let (codes, masks) = FONT[2..].split_at(count * 2);
     let codes = codes.as_chunks::<2>().0;
     for (column, character) in chars.enumerate() {
-        let x = x + column * CELL;
+        let x = x + column * (CELL / step);
         if x + CELL > SIZE {
             break;
         }
@@ -270,11 +453,11 @@ fn draw_line(frame: &mut [u8], x: usize, y: usize, chars: impl Iterator<Item = c
             .or_else(|_| lookup('□'))
             .expect("Missing fallback glyph");
         let mask = &masks[index * GLYPH_BYTES..(index + 1) * GLYPH_BYTES];
-        for row in 0..CELL {
-            for col in 0..CELL {
+        for row in (0..CELL).step_by(step) {
+            for col in (0..CELL).step_by(step) {
                 let bit = row * CELL + col;
                 if mask[bit / 8] & (0x80 >> (bit % 8)) != 0 {
-                    let at = ((y + row) * SIZE + x + col) * 2;
+                    let at = ((y + row / step) * SIZE + x + col / step) * 2;
                     frame[at..at + 2].copy_from_slice(&color.to_le_bytes());
                 }
             }
@@ -295,6 +478,7 @@ fn rectangle(frame: &mut [u8], x: usize, y: usize, width: usize, height: usize, 
 mod tests {
     use super::*;
     use crate::inbox::{Change, demo_inbox};
+    use crate::ui::{Navigation, PointerEvent};
 
     #[test]
     fn renders_contacts_and_marks_only_the_displayed_message_read() {
@@ -320,5 +504,33 @@ mod tests {
             lines(text).collect::<Vec<_>>(),
             ["あいうえおかきくけこさしすせ", "そ", "", "つぎ"]
         );
+    }
+
+    #[test]
+    fn touch_flick_reaches_confirmation_and_draws_the_demo_reply() {
+        let mut inbox = demo_inbox();
+        let mut view = View::new(true);
+        let mut nav = Navigation::default();
+        let mut gesture = |from: Point, to: Point| {
+            nav.handle(PointerEvent::Down(from));
+            nav.handle(PointerEvent::Up(to));
+            nav.take_message_release()
+        };
+        assert!(gesture(Point { x: 25, y: 233 }, Point { x: 160, y: 233 }).is_none());
+        let mut press = |x, y| {
+            let point = Point { x, y };
+            gesture(point, point).unwrap()
+        };
+        assert!(view.release(press(210, 150), &inbox, true));
+        assert!(view.release(press(230, 418), &inbox, true));
+        assert!(!view.release(press(230, 402), &inbox, true));
+        assert!(view.release(press(130, 200), &inbox, true));
+        assert!(view.release(press(230, 402), &inbox, true));
+        assert_eq!(view.sent_count(), 0);
+        assert!(view.release(press(303, 389), &inbox, true));
+        assert_eq!(view.sent_count(), 1);
+        let frame = view.draw(&mut inbox, true).unwrap();
+        let position = (210 * SIZE + 405) * 2;
+        assert_eq!(&frame[position..position + 2], &SENT.to_le_bytes());
     }
 }

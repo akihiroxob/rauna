@@ -1,7 +1,13 @@
+mod compose;
+
 use minifb::{Key, KeyRepeat, Window};
-use rauna_app::inbox::{Change, Contact, Inbox, Message};
-use rauna_app::ui::Point;
+use rauna_app::inbox::{
+    Change, Contact, Inbox, Message,
+    compose::{Compose, Edit, Rect},
+};
+use rauna_app::ui::{Point, Release};
 use rauna_renderer::{HEIGHT, WIDTH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const INK: u32 = 0xf3e4c3;
 const MUTED: u32 = 0xb4ccbd;
@@ -15,6 +21,7 @@ const RECEIVED_INK: u32 = 0xedf1e8;
 const SENT: u32 = 0xc8b58a;
 const SENT_INK: u32 = 0x192e25;
 const TIMESTAMP: u32 = 0x9eb5a5;
+const SEND_BUTTON: Rect = Rect(112, 368, 242, 45);
 
 #[derive(Default)]
 pub struct View {
@@ -23,6 +30,8 @@ pub struct View {
     scroll: Option<usize>,
     max_scroll: usize,
     demo: bool,
+    compose: Option<Compose>,
+    sent: Vec<Message>,
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -99,12 +108,48 @@ mod tests {
         assert!(!inbox.is_unread("1"));
         assert_eq!(view.scroll, Some(0));
     }
+
+    #[test]
+    fn demo_flick_composes_and_only_explicit_confirmation_sends() {
+        let inbox = demo_inbox();
+        let mut view = View::new(true);
+        let press = |x, y| Release {
+            start: Point { x, y },
+            end: Point { x, y },
+            tap: true,
+        };
+        assert!(view.pointer(press(200, 150), &inbox, true));
+        assert!(!view.pointer(press(230, 390), &inbox, false));
+        assert!(view.pointer(press(230, 390), &inbox, true));
+        assert!(!view.edit(press(230, 403)));
+
+        assert!(view.edit(Release {
+            start: Point { x: 130, y: 200 },
+            end: Point { x: 130, y: 181 },
+            tap: false
+        }));
+        assert!(view.edit(press(130, 350)));
+        assert!(view.edit(press(130, 350)));
+        assert!(view.edit(press(230, 403)));
+        assert!(view.sent.is_empty());
+        assert!(view.edit(press(145, 390)));
+        assert!(view.edit(press(230, 198)));
+        assert!(view.edit(press(420, 225)));
+        assert!(view.edit(press(230, 403)));
+        assert!(view.edit(press(300, 390)));
+        assert_eq!(view.sent[0].text, "ゔ");
+        assert_eq!(view.sent[0].contact_id, "demo-mama");
+        assert!(view.compose.is_none());
+        view.reset();
+        assert_eq!(view.sent.len(), 1);
+    }
 }
 
 impl View {
     pub fn reset(&mut self) {
         *self = Self {
             demo: self.demo,
+            sent: std::mem::take(&mut self.sent),
             ..Self::default()
         };
     }
@@ -116,8 +161,21 @@ impl View {
         }
     }
 
-    pub fn input(&mut self, window: &Window, click: Option<Point>, inbox: &Inbox) -> bool {
-        let mut changed = click.is_some_and(|point| self.tap(point, inbox));
+    pub fn input(
+        &mut self,
+        window: &Window,
+        release: Option<Release>,
+        inbox: &Inbox,
+        online: bool,
+    ) -> bool {
+        if self.compose.is_some() {
+            if !online {
+                self.compose = None;
+                return true;
+            }
+            return release.is_some_and(|release| self.edit(release));
+        }
+        let mut changed = release.is_some_and(|release| self.pointer(release, inbox, online));
         if self.contact.is_some() {
             if let Some((_, delta)) = window.get_scroll_wheel() {
                 changed |= self.scroll_by((-delta * 24.0).round() as isize);
@@ -139,6 +197,46 @@ impl View {
             }
         }
         changed
+    }
+
+    fn pointer(&mut self, release: Release, inbox: &Inbox, online: bool) -> bool {
+        if self.demo
+            && online
+            && self.contact.is_some()
+            && release.tap
+            && SEND_BUTTON.contains(release.start)
+            && SEND_BUTTON.contains(release.end)
+        {
+            self.compose = Some(Compose::default());
+            true
+        } else {
+            release.tap && self.tap(release.end, inbox)
+        }
+    }
+
+    fn edit(&mut self, release: Release) -> bool {
+        match self.compose.as_mut().unwrap().input(release) {
+            Edit::Unchanged => false,
+            Edit::Changed => true,
+            Edit::Back => {
+                self.compose = None;
+                true
+            }
+            Edit::Sent(text) => {
+                let time = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default();
+                self.sent.push(Message {
+                    id: format!("demo-sent-{}", self.sent.len()),
+                    contact_id: self.contact.as_ref().unwrap().clone(),
+                    text,
+                    occurred_at_ms: time.as_millis() as i64,
+                });
+                self.scroll = None;
+                self.compose = None;
+                true
+            }
+        }
     }
 
     fn tap(&mut self, Point { x, y }: Point, inbox: &Inbox) -> bool {
@@ -206,6 +304,14 @@ impl View {
 
         if let Some(id) = &self.contact {
             if let Some(contact) = inbox.contacts.iter().find(|contact| &contact.id == id) {
+                if let Some(compose) = &self.compose {
+                    background(
+                        pixels,
+                        include_bytes!("../../assets/ui/messages_thread.rgb565.zlib"),
+                    )?;
+                    compose::draw(compose, pixels, &contact.name);
+                    return Ok(());
+                }
                 return self.draw_thread(
                     pixels,
                     inbox,
@@ -300,6 +406,12 @@ impl View {
         if self.demo && contact_id == "demo-mama" {
             bubbles.insert(bubbles.len().min(1), Bubble::demo_reply());
         }
+        bubbles.extend(
+            self.sent
+                .iter()
+                .filter(|message| message.contact_id == contact_id)
+                .map(Bubble::sent),
+        );
         let mut y = THREAD_TOP;
         let layout: Vec<_> = bubbles
             .into_iter()
@@ -364,14 +476,20 @@ impl View {
                 TIMESTAMP,
                 TextFlow::Thread { offset },
             );
-            if let Some(id) = bubble.id
+            if !bubble.sent
+                && let Some(id) = bubble.id
                 && (y + 10).max(THREAD_TOP + offset) + 12
                     <= (y + height - 6).min(THREAD_BOTTOM + offset)
             {
                 read.push(id.to_owned());
             }
         }
-        if messages.is_empty() {
+        if messages.is_empty()
+            && !self
+                .sent
+                .iter()
+                .any(|message| message.contact_id == contact_id)
+        {
             text(
                 pixels,
                 Rect(90, 225, 286, 30),
@@ -387,7 +505,7 @@ impl View {
 
         if online {
             let fill = if self.demo { SENT } else { 0x81775e };
-            rounded(pixels, Rect(112, 368, 242, 45), 22, fill, 0, 0..HEIGHT);
+            rounded(pixels, SEND_BUTTON, 22, fill, 0, 0..HEIGHT);
             text(
                 pixels,
                 Rect(112, 378, 242, 30),
@@ -415,6 +533,14 @@ struct Bubble<'a> {
 }
 
 impl<'a> Bubble<'a> {
+    fn sent(message: &'a Message) -> Self {
+        Self {
+            id: Some(&message.id),
+            body: &message.text,
+            time: message.occurred_at_ms,
+            sent: true,
+        }
+    }
     fn received(message: &'a Message) -> Self {
         Self {
             id: Some(&message.id),
@@ -506,9 +632,6 @@ pub fn envelope(pixels: &mut [u32]) {
         }
     }
 }
-
-#[derive(Clone, Copy)]
-struct Rect(usize, usize, usize, usize);
 
 fn card(pixels: &mut [u32], Rect(x, y, w, h): Rect, color: u32) {
     for row in 0..h {

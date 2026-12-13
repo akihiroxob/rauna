@@ -150,7 +150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             SystemTime::now()
         };
 
-        let click = mouse.update(&window, &mut navigation);
+        let release = mouse.update(&window, &mut navigation);
         let request = navigation.wifi().request();
         if let Some(id) = request {
             let (current_id, since) = *scan.get_or_insert((id, now));
@@ -205,7 +205,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let inbox_input = show_messages
             && previous_screen == Screen::Messages
-            && messages.input(&window, click, &inbox);
+            && messages.input(&window, release, &inbox, online);
         if current == Screen::Clock && window.is_key_pressed(Key::B, KeyRepeat::No) {
             battery_index = (battery_index + 1) % battery_levels.len();
         }

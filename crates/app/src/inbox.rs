@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod api;
 pub mod bitmap;
+pub mod compose;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Contact {

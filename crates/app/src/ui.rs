@@ -54,6 +54,13 @@ pub enum PointerEvent {
     Cancel,
 }
 
+#[derive(Clone, Copy)]
+pub struct Release {
+    pub start: Point,
+    pub end: Point,
+    pub tap: bool,
+}
+
 #[derive(Default)]
 pub struct Navigation {
     screen: Screen,
@@ -62,7 +69,7 @@ pub struct Navigation {
     levels: Levels,
     committed_levels: Levels,
     wifi: Wifi,
-    message_tap: Option<Point>,
+    message_release: Option<Release>,
 }
 
 struct Gesture {
@@ -121,8 +128,8 @@ impl Navigation {
         self.screen
     }
 
-    pub fn take_message_tap(&mut self) -> Option<Point> {
-        self.message_tap.take()
+    pub fn take_message_release(&mut self) -> Option<Release> {
+        self.message_release.take()
     }
 
     pub fn handle(&mut self, event: PointerEvent) {
@@ -178,9 +185,15 @@ impl Navigation {
                     });
                     if let Some(next) = next {
                         self.screen = next;
-                        self.message_tap = None;
-                    } else if self.screen == Screen::Messages && is_tap {
-                        self.message_tap = Some(end);
+                        self.message_release = None;
+                    } else if self.screen == Screen::Messages
+                        && gesture.furthest_distance_squared != i32::MAX
+                    {
+                        self.message_release = Some(Release {
+                            start: gesture.start,
+                            end,
+                            tap: is_tap,
+                        });
                     }
                 }
             }
