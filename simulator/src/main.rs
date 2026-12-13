@@ -92,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     let mut sync = client.map(inbox_client::Sync::new);
     let mut inbox = if demo {
-        rauna_app::inbox::demo_inbox()
+        messages::demo_inbox()
     } else if let Some(cache) = &cache {
         cache.load().unwrap_or_else(|error| {
             eprintln!("Inbox cache could not be read: {error}");
@@ -101,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Default::default()
     };
-    let mut messages = messages::View::default();
+    let mut messages = messages::View::new(demo);
     let mut sync_online = demo;
     let mut previous_online = false;
     let mut lid_was_closed = false;
@@ -205,7 +205,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let inbox_input = show_messages
             && previous_screen == Screen::Messages
-            && messages.input(&window, click, &mut inbox);
+            && messages.input(&window, click, &inbox);
         if current == Screen::Clock && window.is_key_pressed(Key::B, KeyRepeat::No) {
             battery_index = (battery_index + 1) % battery_levels.len();
         }

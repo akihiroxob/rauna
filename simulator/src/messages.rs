@@ -1,5 +1,5 @@
 use minifb::{Key, KeyRepeat, Window};
-use rauna_app::inbox::{Inbox, Message};
+use rauna_app::inbox::{Change, Contact, Inbox, Message};
 use rauna_app::ui::Point;
 use rauna_renderer::{HEIGHT, WIDTH};
 
@@ -8,20 +8,26 @@ const MUTED: u32 = 0xb4ccbd;
 const GOLD: u32 = 0xf3ca79;
 const CARD: u32 = 0x344f43;
 const PAGE_SIZE: usize = 3;
+const THREAD_TOP: usize = 115;
+const THREAD_BOTTOM: usize = 349;
+const RECEIVED: u32 = 0x3b5547;
+const RECEIVED_INK: u32 = 0xedf1e8;
+const SENT: u32 = 0xc8b58a;
+const SENT_INK: u32 = 0x192e25;
+const TIMESTAMP: u32 = 0x9eb5a5;
 
 #[derive(Default)]
 pub struct View {
     page: usize,
     contact: Option<String>,
-    message: Option<String>,
-    scroll: f64,
-    max_scroll: f64,
+    scroll: Option<usize>,
+    max_scroll: usize,
+    demo: bool,
 }
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
-    use rauna_app::inbox::{Change, demo_inbox};
 
     #[test]
     fn viewing_a_message_and_receiving_an_unsend_updates_unread_and_pixels() {
@@ -33,15 +39,14 @@ mod tests {
         view.contact = Some("demo-mama".into());
         view.draw(&mut pixels, &mut inbox, true).unwrap();
         assert!(!inbox.is_unread("2"));
-        assert!(inbox.is_unread("1"));
+        assert!(!inbox.is_unread("1"));
         assert!(inbox.has_unread());
-        assert!(pixels[188 * WIDTH..330 * WIDTH].contains(&INK));
+        assert!(pixels[THREAD_TOP * WIDTH..THREAD_BOTTOM * WIDTH].contains(&RECEIVED_INK));
         let previous = pixels.clone();
 
         inbox.apply(inbox.contacts.clone(), vec![Change::Deleted("2".into())], 4);
         view.draw(&mut pixels, &mut inbox, false).unwrap();
         assert!(!inbox.is_unread("1"));
-        assert_eq!(view.message.as_deref(), Some("1"));
         assert_ne!(pixels, previous);
         for (i, &pixel) in pixels.iter().enumerate() {
             if !crate::within_display(i % WIDTH, i / WIDTH) {
@@ -49,74 +54,133 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn demo_uses_both_bubble_colors_and_removes_send_when_offline() {
+        let mut inbox = demo_inbox();
+        let mut pixels = vec![0; WIDTH * HEIGHT];
+        let mut view = View::new(true);
+        assert!(view.tap(Point { x: 200, y: 150 }, &inbox));
+        view.draw(&mut pixels, &mut inbox, true).unwrap();
+        assert_eq!(pixels[130 * WIDTH + 100], RECEIVED);
+        assert_eq!(pixels[210 * WIDTH + 370], SENT);
+        assert_eq!(pixels[390 * WIDTH + 124], SENT);
+        assert_eq!(timestamp(jst_demo_time(7, 32)), "07:32");
+
+        view.draw(&mut pixels, &mut inbox, false).unwrap();
+        assert_ne!(pixels[390 * WIDTH + 124], SENT);
+        assert_eq!(pixels[210 * WIDTH + 370], SENT);
+        assert!(view.tap(Point { x: 28, y: 233 }, &inbox));
+        assert!(view.contact.is_none());
+    }
+
+    #[test]
+    fn scrolling_shows_older_bubbles_and_marks_only_visible_messages_read() {
+        let mut inbox = demo_inbox();
+        inbox.apply(
+            inbox.contacts.clone(),
+            vec![Change::Created(Message {
+                id: "4".into(),
+                contact_id: "demo-mama".into(),
+                text: "折り返しを確認します。\n".repeat(35),
+                occurred_at_ms: jst_demo_time(9, 0),
+            })],
+            4,
+        );
+        let mut pixels = vec![0; WIDTH * HEIGHT];
+        let mut view = View::default();
+        assert!(view.tap(Point { x: 200, y: 150 }, &inbox));
+        view.draw(&mut pixels, &mut inbox, true).unwrap();
+        assert!(view.max_scroll > 200);
+        assert!(!inbox.is_unread("4"));
+        assert!(inbox.is_unread("1"));
+        assert!(view.scroll_by(-(view.max_scroll as isize)));
+        view.draw(&mut pixels, &mut inbox, true).unwrap();
+        assert!(!inbox.is_unread("1"));
+        assert_eq!(view.scroll, Some(0));
+    }
 }
 
 impl View {
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            demo: self.demo,
+            ..Self::default()
+        };
     }
 
-    pub fn input(&mut self, window: &Window, click: Option<Point>, inbox: &mut Inbox) -> bool {
-        let mut changed = false;
-        if let Some(point) = click {
-            if self.contact.is_some()
-                && (91..145).contains(&point.x)
-                && (57..100).contains(&point.y)
-            {
-                self.contact = None;
-                self.message = None;
-                changed = true;
-            } else if (351..399).contains(&point.y) {
-                if (108..168).contains(&point.x) {
-                    changed = self.step(inbox, -1);
-                } else if (298..358).contains(&point.x) {
-                    changed = self.step(inbox, 1);
-                }
-            } else if self.contact.is_none()
-                && (82..384).contains(&point.x)
-                && (132..324).contains(&point.y)
-            {
-                let position = (point.y as usize - 132) / 64;
-                let row_y = 132 + position * 64;
-                if (point.y as usize) < row_y + 54
-                    && let Some(contact) = inbox.contacts.get(self.page * PAGE_SIZE + position)
-                {
-                    self.contact = Some(contact.id.clone());
-                    self.message = None;
-                    self.scroll = 0.0;
-                    changed = true;
+    pub fn new(demo: bool) -> Self {
+        Self {
+            demo,
+            ..Self::default()
+        }
+    }
+
+    pub fn input(&mut self, window: &Window, click: Option<Point>, inbox: &Inbox) -> bool {
+        let mut changed = click.is_some_and(|point| self.tap(point, inbox));
+        if self.contact.is_some() {
+            if let Some((_, delta)) = window.get_scroll_wheel() {
+                changed |= self.scroll_by((-delta * 24.0).round() as isize);
+            }
+            for (key, amount) in [(Key::Up, -48), (Key::Down, 48)] {
+                if window.is_key_pressed(key, KeyRepeat::Yes) {
+                    changed |= self.scroll_by(amount);
                 }
             }
-        }
-        if window.is_key_pressed(Key::Left, KeyRepeat::No) {
-            changed |= self.step(inbox, -1);
-        }
-        if window.is_key_pressed(Key::Right, KeyRepeat::No) {
-            changed |= self.step(inbox, 1);
-        }
-        if self.contact.is_some()
-            && let Some((_, delta)) = window.get_scroll_wheel()
-        {
-            let scroll = (self.scroll - f64::from(delta) * 18.0).clamp(0.0, self.max_scroll);
-            changed |= self.scroll != scroll;
-            self.scroll = scroll;
+            if window.is_key_pressed(Key::End, KeyRepeat::No) {
+                changed |= self.scroll_by(self.max_scroll as isize);
+            }
+        } else {
+            if window.is_key_pressed(Key::Left, KeyRepeat::No) {
+                changed |= self.step(inbox, -1);
+            }
+            if window.is_key_pressed(Key::Right, KeyRepeat::No) {
+                changed |= self.step(inbox, 1);
+            }
         }
         changed
     }
 
-    fn step(&mut self, inbox: &Inbox, delta: isize) -> bool {
-        if let Some(contact) = &self.contact {
-            let messages = inbox.messages(contact);
-            let index = message_position(&messages, self.message.as_deref());
-            if let Some(message) = index
-                .checked_add_signed(delta)
-                .and_then(|new| messages.get(new))
-            {
-                self.message = Some(message.id.clone());
-                self.scroll = 0.0;
+    fn tap(&mut self, Point { x, y }: Point, inbox: &Inbox) -> bool {
+        if self.contact.is_some() {
+            if (8..76).contains(&x) && (185..280).contains(&y) {
+                self.contact = None;
                 return true;
             }
-        } else if let Some(new) = self.page.checked_add_signed(delta)
+            return false;
+        }
+        if (351..399).contains(&y) {
+            if (108..168).contains(&x) {
+                return self.step(inbox, -1);
+            }
+            if (298..358).contains(&x) {
+                return self.step(inbox, 1);
+            }
+        }
+        if (82..384).contains(&x) && (132..324).contains(&y) {
+            let position = (y as usize - 132) / 64;
+            let row_y = 132 + position * 64;
+            if (y as usize) < row_y + 54
+                && let Some(contact) = inbox.contacts.get(self.page * PAGE_SIZE + position)
+            {
+                self.contact = Some(contact.id.clone());
+                self.scroll = None;
+                self.max_scroll = 0;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn scroll_by(&mut self, delta: isize) -> bool {
+        let current = self.scroll.unwrap_or(self.max_scroll);
+        let next = current.saturating_add_signed(delta).min(self.max_scroll);
+        self.scroll = (next < self.max_scroll).then_some(next);
+        next != current
+    }
+
+    fn step(&mut self, inbox: &Inbox, delta: isize) -> bool {
+        if let Some(new) = self.page.checked_add_signed(delta)
             && new < inbox.contacts.len().div_ceil(PAGE_SIZE)
         {
             self.page = new;
@@ -140,11 +204,23 @@ impl View {
             );
         }
 
-        use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
-        let backdrop = include_bytes!("../../assets/ui/messages_inbox.rgb565.zlib");
-        let frame = decompress_to_vec_zlib_with_limit(backdrop, WIDTH * HEIGHT * 2)
-            .map_err(|_| "Failed to decode the messages background")?;
-        crate::ui::copy_preview(&frame, pixels)?;
+        if let Some(id) = &self.contact {
+            if let Some(contact) = inbox.contacts.iter().find(|contact| &contact.id == id) {
+                return self.draw_thread(
+                    pixels,
+                    inbox,
+                    contact.id.clone(),
+                    &contact.name.clone(),
+                    online,
+                );
+            }
+            self.reset();
+        }
+
+        background(
+            pixels,
+            include_bytes!("../../assets/ui/messages_inbox.rgb565.zlib"),
+        )?;
         if !online {
             text(
                 pixels,
@@ -154,13 +230,6 @@ impl View {
                 MUTED,
                 true,
             );
-        }
-
-        if let Some(id) = &self.contact {
-            if let Some(contact) = inbox.contacts.iter().find(|contact| &contact.id == id) {
-                return self.draw_thread(pixels, inbox, contact.id.clone(), contact.name.clone());
-            }
-            self.reset();
         }
         self.page = self
             .page
@@ -211,55 +280,221 @@ impl View {
         pixels: &mut [u32],
         inbox: &mut Inbox,
         contact_id: String,
-        name: String,
+        name: &str,
+        online: bool,
     ) -> Result<(), &'static str> {
-        text(pixels, Rect(96, 60, 46, 28), "‹", 26.0, INK, true);
-        text(pixels, Rect(88, 132, 290, 36), &name, 23.0, GOLD, true);
-        card(pixels, Rect(73, 173, 320, 173), CARD);
-        let messages = inbox.messages(&contact_id);
-        let index = message_position(&messages, self.message.as_deref());
-        if let Some(message) = messages.get(index) {
-            if self.message.as_deref() != Some(&message.id) {
-                self.scroll = 0.0;
-            }
-            self.max_scroll = draw_text(
-                pixels,
-                Rect(92, 188, 282, 144),
-                &message.text,
-                22.0,
-                INK,
-                TextFlow::Body {
-                    offset: self.scroll,
-                },
-            );
-            self.scroll = self.scroll.min(self.max_scroll);
-            let count = messages.len();
-            let id = message.id.clone();
-            pager(pixels, index, count);
-            inbox.mark_read(&id);
-            self.message = Some(id);
+        let backdrop = if online {
+            include_bytes!("../../assets/ui/messages_thread.rgb565.zlib").as_slice()
         } else {
+            include_bytes!("../../assets/ui/messages_thread_offline.rgb565.zlib").as_slice()
+        };
+        background(pixels, backdrop)?;
+        text(pixels, Rect(123, 50, 220, 35), name, 24.0, 0xeddfb9, true);
+
+        let messages = inbox.messages(&contact_id);
+        let mut bubbles: Vec<_> = messages
+            .iter()
+            .rev()
+            .map(|message| Bubble::received(message))
+            .collect();
+        if self.demo && contact_id == "demo-mama" {
+            bubbles.insert(bubbles.len().min(1), Bubble::demo_reply());
+        }
+        let mut y = THREAD_TOP;
+        let layout: Vec<_> = bubbles
+            .into_iter()
+            .map(|bubble| {
+                let (width, height) = measure(bubble.body, 264);
+                let width = if self.demo && contact_id == "demo-mama" {
+                    match bubble.id {
+                        Some("1") => 165,
+                        Some("2") => 255,
+                        None => 160,
+                        _ => (width + 32).clamp(165, 296),
+                    }
+                } else {
+                    (width + 32).clamp(165, 296)
+                };
+                let height = (height + 20).max(48);
+                let x = if bubble.sent { 381 - width } else { 85 };
+                let bounds = Rect(x, y, width, height);
+                y += height + 32;
+                (bubble, bounds)
+            })
+            .collect();
+        self.max_scroll = y.saturating_sub(12 + THREAD_BOTTOM);
+        let offset = self.scroll.unwrap_or(self.max_scroll).min(self.max_scroll);
+        if offset == self.max_scroll {
+            self.scroll = None;
+        }
+
+        let mut read = Vec::new();
+        for (bubble, Rect(x, y, width, height)) in layout {
+            if y + height + 20 <= THREAD_TOP + offset || y >= THREAD_BOTTOM + offset {
+                continue;
+            }
+            let clip = THREAD_TOP..THREAD_BOTTOM;
+            let (fill, ink) = if bubble.sent {
+                (SENT, SENT_INK)
+            } else {
+                (RECEIVED, RECEIVED_INK)
+            };
+            rounded(
+                pixels,
+                Rect(x, y, width, height),
+                13,
+                fill,
+                offset,
+                clip.clone(),
+            );
+            draw_text(
+                pixels,
+                Rect(x + 16, y + 10, width - 32, height - 16),
+                bubble.body,
+                19.0,
+                ink,
+                TextFlow::Thread { offset },
+            );
+            let time_x = if bubble.sent { x + width - 33 } else { x + 2 };
+            draw_text(
+                pixels,
+                Rect(time_x, y + height + 3, 50, 18),
+                &timestamp(bubble.time),
+                12.0,
+                TIMESTAMP,
+                TextFlow::Thread { offset },
+            );
+            if let Some(id) = bubble.id
+                && (y + 10).max(THREAD_TOP + offset) + 12
+                    <= (y + height - 6).min(THREAD_BOTTOM + offset)
+            {
+                read.push(id.to_owned());
+            }
+        }
+        if messages.is_empty() {
             text(
                 pixels,
-                Rect(90, 238, 286, 30),
+                Rect(90, 225, 286, 30),
                 "メッセージはまだありません",
                 18.0,
                 MUTED,
                 true,
             );
-            self.message = None;
-            self.scroll = 0.0;
-            self.max_scroll = 0.0;
+        }
+        for id in read {
+            inbox.mark_read(&id);
+        }
+
+        if online {
+            let fill = if self.demo { SENT } else { 0x81775e };
+            rounded(pixels, Rect(112, 368, 242, 45), 22, fill, 0, 0..HEIGHT);
+            text(
+                pixels,
+                Rect(112, 378, 242, 30),
+                "メッセージを送る",
+                20.0,
+                SENT_INK,
+                true,
+            );
         }
         Ok(())
     }
 }
 
-fn message_position(messages: &[&Message], id: Option<&str>) -> usize {
-    messages
-        .iter()
-        .position(|message| Some(message.id.as_str()) == id)
-        .unwrap_or(0)
+fn background(pixels: &mut [u32], asset: &[u8]) -> Result<(), &'static str> {
+    let frame = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(asset, WIDTH * HEIGHT * 2)
+        .map_err(|_| "Failed to decode the messages background")?;
+    crate::ui::copy_preview(&frame, pixels)
+}
+
+struct Bubble<'a> {
+    id: Option<&'a str>,
+    body: &'a str,
+    time: i64,
+    sent: bool,
+}
+
+impl<'a> Bubble<'a> {
+    fn received(message: &'a Message) -> Self {
+        Self {
+            id: Some(&message.id),
+            body: &message.text,
+            time: message.occurred_at_ms,
+            sent: false,
+        }
+    }
+
+    fn demo_reply() -> Self {
+        Self {
+            id: None,
+            body: "おはよう！",
+            time: jst_demo_time(7, 31),
+            sent: true,
+        }
+    }
+}
+
+fn timestamp(ms: i64) -> String {
+    let minute = (ms.div_euclid(60_000) + 9 * 60).rem_euclid(24 * 60);
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+fn jst_demo_time(hour: i64, minute: i64) -> i64 {
+    ((hour - 9) * 60 + minute) * 60_000
+}
+
+pub fn demo_inbox() -> Inbox {
+    let mut inbox = Inbox::default();
+    let contacts = [("demo-mama", "ママ"), ("demo-papa", "パパ")]
+        .into_iter()
+        .map(|(id, name)| Contact {
+            id: id.into(),
+            name: name.into(),
+        })
+        .collect();
+    let changes = [
+        ("1", "demo-mama", "おはよう！", jst_demo_time(7, 30)),
+        ("2", "demo-mama", "今日も楽しんでね", jst_demo_time(7, 32)),
+        (
+            "3",
+            "demo-papa",
+            "土曜日に公園へ行こうね。",
+            jst_demo_time(8, 0),
+        ),
+    ]
+    .into_iter()
+    .map(|(id, contact, body, time)| {
+        Change::Created(Message {
+            id: id.into(),
+            contact_id: contact.into(),
+            text: body.into(),
+            occurred_at_ms: time,
+        })
+    })
+    .collect();
+    inbox.apply(contacts, changes, 3);
+    inbox
+}
+
+fn rounded(
+    pixels: &mut [u32],
+    Rect(x, y, w, h): Rect,
+    radius: usize,
+    color: u32,
+    offset: usize,
+    clip: std::ops::Range<usize>,
+) {
+    let radius = radius.min(w / 2).min(h / 2) as f64;
+    let first = y.max(clip.start + offset);
+    let last = (y + h).min(clip.end + offset);
+    for source in first..last {
+        let row = source - y;
+        let edge = row.min(h - 1 - row) as f64 + 0.5;
+        let rise = (radius - edge).max(0.0);
+        let inset = (radius - (radius * radius - rise * rise).sqrt()).round() as usize;
+        let start = (source - offset) * WIDTH + x;
+        pixels[start + inset..start + w - inset].fill(color);
+    }
 }
 
 pub fn envelope(pixels: &mut [u32]) {
@@ -322,7 +557,31 @@ fn text(pixels: &mut [u32], rect: Rect, value: &str, size: f64, color: u32, cent
 
 enum TextFlow {
     Label { centered: bool },
-    Body { offset: f64 },
+    Thread { offset: usize },
+}
+
+#[cfg(target_os = "macos")]
+fn measure(text: &str, max_width: usize) -> (usize, usize) {
+    unsafe extern "C" {
+        fn rauna_measure_message(
+            text: *const u8,
+            length: usize,
+            max_width: f64,
+            width: *mut usize,
+            height: *mut usize,
+        );
+    }
+    let (mut width, mut height) = (0, 0);
+    unsafe {
+        rauna_measure_message(
+            text.as_ptr(),
+            text.len(),
+            max_width as f64,
+            &mut width,
+            &mut height,
+        )
+    };
+    (width, height)
 }
 
 #[cfg(target_os = "macos")]
@@ -333,7 +592,7 @@ fn draw_text(
     size: f64,
     color: u32,
     flow: TextFlow,
-) -> f64 {
+) {
     unsafe extern "C" {
         fn rauna_message_text(
             pixels: *mut u32,
@@ -344,41 +603,60 @@ fn draw_text(
             y: f64,
             width: f64,
             height: f64,
-            offset: f64,
+            clip_top: f64,
+            clip_bottom: f64,
             font_size: f64,
             color: u32,
             centered: bool,
             wrap: bool,
-        ) -> f64;
+        );
     }
     assert_eq!(pixels.len(), WIDTH * HEIGHT);
-    let (centered, wrap, offset) = match flow {
-        TextFlow::Label { centered } => (centered, false, 0.0),
-        TextFlow::Body { offset } => (false, true, offset),
+    let (centered, wrap, offset, top, bottom) = match flow {
+        TextFlow::Label { centered } => (centered, false, 0, 0, HEIGHT),
+        TextFlow::Thread { offset } => (false, true, offset, THREAD_TOP, THREAD_BOTTOM),
     };
-    let overflow = unsafe {
+    let first = y.saturating_sub(offset).max(top);
+    let last = (y + h).saturating_sub(offset).min(bottom);
+    if first >= last {
+        return;
+    }
+    unsafe {
         rauna_message_text(
             pixels.as_mut_ptr(),
             WIDTH,
             value.as_ptr(),
             value.len(),
             x as f64,
-            y as f64,
+            y as f64 - offset as f64,
             w as f64,
             h as f64,
-            offset,
+            top as f64,
+            bottom as f64,
             size,
             color,
             centered,
             wrap,
-        )
-    };
-    for row in y..y + h {
+        );
+    }
+    for row in first..last {
         for pixel in &mut pixels[row * WIDTH + x..row * WIDTH + x + w] {
             *pixel &= 0x00ff_ffff;
         }
     }
-    overflow
+}
+
+#[cfg(not(target_os = "macos"))]
+fn measure(text: &str, max_width: usize) -> (usize, usize) {
+    let columns = (max_width / 12).max(1);
+    let mut width = 0;
+    let mut rows = 0;
+    for line in text.split('\n') {
+        let length = line.chars().count();
+        width = width.max(length.min(columns));
+        rows += length.div_ceil(columns).max(1);
+    }
+    (width * 12, rows * 22)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -389,30 +667,37 @@ fn draw_text(
     _size: f64,
     color: u32,
     flow: TextFlow,
-) -> f64 {
+) {
     const GLYPHS: &[u8] = include_bytes!("../../assets/ui/ssid-glyphs.bin");
-    let columns = w / 12;
-    let rows = h / 22;
-    let lines: Vec<Vec<char>> = match flow {
-        TextFlow::Label { .. } => vec![value.chars().take(columns).collect()],
-        TextFlow::Body { .. } => value
-            .split('\n')
-            .flat_map(|line| {
-                line.chars()
-                    .collect::<Vec<_>>()
-                    .chunks(columns)
-                    .map(<[char]>::to_vec)
-                    .collect::<Vec<_>>()
-            })
-            .collect(),
+    let columns = (w / 12).max(1);
+    let (centered, offset, top, bottom, lines) = match flow {
+        TextFlow::Label { centered } => (
+            centered,
+            0,
+            0,
+            HEIGHT,
+            vec![value.chars().take(columns).collect()],
+        ),
+        TextFlow::Thread { offset } => (
+            false,
+            offset,
+            THREAD_TOP,
+            THREAD_BOTTOM,
+            value
+                .split('\n')
+                .flat_map(|line| {
+                    let chars: Vec<_> = line.chars().collect();
+                    if chars.is_empty() {
+                        vec![Vec::new()]
+                    } else {
+                        chars.chunks(columns).map(<[char]>::to_vec).collect()
+                    }
+                })
+                .collect(),
+        ),
     };
-    let max = lines.len().saturating_sub(rows) * 22;
-    let offset = match flow {
-        TextFlow::Label { .. } => 0,
-        TextFlow::Body { offset } => (offset as usize).min(max) / 22,
-    };
-    for (row, line) in lines.iter().skip(offset).take(rows).enumerate() {
-        let left = if matches!(flow, TextFlow::Label { centered: true }) {
+    for (row, line) in lines.iter().take(h.div_ceil(22)).enumerate() {
+        let left = if centered {
             (w - line.len() * 12) / 2
         } else {
             0
@@ -425,12 +710,15 @@ fn draw_text(
             };
             let start = (code - ' ' as usize) * 12 * 22;
             for (i, &alpha) in GLYPHS[start..start + 12 * 22].iter().enumerate() {
-                if alpha >= 16 {
-                    pixels[(y + row * 22 + i / 12) * WIDTH + x + left + index * 12 + i % 12] =
-                        color;
+                let logical_y = row * 22 + i / 12;
+                if logical_y < h
+                    && let Some(screen_y) = (y + logical_y).checked_sub(offset)
+                    && (top..bottom).contains(&screen_y)
+                    && alpha >= 16
+                {
+                    pixels[screen_y * WIDTH + x + left + index * 12 + i % 12] = color;
                 }
             }
         }
     }
-    max as f64
 }

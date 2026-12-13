@@ -117,6 +117,19 @@ try writePreview("clock", svg: """
 try writePreview("settings", svg: rootScreen(title: "設定", content: settings))
 try writePreview("messages", svg: rootScreen(title: "メッセージ", content: messages))
 try writePreview("messages_inbox", svg: rootScreen(title: "メッセージ", content: ""))
+for (name, asset) in [("message", "messages_thread"), ("message_offline", "messages_thread_offline")] {
+    let document = try XMLDocument(xmlString: readSvg(name))
+    guard let content = document.rootElement()?.elements(forName: "g").last else {
+        throw CocoaError(.fileReadCorruptFile)
+    }
+    // Keep the VD frame, back arrow, rule and (offline only) connection status.
+    for node in content.children ?? [] {
+        if node.name == "rect" || (node.name == "text" && node.stringValue != "通信できません") {
+            node.detach()
+        }
+    }
+    try writePreview(asset, svg: document.xmlString)
+}
 for name in ["brightness", "volume", "device_info"] {
     try writePreview(name, svg: enlargeBack(try readSvg(name)))
 }
