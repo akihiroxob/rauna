@@ -84,6 +84,12 @@ impl View {
         self.contact.is_some()
     }
 
+    pub fn update_flick(&mut self, contact: Option<(Point, Point)>) -> bool {
+        self.compose
+            .as_mut()
+            .is_some_and(|compose| compose.update_flick(contact))
+    }
+
     pub fn release(&mut self, release: Release, inbox: &Inbox, online: bool) -> bool {
         if let Some(compose) = &mut self.compose {
             if !online {
@@ -369,23 +375,33 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str) {
         draw_line(frame, 91, 134, tail(compose.reading(), 14).chars(), GOLD);
     }
     for (index, key) in KEYS.iter().enumerate() {
-        let rect @ Rect(x, y, _, _) = key_rect(index);
         let label = if index == 9 {
             "小゛゜".into()
         } else {
             key[0].to_string()
         };
-        compose_button(frame, rect, &label, false);
-        for (&character, (dx, dy)) in key[1..].iter().zip([(18, 16), (43, 1), (73, 16), (43, 32)]) {
-            if character != '\0' && character != ' ' {
-                draw_glyphs(frame, x + dx, y + dy, [character].into_iter(), MUTED, 2);
-            }
-        }
+        compose_button(frame, key_rect(index), &label, false);
     }
     compose_button(frame, DELETE, "削除", false);
     compose_button(frame, NEWLINE, "改行", false);
     compose_button(frame, CONVERT, "変換", compose.can_convert());
     compose_button(frame, REVIEW, "内容を確認", compose.can_review());
+    for (Rect(x, y, w, h), label, selected) in compose.flick_tiles() {
+        let (fill, ink) = if selected {
+            (SENT, SENT_INK)
+        } else {
+            (0x4bed, INK)
+        };
+        rectangle(frame, x, y, w, h, SENT_INK);
+        rectangle(frame, x + 1, y + 1, w - 2, h - 2, fill);
+        draw_line(
+            frame,
+            x + (w - CELL) / 2,
+            y + (h - CELL) / 2,
+            [label].into_iter(),
+            ink,
+        );
+    }
 }
 
 fn compose_button(frame: &mut [u8], Rect(x, y, w, h): Rect, label: &str, active: bool) {
@@ -590,5 +606,47 @@ mod tests {
         let send = touch(Point { x: 290, y: 399 }, Point { x: 291, y: 378 });
         assert!(view.release(send, &inbox, true));
         assert_eq!(view.sent[0].text, "い");
+    }
+
+    #[test]
+    fn held_key_draws_and_highlights_flick_candidates_until_release_or_cancel() {
+        let mut inbox = demo_inbox();
+        let mut view = View::new(true);
+        let mut nav = Navigation::default();
+        nav.handle(PointerEvent::Down(Point { x: 25, y: 233 }));
+        nav.handle(PointerEvent::Up(Point { x: 160, y: 233 }));
+        assert!(view.tap(Point { x: 200, y: 150 }, &inbox));
+        nav.set_messages_context(true, view.is_detail());
+        let open = Point { x: 230, y: 400 };
+        nav.handle(PointerEvent::Down(open));
+        nav.handle(PointerEvent::Up(open));
+        assert!(view.release(nav.take_message_release().unwrap(), &inbox, true));
+        let idle = view.draw(&mut inbox, true).unwrap();
+
+        let start = Point { x: 233, y: 187 };
+        let left = Point { x: 181, y: 187 };
+        nav.handle(PointerEvent::Down(start));
+        assert!(view.update_flick(nav.message_contact()));
+        let held = view.draw(&mut inbox, true).unwrap();
+        let sample = |x, y| (y * SIZE + x) * 2;
+        let left_fill = sample(162, 171);
+        assert_eq!(&held[left_fill..left_fill + 2], &0x4bed_u16.to_le_bytes());
+
+        nav.handle(PointerEvent::Move(left));
+        assert!(view.update_flick(nav.message_contact()));
+        let moved = view.draw(&mut inbox, true).unwrap();
+        assert_eq!(&moved[left_fill..left_fill + 2], &SENT.to_le_bytes());
+        nav.handle(PointerEvent::Cancel);
+        assert!(view.update_flick(nav.message_contact()));
+        assert_eq!(view.draw(&mut inbox, true).unwrap(), idle);
+
+        nav.handle(PointerEvent::Down(start));
+        assert!(view.update_flick(nav.message_contact()));
+        nav.handle(PointerEvent::Up(left));
+        assert!(view.release(nav.take_message_release().unwrap(), &inbox, true));
+        assert!(view.update_flick(nav.message_contact()));
+        let compose = view.compose.as_ref().unwrap();
+        assert_eq!(compose.reading(), "き");
+        assert_eq!(compose.flick_tiles().count(), 0);
     }
 }

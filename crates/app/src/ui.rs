@@ -77,11 +77,13 @@ pub struct Navigation {
 
 struct Gesture {
     start: Point,
+    current: Point,
     furthest_distance_squared: i32,
 }
 
 impl Gesture {
     fn moved_to(&mut self, point: Point) {
+        self.current = point;
         if !point.inside_display() {
             self.furthest_distance_squared = i32::MAX;
             return;
@@ -135,6 +137,13 @@ impl Navigation {
         self.message_release.take()
     }
 
+    pub fn message_contact(&self) -> Option<(Point, Point)> {
+        self.gesture.as_ref().and_then(|gesture| {
+            (self.screen == Screen::Messages && gesture.furthest_distance_squared != i32::MAX)
+                .then_some((gesture.start, gesture.current))
+        })
+    }
+
     pub fn set_messages_context(&mut self, unread: bool, detail: bool) {
         self.unread_envelope = unread;
         self.message_detail = detail;
@@ -155,6 +164,7 @@ impl Navigation {
                 }
                 self.gesture = start.inside_display().then_some(Gesture {
                     start,
+                    current: start,
                     furthest_distance_squared: 0,
                 });
                 if self.gesture.is_some()

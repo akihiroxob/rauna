@@ -55,6 +55,13 @@ pub struct Compose {
     pending: Option<u32>,
     candidates: Vec<String>,
     review: bool,
+    flick: Option<FlickPreview>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FlickPreview {
+    key: usize,
+    direction: usize,
 }
 
 pub struct ConversionRequest {
@@ -72,6 +79,45 @@ pub enum Edit {
 }
 
 impl Compose {
+    pub fn update_flick(&mut self, contact: Option<(Point, Point)>) -> bool {
+        let next = contact
+            .filter(|_| !self.review && self.candidates.is_empty())
+            .and_then(|(start, current)| {
+                let key = key_at(start)?;
+                // 指を動かして隣のキーに重なっても、最初に押したキーの候補を出す。
+                (KEYS[key][0] != '\0').then_some(FlickPreview {
+                    key,
+                    direction: direction(start, current),
+                })
+            });
+        std::mem::replace(&mut self.flick, next) != next
+    }
+
+    pub fn flick_tiles(&self) -> impl Iterator<Item = (Rect, char, bool)> + '_ {
+        self.flick.into_iter().flat_map(|preview| {
+            let Rect(x, y, w, h) = key_rect(preview.key);
+            let left = x + w / 2 - 25;
+            let top = y + h / 2 - 25;
+            // 方向の並びは KEYS と direction() の中央・左・上・右・下にそろえる。
+            let positions = [
+                (left, top),
+                (left - 52, top),
+                (left, top - 52),
+                (left + 52, top),
+                (left, top + 52),
+            ];
+            KEYS[preview.key]
+                .into_iter()
+                .zip(positions)
+                .enumerate()
+                .filter(|(_, (character, _))| *character != '\0')
+                .map(move |(index, (character, (x, y)))| {
+                    let label = if character == ' ' { '空' } else { character };
+                    (Rect(x, y, 50, 50), label, index == preview.direction)
+                })
+        })
+    }
+
     pub fn input(&mut self, release: Release) -> Edit {
         let Release {
             start, end, tap, ..
@@ -141,7 +187,7 @@ impl Compose {
                 Edit::Unchanged
             };
         }
-        let Some(index) = (0..KEYS.len()).find(|&index| key_rect(index).contains(start)) else {
+        let Some(index) = key_at(start) else {
             return Edit::Unchanged;
         };
         if index == 9 && tap {
@@ -309,6 +355,10 @@ pub fn demo_candidates(reading: &str) -> Vec<String> {
 
 pub fn key_rect(index: usize) -> Rect {
     Rect(83 + index % 3 * 102, 165 + index / 3 * 47, 96, 44)
+}
+
+fn key_at(point: Point) -> Option<usize> {
+    (0..KEYS.len()).find(|&index| key_rect(index).contains(point))
 }
 
 fn direction(start: Point, end: Point) -> usize {

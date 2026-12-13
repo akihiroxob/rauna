@@ -89,24 +89,28 @@ pub(super) fn draw(compose: &Compose, pixels: &mut [u32], recipient: &str) {
             key[0].to_string()
         };
         button(pixels, key_rect(index), &label, false);
-        let Rect(x, y, _, _) = key_rect(index);
-        for (&character, (dx, dy)) in key[1..].iter().zip([(13, 14), (38, 0), (70, 14), (38, 30)]) {
-            if character != '\0' && character != ' ' {
-                text(
-                    pixels,
-                    Rect(x + dx, y + dy, 20, 14),
-                    &character.to_string(),
-                    10.0,
-                    MUTED,
-                    true,
-                );
-            }
-        }
     }
     button(pixels, DELETE, "削除", false);
     button(pixels, NEWLINE, "改行", false);
     button(pixels, CONVERT, "変換", compose.can_convert());
     button(pixels, REVIEW, "内容を確認", compose.can_review());
+    for (rect @ Rect(x, y, w, h), label, selected) in compose.flick_tiles() {
+        let (fill, ink) = if selected {
+            (SENT, SENT_INK)
+        } else {
+            (0x4b695c, INK)
+        };
+        rounded(pixels, rect, 9, SENT_INK, 0, 0..466);
+        rounded(pixels, Rect(x + 1, y + 1, w - 2, h - 2), 8, fill, 0, 0..466);
+        text(
+            pixels,
+            Rect(x, y, w, h),
+            &label.to_string(),
+            24.0,
+            ink,
+            true,
+        );
+    }
 }
 
 fn button(pixels: &mut [u32], rect @ Rect(x, y, w, h): Rect, label: &str, active: bool) {

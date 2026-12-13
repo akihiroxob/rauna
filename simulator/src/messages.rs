@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn demo_flick_composes_and_only_explicit_confirmation_sends() {
-        let inbox = demo_inbox();
+        let mut inbox = demo_inbox();
         let mut view = View::new(true);
         let press = |x, y| Release {
             start: Point { x, y },
@@ -124,12 +124,25 @@ mod tests {
         assert!(view.pointer(press(230, 390), &inbox, true));
         assert!(!view.edit(press(300, 385)));
 
+        let start = Point { x: 130, y: 200 };
+        let end = Point { x: 130, y: 181 };
+        assert!(view.update_flick(Some((start, start))));
+        let mut pixels = vec![0; WIDTH * HEIGHT];
+        view.draw(&mut pixels, &mut inbox, true).unwrap();
+        let top_tile = 120 * WIDTH + 112;
+        assert_ne!(pixels[top_tile], SENT);
+        assert!(view.update_flick(Some((start, end))));
+        view.draw(&mut pixels, &mut inbox, true).unwrap();
+        assert_eq!(pixels[top_tile], SENT);
         assert!(view.edit(Release {
-            start: Point { x: 130, y: 200 },
-            end: Point { x: 130, y: 181 },
+            start,
+            end,
             tap: false,
             near_tap: true,
         }));
+        assert!(view.update_flick(None));
+        view.draw(&mut pixels, &mut inbox, true).unwrap();
+        assert_ne!(pixels[top_tile], SENT);
         assert!(view.edit(press(130, 330)));
         assert!(view.edit(press(130, 330)));
         assert!(!view.edit(press(300, 385)));
@@ -168,6 +181,12 @@ impl View {
 
     pub fn is_detail(&self) -> bool {
         self.contact.is_some()
+    }
+
+    pub fn update_flick(&mut self, contact: Option<(Point, Point)>) -> bool {
+        self.compose
+            .as_mut()
+            .is_some_and(|compose| compose.update_flick(contact))
     }
 
     pub fn input(

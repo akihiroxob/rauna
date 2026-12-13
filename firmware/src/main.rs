@@ -149,6 +149,7 @@ fn main() {
             wifi_view,
             clock,
             message_release,
+            message_contact,
         ) = {
             let mut nav = navigation.lock().unwrap();
             nav.set_messages_context(inbox.has_unread(), inbox_view.is_detail());
@@ -180,6 +181,7 @@ fn main() {
                 redraw.then(|| wifi.view()),
                 clock,
                 nav.take_message_release(),
+                nav.message_contact(),
             )
         };
 
@@ -206,6 +208,8 @@ fn main() {
         let sent_before = inbox_view.sent_count();
         let inbox_input = show_messages
             && message_release.is_some_and(|release| inbox_view.release(release, &inbox, online));
+        let flick_changed =
+            show_messages && inbox_view.update_flick(if online { message_contact } else { None });
         if inbox_view.sent_count() != sent_before {
             println!("Inbox demo: message confirmed");
         }
@@ -273,7 +277,12 @@ fn main() {
             }
             previous_unread = unread;
         } else if show_messages {
-            if opened || inbox_input || update == Some(true) || online != previous_online {
+            if opened
+                || inbox_input
+                || flick_changed
+                || update == Some(true)
+                || online != previous_online
+            {
                 let next = inbox_view
                     .draw(&mut inbox, online)
                     .expect("Decoding inbox preview failed");

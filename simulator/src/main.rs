@@ -152,6 +152,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         navigation.set_messages_context(inbox.has_unread(), messages.is_detail());
         let release = mouse.update(&window, &mut navigation);
+        let message_contact = navigation.message_contact();
+        // 円形画面の外へ出たドラッグなど、ナビゲーションが取り消した操作は渡さない。
+        let message_release = navigation.take_message_release().and(release);
         let request = navigation.wifi().request();
         if let Some(id) = request {
             let (current_id, since) = *scan.get_or_insert((id, now));
@@ -206,7 +209,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let inbox_input = show_messages
             && previous_screen == Screen::Messages
-            && messages.input(&window, release, &inbox, online);
+            && messages.input(&window, message_release, &inbox, online);
+        let flick_changed =
+            show_messages && messages.update_flick(if online { message_contact } else { None });
         if current == Screen::Clock && window.is_key_pressed(Key::B, KeyRepeat::No) {
             battery_index = (battery_index + 1) % battery_levels.len();
         }
@@ -247,7 +252,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 messages::envelope(&mut screen);
             }
         } else if show_messages {
-            if messages_opened || inbox_input || update == Some(true) || online != previous_online {
+            if messages_opened
+                || inbox_input
+                || flick_changed
+                || update == Some(true)
+                || online != previous_online
+            {
                 messages.draw(&mut screen, &mut inbox, online)?;
             }
         } else if current != previous_screen
