@@ -1,6 +1,6 @@
 use super::{
     Inbox, Message,
-    compose::{Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND, key_rect},
+    compose::{BACK, Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND, key_rect},
 };
 use crate::{
     preview::decode_background,
@@ -10,6 +10,9 @@ use crate::{
 const FONT: &[u8] = include_bytes!("../../../../assets/ui/fonts/inbox-jp.bin");
 const BACKDROP: &[u8] = include_bytes!("../../../../assets/ui/messages_inbox.rgb565.zlib");
 const OFFLINE: &[u8] = include_bytes!("../../../../assets/ui/messages.rgb565.zlib");
+const THREAD: &[u8] = include_bytes!("../../../../assets/ui/messages_thread.rgb565.zlib");
+const THREAD_OFFLINE: &[u8] =
+    include_bytes!("../../../../assets/ui/messages_thread_offline.rgb565.zlib");
 
 const SIZE: usize = DISPLAY_SIZE as usize;
 const CELL: usize = 20;
@@ -26,16 +29,17 @@ const CARD: u16 = 0x3288;
 const SENT: u16 = 0xc5b1;
 const SENT_INK: u16 = 0x1964;
 const DEMO_SEND: Rect = Rect(112, 378, 242, 50);
-const DEMO_PAGER_Y: usize = 328;
-const PAGER_Y: usize = 352;
+const THREAD_PAGER_Y: usize = 328;
+const LIST_PAGER_Y: usize = 352;
 
 pub const ENVELOPE_ROWS: std::ops::Range<usize> = 222..244;
+pub const ENVELOPE_COLUMNS: std::ops::Range<usize> = 15..47;
 
 pub fn envelope_pixel(x: usize, y: usize) -> Option<u16> {
-    if !(18..50).contains(&x) || !(223..243).contains(&y) {
+    if !ENVELOPE_COLUMNS.contains(&x) || !(223..243).contains(&y) {
         return None;
     }
-    let column = x - 18;
+    let column = x - ENVELOPE_COLUMNS.start;
     let row = y - 223;
     let outline = row == 0 || row == 19 || column == 0 || column == 31;
     let fold = row == column.min(31 - column) * 3 / 4;
@@ -71,6 +75,10 @@ impl View {
 
     pub fn sent_count(&self) -> usize {
         self.sent.len()
+    }
+
+    pub fn is_detail(&self) -> bool {
+        self.contact.is_some()
     }
 
     pub fn release(&mut self, release: Release, inbox: &Inbox, online: bool) -> bool {
@@ -120,13 +128,13 @@ impl View {
     pub fn tap(&mut self, point: Point, inbox: &Inbox) -> bool {
         let Point { x, y } = point;
         if let Some(contact) = self.contact.as_deref() {
-            if (91..145).contains(&x) && (57..100).contains(&y) {
+            if BACK.contains(point) {
                 self.contact = None;
                 self.message = None;
                 return true;
             }
-            let top = self.pager_y() as i32;
-            if !(top - 4..top + if self.demo { 45 } else { 52 }).contains(&y) {
+            let top = THREAD_PAGER_Y as i32;
+            if !(top - 4..top + 45).contains(&y) {
                 return false;
             }
             let messages = self.history(contact, inbox);
@@ -191,19 +199,14 @@ impl View {
         if !online && inbox.contacts.is_empty() {
             return decode_background(OFFLINE);
         }
-        let mut frame = decode_background(BACKDROP)?;
-        if !online {
-            centered(&mut frame, 103, "通信できません", MUTED);
-        }
         if let Some(id) = self.contact.as_deref() {
             if let Some(contact) = inbox.contacts.iter().find(|contact| contact.id == id) {
                 if let Some(compose) = &self.compose {
-                    let mut frame = decode_background(include_bytes!(
-                        "../../../../assets/ui/messages_thread.rgb565.zlib"
-                    ))?;
+                    let mut frame = decode_background(THREAD)?;
                     draw_compose(&mut frame, compose, &contact.name);
                     return Ok(frame);
                 }
+                let frame = decode_background(if online { THREAD } else { THREAD_OFFLINE })?;
                 return Ok(self.draw_thread(
                     frame,
                     inbox,
@@ -213,6 +216,10 @@ impl View {
                 ));
             }
             self.reset();
+        }
+        let mut frame = decode_background(BACKDROP)?;
+        if !online {
+            centered(&mut frame, 103, "通信できません", MUTED);
         }
         if inbox.contacts.is_empty() {
             centered(&mut frame, 213, "連絡先はまだありません", MUTED);
@@ -239,7 +246,7 @@ impl View {
         }
         pager(
             &mut frame,
-            PAGER_Y,
+            LIST_PAGER_Y,
             self.contact_page > 0,
             self.contact_page + 1 < pages,
             None,
@@ -259,10 +266,6 @@ impl View {
         )
     }
 
-    fn pager_y(&self) -> usize {
-        if self.demo { DEMO_PAGER_Y } else { PAGER_Y }
-    }
-
     fn draw_thread(
         &mut self,
         mut frame: Vec<u8>,
@@ -271,9 +274,8 @@ impl View {
         name: String,
         online: bool,
     ) -> Vec<u8> {
-        draw_line(&mut frame, 105, 59, "‹".chars(), INK);
-        let name: String = name.chars().take(14).collect();
-        centered(&mut frame, 132, &name, GOLD);
+        let name: String = name.chars().take(11).collect();
+        centered(&mut frame, 54, &name, INK);
         let messages: Vec<_> = self
             .sent
             .iter()
@@ -289,7 +291,7 @@ impl View {
             } else {
                 (72, CARD, INK)
             };
-            rectangle(&mut frame, x, 173, 322, self.pager_y() - 181, fill);
+            rectangle(&mut frame, x, 173, 322, THREAD_PAGER_Y - 175, fill);
             if self.message.as_deref() != Some(&message.id) {
                 self.body_page = 0;
             }
@@ -310,7 +312,7 @@ impl View {
             }
             pager(
                 &mut frame,
-                self.pager_y(),
+                THREAD_PAGER_Y,
                 index > 0 || self.body_page > 0,
                 index + 1 < messages.len() || self.body_page + 1 < pages,
                 Some((index + 1, messages.len())),
@@ -418,7 +420,7 @@ fn pager(frame: &mut [u8], y: usize, left: bool, right: bool, position: Option<(
         }
     }
     if let Some((index, count)) = position {
-        centered(frame, y + 11, &format!("{index}/{count}"), MUTED);
+        centered(frame, y + 8, &format!("{index}/{count}"), MUTED);
     }
 }
 
@@ -491,11 +493,13 @@ mod tests {
         assert_ne!(contacts, thread);
         assert!(!inbox.is_unread("2"));
         assert!(inbox.is_unread("1"));
-        assert!(view.tap(Point { x: 326, y: 373 }, &inbox));
+        assert!(view.tap(Point { x: 326, y: 348 }, &inbox));
         view.draw(&mut inbox, true).unwrap();
         assert!(!inbox.is_unread("1"));
         inbox.apply(inbox.contacts.clone(), vec![Change::Deleted("2".into())], 4);
         assert_ne!(view.draw(&mut inbox, false).unwrap(), thread);
+        assert!(view.tap(Point { x: 26, y: 233 }, &inbox));
+        assert!(!view.is_detail());
     }
 
     #[test]

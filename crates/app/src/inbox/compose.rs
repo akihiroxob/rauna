@@ -39,6 +39,7 @@ pub const SEND: Rect = Rect(242, 340, 128, 57);
 pub const EDIT: Rect = Rect(96, 340, 128, 57);
 pub const DELETE: Rect = Rect(396, 205, 47, 42);
 pub const NEWLINE: Rect = Rect(392, 261, 48, 42);
+pub const BACK: Rect = Rect(8, 193, 58, 80);
 
 #[derive(Default)]
 pub struct Compose {
@@ -59,7 +60,7 @@ impl Compose {
             start, end, tap, ..
         } = release;
         let hit = |rect: Rect| tap && rect.contains(start) && rect.contains(end);
-        if hit(Rect(8, 185, 68, 95)) || self.review && EDIT.button_tap(release) {
+        if hit(BACK) || self.review && EDIT.button_tap(release) {
             if self.review {
                 self.review = false;
                 return Edit::Changed;

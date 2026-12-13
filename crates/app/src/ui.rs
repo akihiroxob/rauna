@@ -71,6 +71,8 @@ pub struct Navigation {
     committed_levels: Levels,
     wifi: Wifi,
     message_release: Option<Release>,
+    unread_envelope: bool,
+    message_detail: bool,
 }
 
 struct Gesture {
@@ -133,6 +135,11 @@ impl Navigation {
         self.message_release.take()
     }
 
+    pub fn set_messages_context(&mut self, unread: bool, detail: bool) {
+        self.unread_envelope = unread;
+        self.message_detail = detail;
+    }
+
     pub fn handle(&mut self, event: PointerEvent) {
         match event {
             PointerEvent::Down(start) => {
@@ -179,11 +186,24 @@ impl Navigation {
                     if self.handle_wifi_gesture(&gesture, end, is_tap) {
                         return;
                     }
-                    let next = swipe(self.screen, gesture.start, end).or_else(|| {
-                        is_tap
-                            .then(|| tap(self.screen, gesture.start, end))
-                            .flatten()
-                    });
+                    let opens_inbox = self.screen == Screen::Main
+                        && self.unread_envelope
+                        && gesture.furthest_distance_squared <= 24 * 24
+                        && [gesture.start, end]
+                            .into_iter()
+                            .all(crate::inbox::envelope_hit);
+                    let next = if opens_inbox {
+                        Some(Screen::Messages)
+                    } else if self.screen == Screen::Messages && self.message_detail {
+                        // A detail view owns its pointer gestures, including keyboard flicks.
+                        None
+                    } else {
+                        swipe(self.screen, gesture.start, end).or_else(|| {
+                            is_tap
+                                .then(|| tap(self.screen, gesture.start, end))
+                                .flatten()
+                        })
+                    };
                     if let Some(next) = next {
                         self.screen = next;
                         self.message_release = None;
@@ -454,6 +474,27 @@ mod tests {
             gesture(&mut nav, reverse_edge, (233, 233));
             assert_eq!(nav.screen(), Screen::Main);
         }
+    }
+
+    #[test]
+    fn unread_envelope_opens_the_list_and_only_the_list_exits_at_the_edge() {
+        let mut nav = Navigation::default();
+        gesture(&mut nav, (31, 233), (31, 233));
+        assert_eq!(nav.screen(), Screen::Main);
+
+        nav.set_messages_context(true, false);
+        gesture(&mut nav, (20, 233), (36, 234));
+        assert_eq!(nav.screen(), Screen::Messages);
+        assert!(nav.take_message_release().is_none());
+
+        nav.set_messages_context(true, true);
+        gesture(&mut nav, (445, 233), (233, 233));
+        assert_eq!(nav.screen(), Screen::Messages);
+        assert!(!nav.take_message_release().unwrap().tap);
+
+        nav.set_messages_context(true, false);
+        gesture(&mut nav, (445, 233), (233, 233));
+        assert_eq!(nav.screen(), Screen::Main);
     }
 
     #[test]

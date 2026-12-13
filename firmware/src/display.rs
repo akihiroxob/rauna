@@ -39,7 +39,7 @@ impl Display {
             if unread {
                 for y in top..top + rows {
                     if rauna_app::inbox::bitmap::ENVELOPE_ROWS.contains(&y) {
-                        for x in 18..50 {
+                        for x in rauna_app::inbox::bitmap::ENVELOPE_COLUMNS {
                             if let Some(color) = rauna_app::inbox::bitmap::envelope_pixel(x, y) {
                                 pixels[(y - top) * WIDTH + x] = color;
                             }

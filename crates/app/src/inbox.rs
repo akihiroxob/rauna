@@ -6,6 +6,15 @@ pub mod api;
 pub mod bitmap;
 pub mod compose;
 
+pub fn envelope_hit(point: crate::ui::Point) -> bool {
+    if !point.inside_display() {
+        return false;
+    }
+    let dx = point.x - 31;
+    let dy = point.y - 233;
+    dx * dx + dy * dy <= 22 * 22
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Contact {
     pub id: String,

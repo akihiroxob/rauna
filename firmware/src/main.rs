@@ -151,6 +151,7 @@ fn main() {
             message_release,
         ) = {
             let mut nav = navigation.lock().unwrap();
+            nav.set_messages_context(inbox.has_unread(), inbox_view.is_detail());
             if !wifi_available {
                 if let Some(request) = nav.wifi().request() {
                     nav.wifi_mut().complete(request, Err(()));

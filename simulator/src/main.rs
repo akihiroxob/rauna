@@ -150,6 +150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             SystemTime::now()
         };
 
+        navigation.set_messages_context(inbox.has_unread(), messages.is_detail());
         let release = mouse.update(&window, &mut navigation);
         let request = navigation.wifi().request();
         if let Some(id) = request {

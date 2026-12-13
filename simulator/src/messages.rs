@@ -163,6 +163,10 @@ impl View {
         }
     }
 
+    pub fn is_detail(&self) -> bool {
+        self.contact.is_some()
+    }
+
     pub fn input(
         &mut self,
         window: &Window,
@@ -243,7 +247,7 @@ impl View {
 
     fn tap(&mut self, Point { x, y }: Point, inbox: &Inbox) -> bool {
         if self.contact.is_some() {
-            if (8..76).contains(&x) && (185..280).contains(&y) {
+            if rauna_app::inbox::compose::BACK.contains(Point { x, y }) {
                 self.contact = None;
                 return true;
             }
@@ -626,11 +630,12 @@ fn rounded(
 }
 
 pub fn envelope(pixels: &mut [u32]) {
-    for (row, y) in (223..243).enumerate() {
-        for (column, x) in (18..50).enumerate() {
-            let outline = row == 0 || row == 19 || column == 0 || column == 31;
-            let fold = row == column.min(31 - column) * 3 / 4;
-            pixels[y * WIDTH + x] = if outline || fold { GOLD } else { 0x53391f };
+    use rauna_app::inbox::bitmap::{ENVELOPE_COLUMNS, ENVELOPE_ROWS, envelope_pixel};
+    for y in ENVELOPE_ROWS {
+        for x in ENVELOPE_COLUMNS {
+            if let Some(color) = envelope_pixel(x, y) {
+                pixels[y * WIDTH + x] = crate::rgb565_to_rgb888(color);
+            }
         }
     }
 }
