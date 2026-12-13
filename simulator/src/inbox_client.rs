@@ -71,6 +71,10 @@ impl Client {
             .map_err(|_| ())
     }
 
+    pub fn cache_scope(&self) -> crate::inbox_cache::Scope {
+        crate::inbox_cache::scope(&self.url, &self.authorization)
+    }
+
     fn sync(&self, after: u64) -> Result<PageUpdate, ()> {
         let page = self.get(&format!("/v1/sync?after={after}&limit=12"))?;
         let contacts = self.get("/v1/contacts")?;
@@ -120,6 +124,7 @@ impl Sync {
                         };
                     self.retry = Duration::from_secs(5);
                     inbox.apply(update.contacts, update.changes, update.cursor);
+                    inbox.retain_recent(100);
                     true
                 }
                 Err(()) => {

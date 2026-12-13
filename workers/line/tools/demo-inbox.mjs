@@ -1,9 +1,11 @@
-import { createHash, createHmac } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 
 const port = 8787;
-const token = "A".repeat(43);
+const token = randomBytes(32).toString("base64url");
 const secret = "rauna-demo-channel";
 const destination = "UdemoBot";
 const worker = new Miniflare(convertV4MiniflareOptions({
@@ -42,7 +44,9 @@ try {
     body,
   });
   if (response.status !== 200) throw new Error(`Demo webhook returned HTTP ${response.status}`);
-  console.log(`RAUNA_INBOX_URL=http://127.0.0.1:${port} RAUNA_INBOX_TOKEN=${token} cargo run --release --locked -p rauna-simulator -- --awake`);
+  const directory = await mkdtemp(join(tmpdir(), "rauna-inbox-demo-"));
+  const quotedDirectory = "'" + directory.replaceAll("'", "'\\''") + "'";
+  console.log(`RAUNA_DATA_DIR=${quotedDirectory} RAUNA_INBOX_URL=http://127.0.0.1:${port} RAUNA_INBOX_TOKEN=${token} cargo run --release --locked -p rauna-simulator -- --awake`);
   await new Promise((resolve) => {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);

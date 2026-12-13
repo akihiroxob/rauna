@@ -1,3 +1,4 @@
+mod inbox_cache;
 mod inbox_client;
 mod messages;
 mod room;
@@ -70,13 +71,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         room.start_present(&mut window);
     }
-    let mut sync = if demo {
+    let client = if demo {
         None
     } else {
-        inbox_client::Client::from_env()?.map(inbox_client::Sync::new)
+        inbox_client::Client::from_env()?
     };
+    let settings_path = settings::path();
+    let mut cache = client
+        .as_ref()
+        .zip(settings_path.as_deref())
+        .and_then(|(client, path)| {
+            match inbox_cache::Cache::open(path.with_file_name("inbox-cache"), client.cache_scope())
+            {
+                Ok(cache) => Some(cache),
+                Err(error) => {
+                    eprintln!("Inbox cache could not be opened: {error}");
+                    None
+                }
+            }
+        });
+    let mut sync = client.map(inbox_client::Sync::new);
     let mut inbox = if demo {
         rauna_app::inbox::demo_inbox()
+    } else if let Some(cache) = &cache {
+        cache.load().unwrap_or_else(|error| {
+            eprintln!("Inbox cache could not be read: {error}");
+            Default::default()
+        })
     } else {
         Default::default()
     };
@@ -87,7 +108,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut screen = vec![0; WIDTH * HEIGHT];
     let mut dimmed = vec![0; WIDTH * HEIGHT];
-    let settings_path = settings::path();
     let (initial, wifi_initial) = settings_path.as_deref().map_or_else(
         || (Default::default(), true),
         |path| {
@@ -245,6 +265,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         previous_clock = clock;
         previous_levels = levels;
         previous_online = online;
+        if let Some(cache) = &mut cache
+            && let Err(error) = cache.checkpoint(&inbox, now)
+        {
+            eprintln!("Inbox cache could not be saved: {error}");
+        }
 
         let brightness = u32::from(levels.get(Level::Brightness));
         if brightness == 100 {

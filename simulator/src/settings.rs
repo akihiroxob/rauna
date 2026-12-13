@@ -3,6 +3,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub fn path() -> Option<PathBuf> {
+    if let Some(directory) = std::env::var_os("RAUNA_DATA_DIR").filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(directory).join("levels"));
+    }
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Rauna/levels"))
 }
 

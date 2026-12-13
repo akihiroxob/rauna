@@ -1,15 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 pub mod api;
 pub mod bitmap;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Contact {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Message {
     pub id: String,
     pub contact_id: String,
@@ -28,10 +30,14 @@ pub struct Inbox {
     pub contacts: Vec<Contact>,
     messages: BTreeMap<String, Message>,
     unread: BTreeSet<String>,
+    revision: u64,
 }
 
 impl Inbox {
     pub fn apply(&mut self, contacts: Vec<Contact>, changes: Vec<Change>, cursor: u64) {
+        if self.contacts != contacts || self.cursor != cursor || !changes.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         let allowed: BTreeSet<_> = contacts.iter().map(|contact| contact.id.as_str()).collect();
         self.messages
             .retain(|_, message| allowed.contains(message.contact_id.as_str()));
@@ -77,7 +83,55 @@ impl Inbox {
     }
 
     pub fn mark_read(&mut self, id: &str) {
-        self.unread.remove(id);
+        if self.unread.remove(id) {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn write_snapshot(&self, output: impl std::io::Write) -> Result<(), serde_json::Error> {
+        serde_json::to_writer(
+            output,
+            &SnapshotRef {
+                format: 1,
+                cursor: self.cursor,
+                contacts: &self.contacts,
+                messages: &self.messages,
+                unread: &self.unread,
+            },
+        )
+    }
+
+    pub fn read_snapshot(input: impl std::io::Read) -> Result<Self, &'static str> {
+        let saved: Snapshot =
+            serde_json::from_reader(input).map_err(|_| "Invalid inbox snapshot")?;
+        let allowed: BTreeSet<_> = saved
+            .contacts
+            .iter()
+            .map(|contact| contact.id.as_str())
+            .collect();
+        if saved.format != 1
+            || allowed.len() != saved.contacts.len()
+            || saved.messages.iter().any(|(id, message)| {
+                id != &message.id || !allowed.contains(message.contact_id.as_str())
+            })
+            || !saved
+                .unread
+                .iter()
+                .all(|id| saved.messages.contains_key(id))
+        {
+            return Err("Invalid inbox snapshot");
+        }
+        Ok(Self {
+            cursor: saved.cursor,
+            contacts: saved.contacts,
+            messages: saved.messages,
+            unread: saved.unread,
+            revision: 0,
+        })
     }
 
     pub fn retain_recent(&mut self, limit: usize) {
@@ -97,7 +151,26 @@ impl Inbox {
             .collect();
         self.messages.retain(|id, _| keep.contains(id));
         self.unread.retain(|id| keep.contains(id));
+        self.revision = self.revision.wrapping_add(1);
     }
+}
+
+#[derive(Serialize)]
+struct SnapshotRef<'a> {
+    format: u8,
+    cursor: u64,
+    contacts: &'a [Contact],
+    messages: &'a BTreeMap<String, Message>,
+    unread: &'a BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    format: u8,
+    cursor: u64,
+    contacts: Vec<Contact>,
+    messages: BTreeMap<String, Message>,
+    unread: BTreeSet<String>,
 }
 
 pub fn demo_inbox() -> Inbox {
