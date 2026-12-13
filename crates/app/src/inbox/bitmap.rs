@@ -1,6 +1,9 @@
 use super::{
     Inbox, Message,
-    compose::{BACK, Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND, key_rect},
+    compose::{
+        BACK, CONVERT, Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND,
+        candidate_rect, demo_candidates, key_rect, tail,
+    },
 };
 use crate::{
     preview::decode_background,
@@ -90,6 +93,9 @@ impl View {
             return match compose.input(release) {
                 Edit::Unchanged => false,
                 Edit::Changed => true,
+                Edit::Convert(request) => {
+                    compose.resolve(request.id, demo_candidates(&request.reading))
+                }
                 Edit::Back => {
                     self.compose = None;
                     true
@@ -343,14 +349,24 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str) {
         compose_button(frame, SEND, "送信する", true);
         return;
     }
+    if !compose.candidates().is_empty() {
+        centered(frame, 106, "変換候補", MUTED);
+        for (index, value) in compose.candidates().iter().enumerate() {
+            let label = if value == compose.reading() {
+                "そのまま確定".into()
+            } else {
+                value.chars().take(13).collect::<String>()
+            };
+            compose_button(frame, candidate_rect(index), &label, index == 0);
+        }
+        return;
+    }
     rectangle(frame, 76, 106, 314, 54, CARD);
-    if compose.body().is_empty() {
+    if compose.body().is_empty() && compose.reading().is_empty() {
         centered(frame, 126, "メッセージを入力", MUTED);
     } else {
-        let lines: Vec<_> = lines(compose.body()).collect();
-        for (row, line) in lines.iter().skip(lines.len().saturating_sub(2)).enumerate() {
-            draw_line(frame, 91, 109 + row * 22, line.chars(), INK);
-        }
+        draw_line(frame, 91, 109, tail(compose.body(), 14).chars(), INK);
+        draw_line(frame, 91, 134, tail(compose.reading(), 14).chars(), GOLD);
     }
     for (index, key) in KEYS.iter().enumerate() {
         let rect @ Rect(x, y, _, _) = key_rect(index);
@@ -368,6 +384,7 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str) {
     }
     compose_button(frame, DELETE, "削除", false);
     compose_button(frame, NEWLINE, "改行", false);
+    compose_button(frame, CONVERT, "変換", compose.can_convert());
     compose_button(frame, REVIEW, "内容を確認", compose.can_review());
 }
 
@@ -528,9 +545,11 @@ mod tests {
         };
         assert!(view.release(press(210, 150), &inbox, true));
         assert!(view.release(press(230, 418), &inbox, true));
-        assert!(!view.release(press(230, 402), &inbox, true));
+        assert!(!view.release(press(300, 385), &inbox, true));
         assert!(view.release(press(130, 200), &inbox, true));
-        assert!(view.release(press(230, 402), &inbox, true));
+        assert!(view.release(press(150, 385), &inbox, true));
+        assert!(view.release(press(230, 170), &inbox, true));
+        assert!(view.release(press(300, 385), &inbox, true));
         assert_eq!(view.sent_count(), 0);
         assert!(view.release(press(303, 389), &inbox, true));
         assert_eq!(view.sent_count(), 1);
@@ -559,7 +578,11 @@ mod tests {
 
         let flick = touch(Point { x: 134, y: 185 }, Point { x: 113, y: 185 });
         assert!(view.release(flick, &inbox, true));
-        let review = touch(Point { x: 230, y: 352 }, Point { x: 230, y: 372 });
+        let convert = touch(Point { x: 150, y: 352 }, Point { x: 150, y: 372 });
+        assert!(view.release(convert, &inbox, true));
+        let candidate = touch(Point { x: 230, y: 170 }, Point { x: 230, y: 170 });
+        assert!(view.release(candidate, &inbox, true));
+        let review = touch(Point { x: 300, y: 352 }, Point { x: 300, y: 372 });
         assert!(view.release(review, &inbox, true));
         let across = touch(Point { x: 220, y: 369 }, Point { x: 242, y: 369 });
         assert!(!view.release(across, &inbox, true));

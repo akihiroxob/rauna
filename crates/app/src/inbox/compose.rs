@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use crate::ui::{Point, Release};
 
 #[derive(Clone, Copy)]
@@ -20,6 +22,9 @@ impl Rect {
 }
 
 const LIMIT: usize = 60;
+const MAX_CANDIDATES: usize = 3;
+// 入力画面を閉じて開き直したあとも、前の画面の応答と識別できるようにする。
+static NEXT_CONVERSION: AtomicU32 = AtomicU32::new(1);
 pub const KEYS: [[char; 5]; 12] = [
     ['あ', 'い', 'う', 'え', 'お'],
     ['か', 'き', 'く', 'け', 'こ'],
@@ -34,7 +39,8 @@ pub const KEYS: [[char; 5]; 12] = [
     ['わ', 'を', 'ん', 'ー', ' '],
     ['、', '。', '？', '！', '…'],
 ];
-pub const REVIEW: Rect = Rect(126, 356, 214, 55);
+pub const CONVERT: Rect = Rect(96, 356, 128, 55);
+pub const REVIEW: Rect = Rect(242, 356, 128, 55);
 pub const SEND: Rect = Rect(242, 340, 128, 57);
 pub const EDIT: Rect = Rect(96, 340, 128, 57);
 pub const DELETE: Rect = Rect(396, 205, 47, 42);
@@ -43,14 +49,25 @@ pub const BACK: Rect = Rect(8, 193, 58, 80);
 
 #[derive(Default)]
 pub struct Compose {
+    // 確定していない読みは送信する本文に含めない。
     body: String,
+    reading: String,
+    pending: Option<u32>,
+    candidates: Vec<String>,
     review: bool,
+}
+
+pub struct ConversionRequest {
+    pub id: u32,
+    // 候補の取得に必要な読みだけを渡し、すでに確定した本文は送らない。
+    pub reading: String,
 }
 
 pub enum Edit {
     Unchanged,
     Changed,
     Back,
+    Convert(ConversionRequest),
     Sent(String),
 }
 
@@ -60,33 +77,65 @@ impl Compose {
             start, end, tap, ..
         } = release;
         let hit = |rect: Rect| tap && rect.contains(start) && rect.contains(end);
-        if hit(BACK) || self.review && EDIT.button_tap(release) {
-            if self.review {
+        if hit(BACK) {
+            if self.review || !self.candidates.is_empty() {
                 self.review = false;
+                self.candidates.clear();
                 return Edit::Changed;
             }
             return Edit::Back;
         }
         if self.review {
-            if SEND.button_tap(release) && !self.body.trim().is_empty() {
+            if EDIT.button_tap(release) {
+                self.review = false;
+                return Edit::Changed;
+            }
+            if SEND.button_tap(release) && self.can_review() {
                 return Edit::Sent(std::mem::take(&mut self.body));
             }
             return Edit::Unchanged;
         }
-        if REVIEW.button_tap(release) && !self.body.trim().is_empty() {
+        if !self.candidates.is_empty() {
+            // 候補を選んだタップを、背後にあるキーボードの操作としても扱わない。
+            for (index, candidate) in self.candidates.iter().enumerate() {
+                if candidate_rect(index).button_tap(release) {
+                    self.body.push_str(candidate);
+                    self.reading.clear();
+                    self.candidates.clear();
+                    return Edit::Changed;
+                }
+            }
+            return Edit::Unchanged;
+        }
+        if CONVERT.button_tap(release) && self.can_convert() {
+            let id = NEXT_CONVERSION.fetch_add(1, Ordering::Relaxed);
+            self.pending = Some(id);
+            return Edit::Convert(ConversionRequest {
+                id,
+                reading: self.reading.clone(),
+            });
+        }
+        if REVIEW.button_tap(release) && self.can_review() {
             self.review = true;
             return Edit::Changed;
         }
         if hit(DELETE) {
-            return if self.body.pop().is_some() {
+            let value = if self.reading.is_empty() {
+                &mut self.body
+            } else {
+                &mut self.reading
+            };
+            return if value.pop().is_some() {
+                self.pending = None;
                 Edit::Changed
             } else {
                 Edit::Unchanged
             };
         }
         if hit(NEWLINE) {
-            // Keep the whole confirmation readable without a second scroll region.
-            return if self.body.matches('\n').count() < 3 {
+            // 確認画面に全文を表示できる行数に収める。
+            let breaks = self.body.matches('\n').count() + self.reading.matches('\n').count();
+            return if breaks < 3 {
                 self.push('\n')
             } else {
                 Edit::Unchanged
@@ -96,7 +145,8 @@ impl Compose {
             return Edit::Unchanged;
         };
         if index == 9 && tap {
-            return if cycle(&mut self.body) {
+            return if cycle(&mut self.reading) {
+                self.pending = None;
                 Edit::Changed
             } else {
                 Edit::Unchanged
@@ -111,24 +161,150 @@ impl Compose {
     }
 
     fn push(&mut self, character: char) -> Edit {
-        if self.body.chars().count() == LIMIT {
+        if self.body.chars().count() + self.reading.chars().count() >= LIMIT {
             return Edit::Unchanged;
         }
-        self.body.push(character);
+        self.pending = None;
+        self.reading.push(character);
         Edit::Changed
+    }
+
+    pub fn resolve(&mut self, id: u32, values: Vec<String>) -> bool {
+        // キー入力や削除のあとに届いた古い候補で、現在の読みを上書きしない。
+        if self.pending != Some(id) {
+            return false;
+        }
+        self.pending = None;
+        let remaining = LIMIT - self.body.chars().count();
+        // 最後の枠は、変換せずに読みを確定する選択肢に残す。
+        for candidate in values {
+            if self.candidates.len() >= MAX_CANDIDATES - 1 {
+                break;
+            }
+            if !candidate.trim().is_empty()
+                && candidate.chars().count() <= remaining
+                && !candidate.contains('\n')
+                && candidate != self.reading
+                && !self.candidates.contains(&candidate)
+            {
+                self.candidates.push(candidate);
+            }
+        }
+        // 候補がなくても、入力したかなを明示的に選んで確定できる。
+        self.candidates.push(self.reading.clone());
+        true
     }
 
     pub fn body(&self) -> &str {
         &self.body
     }
-
+    pub fn reading(&self) -> &str {
+        &self.reading
+    }
+    pub fn candidates(&self) -> &[String] {
+        &self.candidates
+    }
     pub fn is_review(&self) -> bool {
         self.review
     }
-
-    pub fn can_review(&self) -> bool {
-        !self.body.trim().is_empty()
+    pub fn can_convert(&self) -> bool {
+        self.pending.is_none() && !self.reading.is_empty()
     }
+    pub fn can_review(&self) -> bool {
+        self.reading.is_empty() && !self.body.trim().is_empty()
+    }
+}
+
+pub fn candidate_rect(index: usize) -> Rect {
+    Rect(90, 145 + index * 65, 286, 52)
+}
+
+pub fn tail(text: &str, count: usize) -> &str {
+    if count == 0 {
+        return "";
+    }
+    let line = text.rsplit('\n').next().unwrap_or("");
+    // UTF-8 の途中で切らないよう、末尾から文字の境界を探す。
+    let start = line
+        .char_indices()
+        .rev()
+        .nth(count.saturating_sub(1))
+        .map_or(0, |(index, _)| index);
+    &line[start..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(Rect(x, y, width, height): Rect) -> Release {
+        let point = Point {
+            x: (x + width / 2) as i32,
+            y: (y + height / 2) as i32,
+        };
+        Release {
+            start: point,
+            end: point,
+            tap: true,
+            near_tap: true,
+        }
+    }
+
+    #[test]
+    fn stale_conversion_does_not_replace_the_new_reading_or_enable_review() {
+        let mut draft = Compose {
+            reading: "きょう".into(),
+            ..Default::default()
+        };
+        let Edit::Convert(old) = draft.input(press(CONVERT)) else {
+            panic!("conversion expected")
+        };
+        assert!(matches!(draft.input(press(key_rect(0))), Edit::Changed));
+        let Edit::Convert(latest) = draft.input(press(CONVERT)) else {
+            panic!("conversion expected")
+        };
+        assert!(draft.resolve(latest.id, vec![]));
+        assert!(!draft.resolve(old.id, demo_candidates(&old.reading)));
+        assert_eq!(draft.candidates(), ["きょうあ"]);
+        assert!(!draft.can_review());
+        assert!(draft.body().is_empty());
+    }
+
+    #[test]
+    fn selecting_a_candidate_commits_it_and_send_requires_review() {
+        let mut draft = Compose {
+            reading: "きょうはたのしかった".into(),
+            ..Default::default()
+        };
+        assert!(matches!(draft.input(press(REVIEW)), Edit::Unchanged));
+        let Edit::Convert(request) = draft.input(press(CONVERT)) else {
+            panic!("conversion expected")
+        };
+        assert!(draft.resolve(request.id, demo_candidates(&request.reading)));
+        assert!(matches!(
+            draft.input(press(candidate_rect(0))),
+            Edit::Changed
+        ));
+        assert_eq!(draft.body(), "今日は楽しかった");
+        assert!(draft.reading().is_empty());
+        assert!(matches!(draft.input(press(REVIEW)), Edit::Changed));
+        assert!(matches!(draft.input(press(SEND)), Edit::Sent(body) if body == "今日は楽しかった"));
+    }
+}
+
+/// デモ・テスト用の候補。本番の日本語変換サービスとは接続しない。
+pub fn demo_candidates(reading: &str) -> Vec<String> {
+    let samples: &[&str] = match reading {
+        "きょう" => &["今日", "京"],
+        "きょうはたのしかった" => &["今日は楽しかった"],
+        "がっこう" => &["学校"],
+        "おかえり" => &["お帰り"],
+        "こうえん" => &["公園", "講演"],
+        "にほん" => &["日本", "二本"],
+        "あした" => &["明日"],
+        _ => &[],
+    };
+    samples.iter().map(|value| (*value).into()).collect()
 }
 
 pub fn key_rect(index: usize) -> Rect {

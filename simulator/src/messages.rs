@@ -122,7 +122,7 @@ mod tests {
         assert!(view.pointer(press(200, 150), &inbox, true));
         assert!(!view.pointer(press(230, 390), &inbox, false));
         assert!(view.pointer(press(230, 390), &inbox, true));
-        assert!(!view.edit(press(230, 403)));
+        assert!(!view.edit(press(300, 385)));
 
         assert!(view.edit(Release {
             start: Point { x: 130, y: 200 },
@@ -132,12 +132,15 @@ mod tests {
         }));
         assert!(view.edit(press(130, 330)));
         assert!(view.edit(press(130, 330)));
-        assert!(view.edit(press(230, 403)));
+        assert!(!view.edit(press(300, 385)));
+        assert!(view.edit(press(150, 385)));
+        assert!(view.edit(press(230, 170)));
+        assert!(view.edit(press(300, 385)));
         assert!(view.sent.is_empty());
         assert!(view.edit(press(145, 390)));
         assert!(view.edit(press(230, 198)));
         assert!(view.edit(press(420, 225)));
-        assert!(view.edit(press(230, 403)));
+        assert!(view.edit(press(300, 385)));
         assert!(view.edit(press(300, 390)));
         assert_eq!(view.sent[0].text, "ゔ");
         assert_eq!(view.sent[0].contact_id, "demo-mama");
@@ -224,6 +227,14 @@ impl View {
         match self.compose.as_mut().unwrap().input(release) {
             Edit::Unchanged => false,
             Edit::Changed => true,
+            Edit::Convert(request) => {
+                // デモでは端末内で候補を返す。通信処理はここに接続する。
+                let candidates = rauna_app::inbox::compose::demo_candidates(&request.reading);
+                self.compose
+                    .as_mut()
+                    .unwrap()
+                    .resolve(request.id, candidates)
+            }
             Edit::Back => {
                 self.compose = None;
                 true
