@@ -4,7 +4,10 @@ use minifb::{Key, KeyRepeat, Window};
 use rauna_app::inbox::{
     Inbox, Message,
     compose::{Compose, Edit, Rect},
-    thread::{self, BOTTOM as THREAD_BOTTOM, LEFT, RIGHT, SEND_BUTTON, TOP as THREAD_TOP},
+    thread::{
+        self, BOTTOM as THREAD_BOTTOM, LEFT, RIGHT, SEND_BUTTON, TIMESTAMP_FONT_PX,
+        TOP as THREAD_TOP,
+    },
 };
 use rauna_app::ui::{Point, Release};
 use rauna_renderer::{HEIGHT, WIDTH};
@@ -19,7 +22,7 @@ const RECEIVED: u32 = 0x3b5547;
 const RECEIVED_INK: u32 = 0xedf1e8;
 const SENT: u32 = 0xc8b58a;
 const SENT_INK: u32 = 0x192e25;
-const TIMESTAMP: u32 = 0x9eb5a5;
+const TIMESTAMP: u32 = 0xc6d2bf;
 
 #[derive(Default)]
 pub struct View {
@@ -464,7 +467,7 @@ impl View {
 
         let mut read = Vec::new();
         for (bubble, Rect(x, y, width, height)) in layout {
-            if y + height + 20 <= THREAD_TOP + offset || y >= THREAD_BOTTOM + offset {
+            if y + height + 26 <= THREAD_TOP + offset || y >= THREAD_BOTTOM + offset {
                 continue;
             }
             let clip = THREAD_TOP..THREAD_BOTTOM;
@@ -490,12 +493,12 @@ impl View {
                 TextFlow::Thread { offset },
             );
             if let Some(time) = bubble.time {
-                let time_x = if bubble.sent { x + width - 33 } else { x + 2 };
+                let time_x = if bubble.sent { x + width - 55 } else { x + 2 };
                 draw_text(
                     pixels,
-                    Rect(time_x, y + height + 3, 50, 18),
+                    Rect(time_x, y + height + 3, 60, 23),
                     &thread::timestamp(time),
-                    12.0,
+                    TIMESTAMP_FONT_PX as f64,
                     TIMESTAMP,
                     TextFlow::Thread { offset },
                 );

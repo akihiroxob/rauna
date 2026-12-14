@@ -4,7 +4,7 @@ use super::{
         BACK, CONVERT, Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND,
         candidate_rect, demo_candidates, key_rect, tail,
     },
-    thread::{self, BOTTOM, LEFT, RIGHT, SEND_BUTTON, TOP},
+    thread::{self, BOTTOM, LEFT, RIGHT, SEND_BUTTON, TIMESTAMP_FONT_PX, TOP},
 };
 use crate::{
     preview::decode_background,
@@ -20,6 +20,8 @@ const THREAD_OFFLINE: &[u8] =
 
 const SIZE: usize = DISPLAY_SIZE as usize;
 const CELL: usize = 20;
+// ビットマップの元のフォントは 17 px。字形の余白を含むセルも同じ比率で縮める。
+const TIMESTAMP_CELL: usize = (CELL * TIMESTAMP_FONT_PX + 8) / 17;
 const GLYPH_BYTES: usize = CELL * CELL / 8;
 const LINE_HEIGHT: usize = 24;
 const BODY_COLUMNS: usize = (RIGHT - LEFT - 32) / CELL;
@@ -35,7 +37,7 @@ const SENT_INK: u16 = 0x1964;
 const DEMO_SEND_HIT: Rect = Rect(112, 368, 242, 60);
 const RECEIVED: u16 = 0x3aa8;
 const RECEIVED_INK: u16 = 0xef9d;
-const TIMESTAMP: u16 = 0x9db4;
+const TIMESTAMP: u16 = 0xc697;
 const LIST_PAGER_Y: usize = 352;
 
 pub const ENVELOPE_ROWS: std::ops::Range<usize> = 222..244;
@@ -282,7 +284,7 @@ impl View {
         }
         let mut read = Vec::new();
         for (bubble, rect @ Rect(x, y, width, height)) in bubbles.into_iter().zip(layout) {
-            if y + height + 20 <= clip.start || y >= clip.end {
+            if y + height + 4 + TIMESTAMP_CELL <= clip.start || y >= clip.end {
                 continue;
             }
             let (fill, ink) = if bubble.sent {
@@ -314,21 +316,26 @@ impl View {
                     },
                     line.chars(),
                     ink,
-                    1,
+                    CELL,
                     TOP..BOTTOM,
                 );
             }
             if let Some(ms) = bubble.time {
-                let time_x = if bubble.sent { x + width - 52 } else { x + 2 };
+                let label = thread::timestamp(ms);
+                let time_x = if bubble.sent {
+                    x + width - label.len() * TIMESTAMP_CELL
+                } else {
+                    x + 2
+                };
                 draw_glyphs_clipped(
                     &mut frame,
                     Point {
                         x: time_x as i32,
-                        y: (y + height + 5) as i32 - offset as i32,
+                        y: (y + height + 4) as i32 - offset as i32,
                     },
-                    thread::timestamp(ms).chars(),
+                    label.chars(),
                     TIMESTAMP,
-                    2,
+                    TIMESTAMP_CELL,
                     TOP..BOTTOM,
                 );
             }
@@ -429,7 +436,7 @@ fn compose_button(frame: &mut [u8], Rect(x, y, w, h): Rect, label: &str, active:
         y + (h - cell) / 2,
         label.chars(),
         color,
-        step,
+        cell,
     );
 }
 
@@ -463,7 +470,7 @@ fn centered(frame: &mut [u8], y: usize, text: &str, color: u16) {
 }
 
 fn draw_line(frame: &mut [u8], x: usize, y: usize, chars: impl Iterator<Item = char>, color: u16) {
-    draw_glyphs(frame, x, y, chars, color, 1);
+    draw_glyphs(frame, x, y, chars, color, CELL);
 }
 
 fn draw_glyphs(
@@ -472,7 +479,7 @@ fn draw_glyphs(
     y: usize,
     chars: impl Iterator<Item = char>,
     color: u16,
-    step: usize,
+    cell: usize,
 ) {
     draw_glyphs_clipped(
         frame,
@@ -482,7 +489,7 @@ fn draw_glyphs(
         },
         chars,
         color,
-        step,
+        cell,
         0..SIZE,
     );
 }
@@ -492,7 +499,7 @@ fn draw_glyphs_clipped(
     Point { x, y }: Point,
     chars: impl Iterator<Item = char>,
     color: u16,
-    step: usize,
+    cell: usize,
     clip: std::ops::Range<usize>,
 ) {
     let x = x as usize;
@@ -500,8 +507,8 @@ fn draw_glyphs_clipped(
     let (codes, masks) = FONT[2..].split_at(count * 2);
     let codes = codes.as_chunks::<2>().0;
     for (column, character) in chars.enumerate() {
-        let x = x + column * (CELL / step);
-        if x + CELL > SIZE {
+        let x = x + column * cell;
+        if x + cell > SIZE {
             break;
         }
         let lookup = |c: char| {
@@ -511,15 +518,17 @@ fn draw_glyphs_clipped(
             .or_else(|_| lookup('□'))
             .expect("Missing fallback glyph");
         let mask = &masks[index * GLYPH_BYTES..(index + 1) * GLYPH_BYTES];
-        for row in (0..CELL).step_by(step) {
-            let row_y = (y + (row / step) as i32) as usize;
+        for row in 0..cell {
+            let row_y = (y + row as i32) as usize;
             if !clip.contains(&row_y) {
                 continue;
             }
-            for col in (0..CELL).step_by(step) {
-                let bit = row * CELL + col;
+            let source_row = row * CELL / cell;
+            for col in 0..cell {
+                let source_col = col * CELL / cell;
+                let bit = source_row * CELL + source_col;
                 if mask[bit / 8] & (0x80 >> (bit % 8)) != 0 {
-                    let at = (row_y * SIZE + x + col / step) * 2;
+                    let at = (row_y * SIZE + x + col) * 2;
                     frame[at..at + 2].copy_from_slice(&color.to_le_bytes());
                 }
             }
@@ -580,13 +589,11 @@ mod tests {
             let pixel = (y * SIZE + x) * 2;
             assert_eq!(&thread[pixel..pixel + 2], &color.to_le_bytes());
         }
-        let below_first = &thread[168 * SIZE * 2..178 * SIZE * 2];
-        assert!(
-            below_first
-                .as_chunks::<2>()
-                .0
-                .contains(&TIMESTAMP.to_le_bytes())
-        );
+        let time_rows = (167..187).filter(|&y| {
+            let row = &thread[(y * SIZE + 87) * 2..(y * SIZE + 187) * 2];
+            row.as_chunks::<2>().0.contains(&TIMESTAMP.to_le_bytes())
+        });
+        assert!(time_rows.count() >= 9);
         inbox.apply(inbox.contacts.clone(), vec![Change::Deleted("2".into())], 4);
         assert_ne!(view.draw(&mut inbox, false).unwrap(), thread);
         assert!(view.tap(Point { x: 26, y: 233 }, &inbox));

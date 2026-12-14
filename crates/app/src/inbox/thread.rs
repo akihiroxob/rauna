@@ -6,6 +6,7 @@ pub const BOTTOM: usize = 349;
 pub const LEFT: usize = 85;
 pub const RIGHT: usize = 381;
 pub const SEND_BUTTON: Rect = Rect(112, 368, 242, 45);
+pub const TIMESTAMP_FONT_PX: usize = 14;
 
 pub fn swipe_delta(release: Release) -> Option<isize> {
     let dx = release.start.x.abs_diff(release.end.x);
