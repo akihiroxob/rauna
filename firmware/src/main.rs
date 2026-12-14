@@ -207,7 +207,8 @@ fn main() {
         }
         let sent_before = inbox_view.sent_count();
         let inbox_input = show_messages
-            && message_release.is_some_and(|release| inbox_view.release(release, &inbox, online));
+            && message_release
+                .is_some_and(|release| inbox_view.release(release, &inbox, online, wall_time));
         let flick_changed =
             show_messages && inbox_view.update_flick(if online { message_contact } else { None });
         if inbox_view.sent_count() != sent_before {

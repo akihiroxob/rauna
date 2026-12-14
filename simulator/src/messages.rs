@@ -2,8 +2,9 @@ mod compose;
 
 use minifb::{Key, KeyRepeat, Window};
 use rauna_app::inbox::{
-    Change, Contact, Inbox, Message,
+    Inbox, Message,
     compose::{Compose, Edit, Rect},
+    thread::{self, BOTTOM as THREAD_BOTTOM, LEFT, RIGHT, SEND_BUTTON, TOP as THREAD_TOP},
 };
 use rauna_app::ui::{Point, Release};
 use rauna_renderer::{HEIGHT, WIDTH};
@@ -14,14 +15,11 @@ const MUTED: u32 = 0xb4ccbd;
 const GOLD: u32 = 0xf3ca79;
 const CARD: u32 = 0x344f43;
 const PAGE_SIZE: usize = 3;
-const THREAD_TOP: usize = 115;
-const THREAD_BOTTOM: usize = 349;
 const RECEIVED: u32 = 0x3b5547;
 const RECEIVED_INK: u32 = 0xedf1e8;
 const SENT: u32 = 0xc8b58a;
 const SENT_INK: u32 = 0x192e25;
 const TIMESTAMP: u32 = 0x9eb5a5;
-const SEND_BUTTON: Rect = Rect(112, 368, 242, 45);
 
 #[derive(Default)]
 pub struct View {
@@ -37,6 +35,10 @@ pub struct View {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+    use rauna_app::inbox::{
+        Change, demo_inbox,
+        thread::{jst_demo_time, timestamp},
+    };
 
     #[test]
     fn viewing_a_message_and_receiving_an_unsend_updates_unread_and_pixels() {
@@ -237,6 +239,10 @@ impl View {
         {
             self.compose = Some(Compose::default());
             true
+        } else if self.contact.is_some()
+            && let Some(delta) = thread::swipe_delta(release)
+        {
+            self.scroll_by(delta)
         } else {
             release.tap && self.tap(release.end, inbox)
         }
@@ -433,38 +439,18 @@ impl View {
         background(pixels, backdrop)?;
         text(pixels, Rect(123, 50, 220, 35), name, 24.0, 0xeddfb9, true);
 
-        let messages = inbox.messages(&contact_id);
-        let mut bubbles: Vec<_> = messages
-            .iter()
-            .rev()
-            .map(|message| Bubble::received(message))
-            .collect();
-        if self.demo && contact_id == "demo-mama" {
-            bubbles.insert(bubbles.len().min(1), Bubble::demo_reply());
-        }
-        bubbles.extend(
-            self.sent
-                .iter()
-                .filter(|message| message.contact_id == contact_id)
-                .map(Bubble::sent),
-        );
+        let bubbles = thread::bubbles(inbox, &self.sent, &contact_id, self.demo);
+        let empty = bubbles.is_empty();
         let mut y = THREAD_TOP;
         let layout: Vec<_> = bubbles
             .into_iter()
             .map(|bubble| {
-                let (width, height) = measure(bubble.body, 264);
-                let width = if self.demo && contact_id == "demo-mama" {
-                    match bubble.id {
-                        Some("1") => 165,
-                        Some("2") => 255,
-                        None => 160,
-                        _ => (width + 32).clamp(165, 296),
-                    }
-                } else {
-                    (width + 32).clamp(165, 296)
-                };
+                let (width, height) = measure(bubble.body, RIGHT - LEFT - 32);
+                let width = bubble
+                    .demo_width
+                    .unwrap_or((width + 32).clamp(165, RIGHT - LEFT));
                 let height = (height + 20).max(48);
-                let x = if bubble.sent { 381 - width } else { 85 };
+                let x = if bubble.sent { RIGHT - width } else { LEFT };
                 let bounds = Rect(x, y, width, height);
                 y += height + 32;
                 (bubble, bounds)
@@ -503,15 +489,17 @@ impl View {
                 ink,
                 TextFlow::Thread { offset },
             );
-            let time_x = if bubble.sent { x + width - 33 } else { x + 2 };
-            draw_text(
-                pixels,
-                Rect(time_x, y + height + 3, 50, 18),
-                &timestamp(bubble.time),
-                12.0,
-                TIMESTAMP,
-                TextFlow::Thread { offset },
-            );
+            if let Some(time) = bubble.time {
+                let time_x = if bubble.sent { x + width - 33 } else { x + 2 };
+                draw_text(
+                    pixels,
+                    Rect(time_x, y + height + 3, 50, 18),
+                    &thread::timestamp(time),
+                    12.0,
+                    TIMESTAMP,
+                    TextFlow::Thread { offset },
+                );
+            }
             if !bubble.sent
                 && let Some(id) = bubble.id
                 && (y + 10).max(THREAD_TOP + offset) + 12
@@ -520,12 +508,7 @@ impl View {
                 read.push(id.to_owned());
             }
         }
-        if messages.is_empty()
-            && !self
-                .sent
-                .iter()
-                .any(|message| message.contact_id == contact_id)
-        {
+        if empty {
             text(
                 pixels,
                 Rect(90, 225, 286, 30),
@@ -559,83 +542,6 @@ fn background(pixels: &mut [u32], asset: &[u8]) -> Result<(), &'static str> {
     let frame = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(asset, WIDTH * HEIGHT * 2)
         .map_err(|_| "Failed to decode the messages background")?;
     crate::ui::copy_preview(&frame, pixels)
-}
-
-struct Bubble<'a> {
-    id: Option<&'a str>,
-    body: &'a str,
-    time: i64,
-    sent: bool,
-}
-
-impl<'a> Bubble<'a> {
-    fn sent(message: &'a Message) -> Self {
-        Self {
-            id: Some(&message.id),
-            body: &message.text,
-            time: message.occurred_at_ms,
-            sent: true,
-        }
-    }
-    fn received(message: &'a Message) -> Self {
-        Self {
-            id: Some(&message.id),
-            body: &message.text,
-            time: message.occurred_at_ms,
-            sent: false,
-        }
-    }
-
-    fn demo_reply() -> Self {
-        Self {
-            id: None,
-            body: "おはよう！",
-            time: jst_demo_time(7, 31),
-            sent: true,
-        }
-    }
-}
-
-fn timestamp(ms: i64) -> String {
-    let minute = (ms.div_euclid(60_000) + 9 * 60).rem_euclid(24 * 60);
-    format!("{:02}:{:02}", minute / 60, minute % 60)
-}
-
-fn jst_demo_time(hour: i64, minute: i64) -> i64 {
-    ((hour - 9) * 60 + minute) * 60_000
-}
-
-pub fn demo_inbox() -> Inbox {
-    let mut inbox = Inbox::default();
-    let contacts = [("demo-mama", "ママ"), ("demo-papa", "パパ")]
-        .into_iter()
-        .map(|(id, name)| Contact {
-            id: id.into(),
-            name: name.into(),
-        })
-        .collect();
-    let changes = [
-        ("1", "demo-mama", "おはよう！", jst_demo_time(7, 30)),
-        ("2", "demo-mama", "今日も楽しんでね", jst_demo_time(7, 32)),
-        (
-            "3",
-            "demo-papa",
-            "土曜日に公園へ行こうね。",
-            jst_demo_time(8, 0),
-        ),
-    ]
-    .into_iter()
-    .map(|(id, contact, body, time)| {
-        Change::Created(Message {
-            id: id.into(),
-            contact_id: contact.into(),
-            text: body.into(),
-            occurred_at_ms: time,
-        })
-    })
-    .collect();
-    inbox.apply(contacts, changes, 3);
-    inbox
 }
 
 fn rounded(

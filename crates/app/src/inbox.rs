@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub mod api;
 pub mod bitmap;
 pub mod compose;
+pub mod thread;
 
 pub fn envelope_hit(point: crate::ui::Point) -> bool {
     if !point.inside_display() {
@@ -190,22 +191,27 @@ pub fn demo_inbox() -> Inbox {
         name: name.into(),
     });
     let changes = [
-        ("1", "demo-mama", "帰りにパンを買っていくね。"),
+        ("1", "demo-mama", "おはよう！", thread::jst_demo_time(7, 30)),
         (
             "2",
             "demo-mama",
-            "おかえり！元気だった？\nおやつは台所にあるよ。",
+            "今日も楽しんでね",
+            thread::jst_demo_time(7, 32),
         ),
-        ("3", "demo-papa", "土曜日に公園へ行こうね。"),
+        (
+            "3",
+            "demo-papa",
+            "土曜日に公園へ行こうね。",
+            thread::jst_demo_time(8, 0),
+        ),
     ]
     .into_iter()
-    .enumerate()
-    .map(|(i, (id, contact_id, text))| {
+    .map(|(id, contact_id, text, occurred_at_ms)| {
         Change::Created(Message {
             id: id.into(),
             contact_id: contact_id.into(),
             text: text.into(),
-            occurred_at_ms: i as i64,
+            occurred_at_ms,
         })
     })
     .collect();

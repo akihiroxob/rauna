@@ -92,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     let mut sync = client.map(inbox_client::Sync::new);
     let mut inbox = if demo {
-        messages::demo_inbox()
+        rauna_app::inbox::demo_inbox()
     } else if let Some(cache) = &cache {
         cache.load().unwrap_or_else(|error| {
             eprintln!("Inbox cache could not be read: {error}");

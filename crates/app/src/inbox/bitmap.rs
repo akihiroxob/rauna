@@ -4,6 +4,7 @@ use super::{
         BACK, CONVERT, Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND,
         candidate_rect, demo_candidates, key_rect, tail,
     },
+    thread::{self, BOTTOM, LEFT, RIGHT, SEND_BUTTON, TOP},
 };
 use crate::{
     preview::decode_background,
@@ -21,8 +22,7 @@ const SIZE: usize = DISPLAY_SIZE as usize;
 const CELL: usize = 20;
 const GLYPH_BYTES: usize = CELL * CELL / 8;
 const LINE_HEIGHT: usize = 24;
-const BODY_COLUMNS: usize = 14;
-const BODY_ROWS: usize = 6;
+const BODY_COLUMNS: usize = (RIGHT - LEFT - 32) / CELL;
 const CONTACTS_PER_PAGE: usize = 3;
 
 const INK: u16 = 0xf71a;
@@ -31,8 +31,11 @@ const GOLD: u16 = 0xf652;
 const CARD: u16 = 0x3288;
 const SENT: u16 = 0xc5b1;
 const SENT_INK: u16 = 0x1964;
-const DEMO_SEND: Rect = Rect(112, 378, 242, 50);
-const THREAD_PAGER_Y: usize = 328;
+// 見た目は SVG に合わせ、押しやすいよう下側の当たり判定を広く取る。
+const DEMO_SEND_HIT: Rect = Rect(112, 368, 242, 60);
+const RECEIVED: u16 = 0x3aa8;
+const RECEIVED_INK: u16 = 0xef9d;
+const TIMESTAMP: u16 = 0x9db4;
 const LIST_PAGER_Y: usize = 352;
 
 pub const ENVELOPE_ROWS: std::ops::Range<usize> = 222..244;
@@ -53,8 +56,8 @@ pub fn envelope_pixel(x: usize, y: usize) -> Option<u16> {
 pub struct View {
     contact_page: usize,
     contact: Option<String>,
-    message: Option<String>,
-    body_page: usize,
+    scroll: Option<usize>,
+    max_scroll: usize,
     demo: bool,
     compose: Option<Compose>,
     sent: Vec<Message>,
@@ -90,7 +93,13 @@ impl View {
             .is_some_and(|compose| compose.update_flick(contact))
     }
 
-    pub fn release(&mut self, release: Release, inbox: &Inbox, online: bool) -> bool {
+    pub fn release(
+        &mut self,
+        release: Release,
+        inbox: &Inbox,
+        online: bool,
+        time: Option<std::time::SystemTime>,
+    ) -> bool {
         if let Some(compose) = &mut self.compose {
             if !online {
                 self.compose = None;
@@ -109,74 +118,42 @@ impl View {
                 Edit::Sent(text) => {
                     let id = format!("demo-sent-{}", self.sent.len());
                     self.sent.push(Message {
-                        id: id.clone(),
+                        id,
                         contact_id: self.contact.as_ref().unwrap().clone(),
                         text,
-                        occurred_at_ms: 0,
+                        occurred_at_ms: time
+                            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map_or(0, |elapsed| elapsed.as_millis() as i64),
                     });
-                    self.message = Some(id);
-                    self.body_page = 0;
+                    self.scroll = None;
                     self.compose = None;
                     true
                 }
             };
         }
-        if self.demo && online && self.contact.is_some() && DEMO_SEND.button_tap(release) {
+        if self.demo && online && self.contact.is_some() && DEMO_SEND_HIT.button_tap(release) {
             self.compose = Some(Compose::default());
             return true;
+        }
+        if self.contact.is_some()
+            && let Some(delta) = thread::swipe_delta(release)
+        {
+            let current = self.scroll.unwrap_or(self.max_scroll);
+            let next = current.saturating_add_signed(delta).min(self.max_scroll);
+            self.scroll = (next < self.max_scroll).then_some(next);
+            return next != current;
         }
         release.tap && self.tap(release.end, inbox)
     }
 
-    fn history<'a>(&'a self, contact: &str, inbox: &'a Inbox) -> Vec<&'a Message> {
-        self.sent
-            .iter()
-            .rev()
-            .filter(|m| m.contact_id == contact)
-            .chain(inbox.messages(contact))
-            .collect()
-    }
-
     pub fn tap(&mut self, point: Point, inbox: &Inbox) -> bool {
         let Point { x, y } = point;
-        if let Some(contact) = self.contact.as_deref() {
+        if self.contact.is_some() {
             if BACK.contains(point) {
                 self.contact = None;
-                self.message = None;
                 return true;
             }
-            let top = THREAD_PAGER_Y as i32;
-            if !(top - 4..top + 45).contains(&y) {
-                return false;
-            }
-            let messages = self.history(contact, inbox);
-            let Some(index) = self.current_message(&messages) else {
-                return false;
-            };
-            let inbound = messages[index];
-            let total_body_pages = body_pages(&inbound.text);
-            let (next_index, next_body) = if (98..166).contains(&x) {
-                if self.body_page > 0 {
-                    (index, self.body_page - 1)
-                } else if index > 0 {
-                    (index - 1, body_pages(&messages[index - 1].text) - 1)
-                } else {
-                    return false;
-                }
-            } else if (300..368).contains(&x) {
-                if self.body_page + 1 < total_body_pages {
-                    (index, self.body_page + 1)
-                } else if index + 1 < messages.len() {
-                    (index + 1, 0)
-                } else {
-                    return false;
-                }
-            } else {
-                return false;
-            };
-            self.message = Some(messages[next_index].id.clone());
-            self.body_page = next_body;
-            return true;
+            return false;
         }
 
         if (348..404).contains(&y) {
@@ -199,8 +176,8 @@ impl View {
                     .get(self.contact_page * CONTACTS_PER_PAGE + row)
             {
                 self.contact = Some(contact.id.clone());
-                self.message = None;
-                self.body_page = 0;
+                self.scroll = None;
+                self.max_scroll = 0;
                 return true;
             }
         }
@@ -261,21 +238,8 @@ impl View {
             LIST_PAGER_Y,
             self.contact_page > 0,
             self.contact_page + 1 < pages,
-            None,
         );
         Ok(frame)
-    }
-
-    fn current_message(&self, messages: &[&Message]) -> Option<usize> {
-        if messages.is_empty() {
-            return None;
-        }
-        Some(
-            messages
-                .iter()
-                .position(|message| self.message.as_deref() == Some(message.id.as_str()))
-                .unwrap_or(0),
-        )
     }
 
     fn draw_thread(
@@ -288,56 +252,99 @@ impl View {
     ) -> Vec<u8> {
         let name: String = name.chars().take(11).collect();
         centered(&mut frame, 54, &name, INK);
-        let messages: Vec<_> = self
-            .sent
+
+        let bubbles = thread::bubbles(inbox, &self.sent, &contact_id, self.demo);
+        let mut y = TOP;
+        let layout: Vec<_> = bubbles
             .iter()
-            .rev()
-            .filter(|m| m.contact_id == contact_id)
-            .chain(inbox.messages(&contact_id))
+            .map(|bubble| {
+                let (columns, rows) = lines(bubble.body, BODY_COLUMNS)
+                    .fold((0, 0), |(columns, rows), line| {
+                        (columns.max(line.chars().count()), rows + 1)
+                    });
+                let width = bubble
+                    .demo_width
+                    .unwrap_or((columns * CELL + 32).clamp(165, RIGHT - LEFT));
+                let height = 48 + (rows - 1) * LINE_HEIGHT;
+                let x = if bubble.sent { RIGHT - width } else { LEFT };
+                let rect = Rect(x, y, width, height);
+                y += height + 32;
+                rect
+            })
             .collect();
-        if let Some(index) = self.current_message(&messages) {
-            let message = messages[index];
-            let sent = message.id.starts_with("demo-sent-") && self.demo;
-            let (x, fill, ink) = if sent {
-                (108, SENT, SENT_INK)
-            } else {
-                (72, CARD, INK)
-            };
-            rectangle(&mut frame, x, 173, 322, THREAD_PAGER_Y - 175, fill);
-            if self.message.as_deref() != Some(&message.id) {
-                self.body_page = 0;
+        self.max_scroll = y.saturating_sub(BOTTOM + 12);
+        let offset = self.scroll.unwrap_or(self.max_scroll).min(self.max_scroll);
+        self.scroll = (offset < self.max_scroll).then_some(offset);
+        let clip = TOP + offset..BOTTOM + offset;
+
+        if bubbles.is_empty() {
+            centered(&mut frame, 228, "メッセージはありません", MUTED);
+        }
+        let mut read = Vec::new();
+        for (bubble, rect @ Rect(x, y, width, height)) in bubbles.into_iter().zip(layout) {
+            if y + height + 20 <= clip.start || y >= clip.end {
+                continue;
             }
-            let pages = body_pages(&message.text);
-            self.body_page = self.body_page.min(pages - 1);
-            for (row, line) in lines(&message.text)
-                .skip(self.body_page * BODY_ROWS)
-                .take(BODY_ROWS)
+            let (fill, ink) = if bubble.sent {
+                (SENT, SENT_INK)
+            } else {
+                (RECEIVED, RECEIVED_INK)
+            };
+            rounded(&mut frame, rect, 13, fill, offset, clip.clone());
+
+            // 表示領域と交わる行だけを描く。長い本文は上に戻って読める。
+            let text_y = y + 13;
+            let first_line = clip
+                .start
+                .saturating_sub(text_y + CELL - 1)
+                .div_ceil(LINE_HEIGHT);
+            for (index, line) in lines(bubble.body, BODY_COLUMNS)
                 .enumerate()
+                .skip(first_line)
             {
-                draw_line(
+                let line_y = text_y + index * LINE_HEIGHT;
+                if line_y >= clip.end {
+                    break;
+                }
+                draw_glyphs_clipped(
                     &mut frame,
-                    x + 17,
-                    184 + row * LINE_HEIGHT,
+                    Point {
+                        x: (x + 16) as i32,
+                        y: line_y as i32 - offset as i32,
+                    },
                     line.chars(),
                     ink,
+                    1,
+                    TOP..BOTTOM,
                 );
             }
-            pager(
-                &mut frame,
-                THREAD_PAGER_Y,
-                index > 0 || self.body_page > 0,
-                index + 1 < messages.len() || self.body_page + 1 < pages,
-                Some((index + 1, messages.len())),
-            );
-            let id = message.id.clone();
-            self.message = Some(id.clone());
+            if let Some(ms) = bubble.time {
+                let time_x = if bubble.sent { x + width - 52 } else { x + 2 };
+                draw_glyphs_clipped(
+                    &mut frame,
+                    Point {
+                        x: time_x as i32,
+                        y: (y + height + 5) as i32 - offset as i32,
+                    },
+                    thread::timestamp(ms).chars(),
+                    TIMESTAMP,
+                    2,
+                    TOP..BOTTOM,
+                );
+            }
+            if !bubble.sent
+                && let Some(id) = bubble.id
+                && text_y.max(clip.start) + 12 <= (y + height - 6).min(clip.end)
+            {
+                read.push(id.to_owned());
+            }
+        }
+        for id in read {
             inbox.mark_read(&id);
-        } else {
-            centered(&mut frame, 239, "メッセージはありません", MUTED);
-            self.message = None;
         }
         if online && self.demo {
-            compose_button(&mut frame, DEMO_SEND, "メッセージを送る", true);
+            rounded(&mut frame, SEND_BUTTON, 22, SENT, 0, 0..SIZE);
+            centered(&mut frame, 381, "メッセージを送る", SENT_INK);
         }
         frame
     }
@@ -348,7 +355,7 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str) {
     if compose.is_review() {
         centered(frame, 109, "デモ送信の確認", MUTED);
         rectangle(frame, 75, 135, 316, 197, CARD);
-        for (row, line) in lines(compose.body()).enumerate() {
+        for (row, line) in lines(compose.body(), 14).enumerate() {
             draw_line(frame, 92, 143 + row * 22, line.chars(), INK);
         }
         compose_button(frame, EDIT, "修正する", false);
@@ -426,12 +433,12 @@ fn compose_button(frame: &mut [u8], Rect(x, y, w, h): Rect, label: &str, active:
     );
 }
 
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.split('\n').flat_map(|line| {
+fn lines(text: &str, columns: usize) -> impl Iterator<Item = &str> {
+    text.split('\n').flat_map(move |line| {
         let mut rest = Some(line);
         std::iter::from_fn(move || {
             let line = rest.take()?;
-            if let Some((byte, _)) = line.char_indices().nth(BODY_COLUMNS) {
+            if let Some((byte, _)) = line.char_indices().nth(columns) {
                 rest = Some(&line[byte..]);
                 Some(&line[..byte])
             } else {
@@ -441,19 +448,12 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn body_pages(text: &str) -> usize {
-    lines(text).count().div_ceil(BODY_ROWS).max(1)
-}
-
-fn pager(frame: &mut [u8], y: usize, left: bool, right: bool, position: Option<(usize, usize)>) {
+fn pager(frame: &mut [u8], y: usize, left: bool, right: bool) {
     for (show, x, arrow) in [(left, 106, "‹"), (right, 307, "›")] {
         if show {
             rectangle(frame, x, y, 52, 44, CARD);
             draw_line(frame, x + 16, y + 12, arrow.chars(), INK);
         }
-    }
-    if let Some((index, count)) = position {
-        centered(frame, y + 8, &format!("{index}/{count}"), MUTED);
     }
 }
 
@@ -474,6 +474,28 @@ fn draw_glyphs(
     color: u16,
     step: usize,
 ) {
+    draw_glyphs_clipped(
+        frame,
+        Point {
+            x: x as i32,
+            y: y as i32,
+        },
+        chars,
+        color,
+        step,
+        0..SIZE,
+    );
+}
+
+fn draw_glyphs_clipped(
+    frame: &mut [u8],
+    Point { x, y }: Point,
+    chars: impl Iterator<Item = char>,
+    color: u16,
+    step: usize,
+    clip: std::ops::Range<usize>,
+) {
+    let x = x as usize;
     let count = usize::from(u16::from_le_bytes([FONT[0], FONT[1]]));
     let (codes, masks) = FONT[2..].split_at(count * 2);
     let codes = codes.as_chunks::<2>().0;
@@ -490,14 +512,41 @@ fn draw_glyphs(
             .expect("Missing fallback glyph");
         let mask = &masks[index * GLYPH_BYTES..(index + 1) * GLYPH_BYTES];
         for row in (0..CELL).step_by(step) {
+            let row_y = (y + (row / step) as i32) as usize;
+            if !clip.contains(&row_y) {
+                continue;
+            }
             for col in (0..CELL).step_by(step) {
                 let bit = row * CELL + col;
                 if mask[bit / 8] & (0x80 >> (bit % 8)) != 0 {
-                    let at = ((y + row / step) * SIZE + x + col / step) * 2;
+                    let at = (row_y * SIZE + x + col / step) * 2;
                     frame[at..at + 2].copy_from_slice(&color.to_le_bytes());
                 }
             }
         }
+    }
+}
+
+fn rounded(
+    frame: &mut [u8],
+    Rect(x, y, width, height): Rect,
+    radius: usize,
+    color: u16,
+    offset: usize,
+    clip: std::ops::Range<usize>,
+) {
+    for source_y in y.max(clip.start)..(y + height).min(clip.end) {
+        let row = source_y - y;
+        let depth = radius.saturating_sub(row.min(height - 1 - row) + 1);
+        let inset = radius - (radius * radius - depth * depth).isqrt();
+        rectangle(
+            frame,
+            x + inset,
+            source_y - offset,
+            width - inset * 2,
+            1,
+            color,
+        );
     }
 }
 
@@ -513,22 +562,31 @@ fn rectangle(frame: &mut [u8], x: usize, y: usize, width: usize, height: usize, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inbox::{Change, demo_inbox};
+    use crate::inbox::{Change, demo_inbox, thread::jst_demo_time};
     use crate::ui::{Navigation, PointerEvent};
 
     #[test]
-    fn renders_contacts_and_marks_only_the_displayed_message_read() {
+    fn renders_demo_thread_with_both_bubble_colors_and_timestamps() {
         let mut inbox = demo_inbox();
-        let mut view = View::default();
+        let mut view = View::new(true);
         let contacts = view.draw(&mut inbox, true).unwrap();
         assert!(view.tap(Point { x: 200, y: 150 }, &inbox));
         let thread = view.draw(&mut inbox, true).unwrap();
         assert_ne!(contacts, thread);
         assert!(!inbox.is_unread("2"));
-        assert!(inbox.is_unread("1"));
-        assert!(view.tap(Point { x: 326, y: 348 }, &inbox));
-        view.draw(&mut inbox, true).unwrap();
         assert!(!inbox.is_unread("1"));
+        assert!(inbox.is_unread("3"));
+        for (x, y, color) in [(100, 130, RECEIVED), (368, 210, SENT), (100, 290, RECEIVED)] {
+            let pixel = (y * SIZE + x) * 2;
+            assert_eq!(&thread[pixel..pixel + 2], &color.to_le_bytes());
+        }
+        let below_first = &thread[168 * SIZE * 2..178 * SIZE * 2];
+        assert!(
+            below_first
+                .as_chunks::<2>()
+                .0
+                .contains(&TIMESTAMP.to_le_bytes())
+        );
         inbox.apply(inbox.contacts.clone(), vec![Change::Deleted("2".into())], 4);
         assert_ne!(view.draw(&mut inbox, false).unwrap(), thread);
         assert!(view.tap(Point { x: 26, y: 233 }, &inbox));
@@ -536,10 +594,43 @@ mod tests {
     }
 
     #[test]
+    fn vertical_swipe_reveals_older_messages_and_keeps_header_fixed() {
+        let mut inbox = demo_inbox();
+        inbox.apply(
+            inbox.contacts.clone(),
+            vec![Change::Created(Message {
+                id: "4".into(),
+                contact_id: "demo-mama".into(),
+                text: "折り返しを確認します。\n".repeat(12),
+                occurred_at_ms: jst_demo_time(9, 0),
+            })],
+            4,
+        );
+        let mut view = View::new(true);
+        assert!(view.tap(Point { x: 200, y: 150 }, &inbox));
+        let latest = view.draw(&mut inbox, true).unwrap();
+        assert!(inbox.is_unread("1"));
+        assert!(view.max_scroll > 200);
+
+        let down = Release {
+            start: Point { x: 230, y: 135 },
+            end: Point { x: 230, y: 340 },
+            tap: false,
+            near_tap: false,
+        };
+        while view.release(down, &inbox, true, None) {}
+        let older = view.draw(&mut inbox, true).unwrap();
+        assert_eq!(view.scroll, Some(0));
+        assert!(!inbox.is_unread("1"));
+        assert_eq!(latest[..TOP * SIZE * 2], older[..TOP * SIZE * 2]);
+        assert_ne!(latest, older);
+    }
+
+    #[test]
     fn wraps_japanese_and_preserves_empty_lines() {
         let text = "あいうえおかきくけこさしすせそ\n\nつぎ";
         assert_eq!(
-            lines(text).collect::<Vec<_>>(),
+            lines(text, 14).collect::<Vec<_>>(),
             ["あいうえおかきくけこさしすせ", "そ", "", "つぎ"]
         );
     }
@@ -559,18 +650,18 @@ mod tests {
             let point = Point { x, y };
             gesture(point, point).unwrap()
         };
-        assert!(view.release(press(210, 150), &inbox, true));
-        assert!(view.release(press(230, 418), &inbox, true));
-        assert!(!view.release(press(300, 385), &inbox, true));
-        assert!(view.release(press(130, 200), &inbox, true));
-        assert!(view.release(press(150, 385), &inbox, true));
-        assert!(view.release(press(230, 170), &inbox, true));
-        assert!(view.release(press(300, 385), &inbox, true));
+        assert!(view.release(press(210, 150), &inbox, true, None));
+        assert!(view.release(press(230, 418), &inbox, true, None));
+        assert!(!view.release(press(300, 385), &inbox, true, None));
+        assert!(view.release(press(130, 200), &inbox, true, None));
+        assert!(view.release(press(150, 385), &inbox, true, None));
+        assert!(view.release(press(230, 170), &inbox, true, None));
+        assert!(view.release(press(300, 385), &inbox, true, None));
         assert_eq!(view.sent_count(), 0);
-        assert!(view.release(press(303, 389), &inbox, true));
+        assert!(view.release(press(303, 389), &inbox, true, None));
         assert_eq!(view.sent_count(), 1);
         let frame = view.draw(&mut inbox, true).unwrap();
-        let position = (210 * SIZE + 405) * 2;
+        let position = (300 * SIZE + 368) * 2;
         assert_eq!(&frame[position..position + 2], &SENT.to_le_bytes());
     }
 
@@ -590,21 +681,21 @@ mod tests {
         assert!(view.tap(Point { x: 200, y: 150 }, &inbox));
         let open = touch(Point { x: 108, y: 398 }, Point { x: 125, y: 407 });
         assert!(!open.tap && open.near_tap);
-        assert!(view.release(open, &inbox, true));
+        assert!(view.release(open, &inbox, true, None));
 
         let flick = touch(Point { x: 134, y: 185 }, Point { x: 113, y: 185 });
-        assert!(view.release(flick, &inbox, true));
+        assert!(view.release(flick, &inbox, true, None));
         let convert = touch(Point { x: 150, y: 352 }, Point { x: 150, y: 372 });
-        assert!(view.release(convert, &inbox, true));
+        assert!(view.release(convert, &inbox, true, None));
         let candidate = touch(Point { x: 230, y: 170 }, Point { x: 230, y: 170 });
-        assert!(view.release(candidate, &inbox, true));
+        assert!(view.release(candidate, &inbox, true, None));
         let review = touch(Point { x: 300, y: 352 }, Point { x: 300, y: 372 });
-        assert!(view.release(review, &inbox, true));
+        assert!(view.release(review, &inbox, true, None));
         let across = touch(Point { x: 220, y: 369 }, Point { x: 242, y: 369 });
-        assert!(!view.release(across, &inbox, true));
+        assert!(!view.release(across, &inbox, true, None));
         assert_eq!(view.sent_count(), 0);
         let send = touch(Point { x: 290, y: 399 }, Point { x: 291, y: 378 });
-        assert!(view.release(send, &inbox, true));
+        assert!(view.release(send, &inbox, true, None));
         assert_eq!(view.sent[0].text, "い");
     }
 
@@ -620,7 +711,7 @@ mod tests {
         let open = Point { x: 230, y: 400 };
         nav.handle(PointerEvent::Down(open));
         nav.handle(PointerEvent::Up(open));
-        assert!(view.release(nav.take_message_release().unwrap(), &inbox, true));
+        assert!(view.release(nav.take_message_release().unwrap(), &inbox, true, None));
         let idle = view.draw(&mut inbox, true).unwrap();
 
         let start = Point { x: 233, y: 187 };
@@ -643,7 +734,7 @@ mod tests {
         nav.handle(PointerEvent::Down(start));
         assert!(view.update_flick(nav.message_contact()));
         nav.handle(PointerEvent::Up(left));
-        assert!(view.release(nav.take_message_release().unwrap(), &inbox, true));
+        assert!(view.release(nav.take_message_release().unwrap(), &inbox, true, None));
         assert!(view.update_flick(nav.message_contact()));
         let compose = view.compose.as_ref().unwrap();
         assert_eq!(compose.reading(), "き");
