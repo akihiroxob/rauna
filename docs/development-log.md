@@ -235,3 +235,9 @@ Cloudflare に受信用の D1 を作成し、テーブルを作った。`workers
 ### LINE Developers で Webhook の疎通を確認する
 
 LINE Developers から署名付きの検証を送り、Worker のログでボットのユーザー ID を確認した。ボットの ID を `LINE_DESTINATION` に設定したあと、再検証で HTTP 200 を返し、LINE Developers に成功と表示された。署名のないリクエストには HTTP 401 を返すことも確認した。チャネルシークレットを Cloudflare の Secret に移し、LINE Developers で Webhook を有効にした。
+
+### 実機を受信用 Worker に登録する
+
+ESP32-S3 を D1 に登録し、Worker の URL と端末トークンを USB 経由で本体に保存した。同じトークンで連絡先 API が HTTP 200 を返し、実機の通常版でも同期成功を確認した。
+
+通常版で同期の前後に再起動が繰り返された。メインタスクと同期スレッドのスタック容量を増やす試験、就寝表示への切り替えを外す試験、同期スレッドを再利用する試験でも再現した。試験用の変更を取り除き、実機をデモ版に戻した。テスト連絡先の登録と実際の本文受信は未確認。
