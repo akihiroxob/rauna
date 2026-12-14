@@ -231,3 +231,7 @@ ESP32-S3 の試験版で架空の会話を保存し、再起動後に本文と�
 Cloudflare に受信用の D1 を作成し、テーブルを作った。`workers.dev` に Worker を公開し、トークンのない端末 API が HTTP 401、チャネル設定前の Webhook が HTTP 503 を返すことを確認した。署名付きの疎通確認からボットのユーザー ID を取得できるようにした。[LINE の受信設定](line-connection.md#line-公式アカウントとの接続に必要な設定)
 
 その後、メッセージ画面の定期同期を Mac と ESP32-S3 の両方で5秒から10秒に延ばした。部屋では60秒ごとに同期し、メッセージ画面を開いたときはすぐ同期する。
+
+### LINE Developers で Webhook の疎通を確認する
+
+LINE Developers から署名付きの検証を送り、Worker のログでボットのユーザー ID を確認した。ボットの ID を `LINE_DESTINATION` に設定したあと、再検証で HTTP 200 を返し、LINE Developers に成功と表示された。署名のないリクエストには HTTP 401 を返すことも確認した。チャネルシークレットを Cloudflare の Secret に移し、LINE Developers で Webhook を有効にした。
