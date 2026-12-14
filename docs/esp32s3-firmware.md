@@ -34,7 +34,7 @@ ESPFLASH_PORT=/dev/cu.usbmodem101 cargo run --locked --release --features inbox-
 
 デモのトークで「メッセージを送る」をタップすると、ひらがなを入力できる。キーをタップすると中央の文字が入り、周囲の文字はその方向へのフリックで選ぶ。「変換」で候補を表示し、候補か「そのまま確定」を選ぶ。読みをすべて確定したら「内容を確認」で本文を確認し、「送信する」をタップする。トークに金色の送信分が表示され、起動中だけ本体に残る。本番用の変換サービスと LINE への送信は今後の作業。
 
-通常版は Wi-Fi に接続し、SNTP で時刻が合ってから HTTPS で取得する。サーバー証明書は ESP-IDF の CA バンドルで検証する。履歴は新しい12件を起動中のメモリに保持する。[Worker と端末トークンの設定](line-connection.md#esp32-s3-の接続設定)・[ESP-IDF の HTTP クライアント](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/protocols/esp_http_client.html)
+通常版は Wi-Fi に接続し、SNTP で時刻が合ってから HTTPS で取得する。サーバー証明書は ESP-IDF の CA バンドルで検証する。同じ Worker URL と端末トークンで起動すると、前回保存した本文と未読状態を復元する。Wi-Fi が使えないときは保存した履歴を読める。履歴は新しいものから最大12件で、保存データが7 KiBに収まるまで古いものを減らす。[Worker と端末トークンの設定](line-connection.md#esp32-s3-の接続設定)・[ESP-IDF の HTTP クライアント](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/protocols/esp_http_client.html)
 
 ## 明るさと音量
 

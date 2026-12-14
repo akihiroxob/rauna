@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,10 @@ use esp_idf_svc::sys::{EspError, esp_crt_bundle_attach};
 use rauna_app::inbox::{
     Inbox,
     api::{self, PageUpdate},
+    cache,
 };
+
+use crate::inbox_cache::Cache;
 
 const MAX_BODY: usize = 48 * 1024;
 const HISTORY_LIMIT: usize = 12;
@@ -93,6 +97,7 @@ impl Credentials {
 
 pub struct Sync {
     credentials: Credentials,
+    cache: Cache,
     pending: Option<Receiver<Result<PageUpdate, ()>>>,
     next: Instant,
     retry: Duration,
@@ -100,18 +105,35 @@ pub struct Sync {
 }
 
 impl Sync {
-    pub fn new(credentials: Credentials) -> Self {
-        Self {
+    pub fn new(credentials: Credentials, store: &EspDefaultNvs) -> (Self, Inbox) {
+        let cache = Cache::new(cache::scope(
+            &credentials.origin,
+            &credentials.authorization,
+        ));
+        let inbox = cache.load(store).unwrap_or_else(|error| {
+            println!("Inbox cache could not be read: {error}");
+            Inbox::default()
+        });
+        let sync = Self {
             credentials,
+            cache,
             pending: None,
             next: Instant::now(),
             retry: Duration::from_secs(5),
             connected: false,
+        };
+        (sync, inbox)
+    }
+
+    pub fn checkpoint(&mut self, store: &Mutex<EspDefaultNvs>, inbox: &mut Inbox) {
+        if let Err(error) = self.cache.checkpoint(store, inbox) {
+            println!("Inbox read state could not be saved: {error}");
         }
     }
 
     pub fn tick(
         &mut self,
+        store: &Mutex<EspDefaultNvs>,
         inbox: &mut Inbox,
         ready: bool,
         opened: bool,
@@ -128,6 +150,15 @@ impl Sync {
             self.pending = None;
             match result {
                 Ok(page) => {
+                    let mut next = inbox.clone();
+                    next.apply(page.contacts, page.changes, page.cursor);
+                    next.retain_recent(HISTORY_LIMIT);
+                    // 保存が成功してから本文とカーソルを一緒に進める。
+                    if let Err(error) = self.cache.save(store, &mut next) {
+                        println!("Inbox page could not be saved: {error}");
+                        return self.failed(now);
+                    }
+                    *inbox = next;
                     self.next = now
                         + if page.has_more {
                             Duration::ZERO
@@ -135,8 +166,6 @@ impl Sync {
                             Duration::from_secs(if viewing { 5 } else { 20 })
                         };
                     self.retry = Duration::from_secs(5);
-                    inbox.apply(page.contacts, page.changes, page.cursor);
-                    inbox.retain_recent(HISTORY_LIMIT);
                     return Some(true);
                 }
                 Err(()) => return self.failed(now),

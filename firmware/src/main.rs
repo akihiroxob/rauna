@@ -1,5 +1,6 @@
 mod battery;
 mod display;
+mod inbox_cache;
 mod inbox_client;
 #[cfg(feature = "inbox-provision")]
 mod inbox_provision;
@@ -58,21 +59,24 @@ fn main() {
             Err(error) => println!("Saved Wi-Fi connection could not be read: {error}"),
         }
     }
-    let mut inbox_sync =
-        settings_store
-            .as_ref()
-            .and_then(|store| match inbox_client::Credentials::load(store) {
-                Ok(config) => config.map(inbox_client::Sync::new),
-                Err(_) => {
-                    println!("Inbox configuration could not be read");
-                    None
-                }
-            });
     let demo = cfg!(feature = "inbox-demo");
+    let saved_inbox = settings_store.as_ref().filter(|_| !demo).and_then(|store| {
+        match inbox_client::Credentials::load(store) {
+            Ok(config) => config.map(|config| inbox_client::Sync::new(config, store)),
+            Err(_) => {
+                println!("Inbox configuration could not be read");
+                None
+            }
+        }
+    });
+    let (mut inbox_sync, saved_history) = match saved_inbox {
+        Some((sync, history)) => (Some(sync), history),
+        None => (None, Inbox::default()),
+    };
     let mut inbox = if demo {
         rauna_app::inbox::demo_inbox()
     } else {
-        Inbox::default()
+        saved_history
     };
     let mut inbox_view = bitmap::View::new(demo);
     let mut sync_online = false;
@@ -188,13 +192,10 @@ fn main() {
         let show_messages = screen == Screen::Messages;
         let opened = show_messages && previous_screen != Screen::Messages;
         let ready = wifi_enabled && wifi_connected && wall_time.is_some();
-        let update = if demo {
-            None
-        } else {
-            inbox_sync
-                .as_mut()
-                .and_then(|sync| sync.tick(&mut inbox, ready, opened, show_messages))
-        };
+        let update = inbox_sync
+            .as_mut()
+            .zip(settings_store.as_ref())
+            .and_then(|(sync, store)| sync.tick(store, &mut inbox, ready, opened, show_messages));
         if let Some(result) = update {
             if result != sync_online {
                 println!("Inbox sync: {}", if result { "online" } else { "offline" });
@@ -315,6 +316,9 @@ fn main() {
             preview::update_level(&mut preview_frame, level, levels)
                 .expect("Updating slider failed");
             display.draw_preview_rows(&preview_frame, preview::SLIDER_ROWS);
+        }
+        if let Some((sync, store)) = inbox_sync.as_mut().zip(settings_store.as_ref()) {
+            sync.checkpoint(store, &mut inbox);
         }
         previous_clock = clock;
         previous_levels = levels;

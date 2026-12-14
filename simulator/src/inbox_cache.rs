@@ -6,19 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rauna_app::inbox::Inbox;
-use sha2::{Digest, Sha256};
+pub use rauna_app::inbox::cache::{Scope, scope};
 
 const MAX_CACHE_BYTES: u64 = 32 * 1024 * 1024;
-
-pub type Scope = [u8; 32];
-
-pub fn scope(url: &str, authorization: &str) -> Scope {
-    let mut digest = Sha256::new();
-    digest.update(url.as_bytes());
-    digest.update([0]);
-    digest.update(authorization.as_bytes());
-    digest.finalize().into()
-}
 
 pub struct Cache {
     path: PathBuf,

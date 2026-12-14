@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod api;
 pub mod bitmap;
+pub mod cache;
 pub mod compose;
 pub mod thread;
 
@@ -22,7 +23,7 @@ pub struct Contact {
     pub name: String,
 }
 
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Message {
     pub id: String,
     pub contact_id: String,
@@ -35,7 +36,7 @@ pub enum Change {
     Deleted(String),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Inbox {
     pub cursor: u64,
     pub contacts: Vec<Contact>,

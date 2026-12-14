@@ -572,6 +572,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -591,7 +592,6 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "rauna-app",
  "rauna-renderer",
- "sha2",
  "tempfile",
  "ureq",
 ]

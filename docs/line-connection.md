@@ -1,6 +1,6 @@
 # LINE メッセージの受信
 
-Rauna の LINE Worker は、公式アカウントに届く個別トークのテキストを D1 に保存し、端末が取得できるようにする。Mac ではローカルの Worker から受信した本文を表示できる。ESP32-S3 には HTTPS で取得する処理を追加し、実機の画面は架空のメッセージで確認した。LINE 公式アカウントとの疎通、実機から Worker への接続、端末からの送信は今後の作業。
+Rauna の LINE Worker は、公式アカウントに届く個別トークのテキストを D1 に保存し、端末が取得できるようにする。Mac ではローカルの Worker から受信した本文を表示できる。ESP32-S3 は HTTPS で取得し、本文、未読状態、同期カーソルを NVS に保存する。LINE 公式アカウントとの疎通、実機から Worker への接続、端末からの送信は今後の作業。
 
 ## ディレクトリ構成
 
@@ -92,6 +92,8 @@ python3 tools/provision_inbox.py /dev/cu.usbmodem101 https://worker.example
 Webhook 1回あたりの上限は128 KiB と50イベント。上限を超えるリクエストには HTTP 413 を返す。D1 に保存できなかったときは HTTP 503 を返す。
 
 同期の `after` は最後に保存した変更の連番。初回は `0` を使う。`limit` は1〜50件で、既定値は50件。取得結果を端末に保存してから `next_cursor` を記録し、`has_more` が真の間は次のページを取りに行く。`message.deleted` を受け取ったら、同じ `message_id` の本文を端末の保存領域から消す。取消が先に届いたときは、後から届いた元の本文を保存しない。[LINE の Webhook イベント](https://developers.line.biz/ja/reference/messaging-api/#webhook-event-objects)
+
+ESP32-S3 は本文とカーソルを1つのデータとして保存する。保存に失敗したページは、次の同期で同じカーソルから取り直す。接続先やトークンを変更すると以前の履歴を表示せず、最初から同期する。現在の NVS では本文の暗号化は行っていない。[ESP-IDF の NVS](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32s3/api-reference/storage/nvs_flash.html)
 
 ## LINE 公式アカウントとの接続に必要な設定
 

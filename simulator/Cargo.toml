@@ -9,7 +9,6 @@ minifb = "0.29"
 rauna-renderer = { path = "../crates/renderer" }
 ureq = "3.5"
 miniz_oxide = "0.8"
-sha2 = "0.11"
 tempfile = "3"
 
 [build-dependencies]
