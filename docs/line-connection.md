@@ -61,7 +61,7 @@ JS
 
 リポジトリのルートから `npm --prefix workers/line run demo` を実行する。Mac の中だけで Worker と一時的な D1 が起動し、署名付きの架空の受信メッセージを1件入れる。表示された `cargo run` のコマンドを別のターミナルにコピーして実行すると、ミルナの在室中に起動し、受信後に画面の左端に封筒が出る。このコマンドは `RAUNA_DATA_DIR` でデモ専用の保存先を指定する。[画面の操作](macos-simulator.md#ミルナと受信メッセージを試す)
 
-シミュレーターは描画と別のスレッドで取得する。Wi-Fi がオンで蓋が開いている間は、部屋では15秒、メッセージ画面では5秒を目安に同期する。蓋を開けたときやメッセージ画面を開いたときも同期する。取得済みの本文、既読状態、同期の続きに使うカーソルを同じファイルに保存する。
+シミュレーターは描画と別のスレッドで取得する。Wi-Fi がオンで蓋が開いている間は、部屋では60秒、メッセージ画面では5秒を目安に同期する。蓋を開けたときやメッセージ画面を開いたときも同期する。取得済みの本文、既読状態、同期の続きに使うカーソルを同じファイルに保存する。
 
 オフラインでの再起動を試すには、本文を開いてからシミュレーターと Worker を終了する。先にコピーしたコマンドをもう一度実行すると、Worker が止まったままでも既読状態と本文が戻る。Worker を起動し直すと、別のデモ用トークンと保存先が作られる。
 
@@ -77,7 +77,7 @@ python3 tools/provision_inbox.py /dev/cu.usbmodem101 https://worker.example
 
 画面に表示されない入力欄で端末トークンを入力する。保存の応答が出たら本体を再起動する。URL とトークンは本体の NVS に保存する。現在の NVS は暗号化していない。設定後は通常版に書き戻すと、起動時の USB 設定受付がなくなる。実機では設定用ビルドの書き込みと保存手順をまだ試していない。
 
-実機は Wi-Fi に接続し、SNTP で時刻を合わせてから取得を始める。受信済みの履歴は通信が切れても読める。履歴と既読状態は再起動すると消える。[実機での操作](esp32s3-firmware.md#メッセージを読む)
+実機は Wi-Fi に接続し、SNTP で時刻を合わせてから取得を始める。部屋では60秒、メッセージ画面では5秒を目安に同期する。再接続時やメッセージ画面を開いたときはすぐ同期する。保存した履歴と未読状態は再起動後も通信なしで読める。[実機での操作](esp32s3-firmware.md#メッセージを読む)
 
 ## 端末向け API
 
@@ -97,4 +97,14 @@ ESP32-S3 は本文とカーソルを1つのデータとして保存する。保�
 
 ## LINE 公式アカウントとの接続に必要な設定
 
-公開する Worker には実際の D1 を割り当て、チャネルシークレットを Worker のシークレットとして設定する。Webhook の `destination` に対応するボットのユーザー ID を `LINE_DESTINATION` に設定する。端末と連絡先は管理者が D1 の `devices` と `contacts` に登録する。受信を始める段階ではチャネルアクセストークンは不要。[LINE Developers の設定手順](https://developers.line.biz/ja/docs/messaging-api/getting-started/)
+Wrangler の `line` 環境には公開 Worker `rauna-line` とリモート D1 を設定している。以下は `workers/line` から実行する。[Cloudflare の D1 コマンド](https://developers.cloudflare.com/workers/wrangler/commands/d1/)
+
+```sh
+npx wrangler d1 migrations apply DB --remote --env line
+npx wrangler deploy --env line
+```
+
+1. LINE Developers の「チャネル基本設定」でチャネルシークレットを確認し、Cloudflare に `LINE_CHANNEL_SECRET` として登録する。[LINE の署名検証](https://developers.line.biz/ja/docs/messaging-api/verify-webhook-signature/)
+2. `npx wrangler tail --env line` で Worker のログを開く。LINE Developers の「Messaging API設定」で Webhook URL に `https://rauna-line.house-of-okayama.workers.dev/webhooks/line` を保存して「検証」を押す。署名が正しい空イベントの `destination` は `LINE webhook destination:` としてログに出る。この時点では Worker は HTTP 503 を返し、受信データは保存しない。[Webhook URL の検証](https://developers.line.biz/ja/docs/messaging-api/verify-webhook-url/)
+3. ログで確認したボットのユーザー ID を `LINE_DESTINATION` に設定する。「検証」を再実行して成功したら「Webhookの利用」を有効にする。ここまでの受信設定にチャネルアクセストークンは不要。[LINE のボット ID](https://developers.line.biz/ja/docs/messaging-api/receiving-messages/)
+4. 端末とテスト用の連絡先を D1 の `devices` と `contacts` に登録する。連絡先にはテスト送信者のユーザー ID を使う。[LINE ユーザー ID の確認](https://developers.line.biz/ja/docs/messaging-api/getting-user-ids/)

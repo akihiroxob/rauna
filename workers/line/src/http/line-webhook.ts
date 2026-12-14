@@ -69,7 +69,7 @@ export async function acceptWebhook(
   request: Request, secret: string | undefined, destination: string | undefined,
   receive: (events: IncomingEvent[]) => Promise<void>,
 ): Promise<200 | 400 | 401 | 403 | 413 | 503> {
-  if (!secret || !destination) return 503;
+  if (!secret) return 503;
   const signature = request.headers.get("x-line-signature");
   if (!signature || !/^[A-Za-z0-9+/]{43}=$/.test(signature)) return 401;
   const body = await readBody(request.body);
@@ -87,6 +87,13 @@ export async function acceptWebhook(
     return 400;
   }
   if (!payload || !Array.isArray(payload.events)) return 400;
+  if (!destination) {
+    // A signed console verification can identify the bot before a destination is configured.
+    if (payload.events.length === 0 && identifier(payload.destination)) {
+      console.info("LINE webhook destination:", payload.destination);
+    }
+    return 503;
+  }
   if (payload.destination !== destination) return 403;
   if (payload.events.length > maxEvents) return 413;
 

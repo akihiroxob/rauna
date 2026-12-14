@@ -1,5 +1,10 @@
 use super::{Change, Contact, Message};
 use serde::Deserialize;
+use std::time::Duration;
+
+pub const fn poll_interval(viewing_messages: bool) -> Duration {
+    Duration::from_secs(if viewing_messages { 5 } else { 60 })
+}
 
 #[derive(Deserialize)]
 struct Contacts {

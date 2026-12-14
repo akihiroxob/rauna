@@ -10,5 +10,19 @@
       "database_name": "rauna-line",
       "database_id": "00000000-0000-0000-0000-000000000000"
     }
-  ]
+  ],
+  "env": {
+    "line": {
+      "name": "rauna-line",
+      "workers_dev": true,
+      "preview_urls": false,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "rauna-line",
+          "database_id": "e197b787-2c3b-43c2-b936-6432680e3cb5"
+        }
+      ]
+    }
+  }
 }

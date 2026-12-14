@@ -120,7 +120,7 @@ impl Sync {
                         + if update.has_more {
                             Duration::ZERO
                         } else {
-                            Duration::from_secs(if open { 5 } else { 15 })
+                            api::poll_interval(open)
                         };
                     self.retry = Duration::from_secs(5);
                     inbox.apply(update.contacts, update.changes, update.cursor);

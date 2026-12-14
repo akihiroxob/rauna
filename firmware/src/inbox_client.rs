@@ -163,7 +163,7 @@ impl Sync {
                         + if page.has_more {
                             Duration::ZERO
                         } else {
-                            Duration::from_secs(if viewing { 5 } else { 20 })
+                            api::poll_interval(viewing)
                         };
                     self.retry = Duration::from_secs(5);
                     return Some(true);

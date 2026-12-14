@@ -10,13 +10,13 @@ const tokenA = Buffer.alloc(32, 1).toString("base64url");
 const tokenB = Buffer.alloc(32, 2).toString("base64url");
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 
-async function setup(t) {
+async function setup(t, configuredDestination = destination) {
   const worker = new Miniflare(convertV4MiniflareOptions({
     modules: true,
     scriptPath: ".build/worker.mjs",
     compatibilityDate: "2026-01-01",
     d1Databases: ["DB"],
-    bindings: { LINE_CHANNEL_SECRET: secret, LINE_DESTINATION: destination },
+    bindings: { LINE_CHANNEL_SECRET: secret, LINE_DESTINATION: configuredDestination },
   }));
   t.after(() => worker.dispose());
   const db = await worker.getD1Database("DB");
@@ -78,6 +78,14 @@ test("checks the exact signed bytes and configured destination", async (t) => {
   const oversized = " ".repeat(128 * 1024 + 1);
   assert.equal((await raw(oversized, sign(oversized))).status, 413);
   assert.equal((await webhook(Array(51).fill(null))).status, 413);
+});
+
+test("rejects incoming events until the destination is configured", async (t) => {
+  const { db, raw, webhook } = await setup(t, "");
+  assert.equal((await raw(JSON.stringify({ destination, events: [] }))).status, 401);
+  assert.equal((await webhook([])).status, 503);
+  assert.equal((await webhook([message("webhook-a", "10001", "届かない")])).status, 503);
+  assert.equal(await db.prepare("SELECT count(*) FROM inbox_events").first("count(*)"), 0);
 });
 
 test("persists only allowed personal text and pages without replaying duplicates", async (t) => {
