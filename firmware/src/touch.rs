@@ -11,6 +11,9 @@ use rauna_app::ui::{DISPLAY_SIZE, Navigation, Point, PointerEvent};
 
 const TOUCH_ADDRESS: u8 = 0x15;
 const TOUCH_STATUS: u8 = 0x02;
+// 旧 I2C ドライバはタイムアウト時のリセットと割り込みが競合し、メモリを壊すことがある。
+// TLS や Wi-Fi、フラッシュ書き込みで割り込みが遅れても、タイムアウトしない長さにする。
+const I2C_TIMEOUT_MS: u64 = 1000;
 
 pub fn start(
     i2c0: I2C0<'static>,
@@ -79,7 +82,7 @@ fn read_contact(i2c: &mut I2cDriver<'_>) -> Result<Option<Point>, EspError> {
         TOUCH_ADDRESS,
         &[TOUCH_STATUS],
         &mut report,
-        TickType::new_millis(10).ticks(),
+        TickType::new_millis(I2C_TIMEOUT_MS).ticks(),
     )?;
     if report[0] & 0x0f == 0 || report[1] >> 6 == 1 {
         return Ok(None);
