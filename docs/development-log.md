@@ -288,3 +288,46 @@ ESP-IDF の pthread 実装（`components/pthread/pthread.c`）と、Rust std の
 ローカルの Worker と Mac の Rust クライアントで送受信を確認した。LINE の受付後に応答が途切れた場合をテストし、再試行しても返信の履歴が1件だけ残ることを確認した。ESP32-S3 の通常版もビルドした。
 
 本番 D1 にマイグレーションを適用し、送信用の Secret を登録した Worker を公開した。ESP32-S3 に通常版を書き込み、「パパ」のトークから「あ」を送った。LINE の公式アカウントとのトークに届き、D1 に1件保存され、実機にも金色の吹き出しが出た。[LINE メッセージの送受信](line-connection.md)
+
+### タッチの I2C タイムアウトを延ばしても再起動が残る
+
+タイムアウトを1000 msにした版でも、同期の数十秒後に `Double exception` で再起動した（Codex の記録）。落ち方は以前と同じで、PC は `_xt_context_save`、SP はメインタスクのスタック内（`0x3fcb2290`）、バックトレースは壊れていた。前回の「約9分、14回同期して再起動しない」は、たまたま落ちなかった回だったことになる。また、同期回数を `Inbox sync:` の行数で数えていたが、この行は同期の状態が変わったときしか出ない。実際の回数は `diag pthread sync start` などで数える必要がある。
+
+Codex はタッチを ESP-IDF の新しい I2C ドライバ（`i2c_master`）に書き換えていた。esp-idf-hal 0.48 には新ドライバの API がないため、`esp_idf_svc::sys` の関数を直接呼んでいる。そのまま書き込むと、起動直後に `CONFLICT! driver_ng is not allowed to be used with this old driver` で abort し、再起動を繰り返した。旧ドライバの `i2c_driver_install` はリンクされていないが、旧ドライバのファイルにある起動時の衝突チェック（`check_i2c_driver_conflict`）だけがリンクされていた。`sdkconfig.defaults` に `CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK=y` を加えると起動し、タッチも反応した。
+
+しかし新ドライバ版も約3分、3回目の同期の途中（`sync page read` の直後）に `Double exception` で落ちた。PC は `_xt_context_save`、SP は `0x3fcb1490`、A9 と A15 に `0x0000cdcd`、EXCVADDR は `0x0000cdcc`。旧ドライバのタイムアウト処理の競合だけでは説明できない。
+
+タッチの初期化とスレッドの起動を止めた版は、10分間、10回同期しても落ちなかった。タッチを止めると再現しないので、タッチの処理は関係している。ただし新ドライバでも落ちるため、旧ドライバ固有の不具合ではなく、4 msごとの I2C 通信と割り込み、またはタッチスレッドそのものが、別の不具合を表に出している可能性がある。
+
+- 1回の10分試験で落ちなかったことは、まだ確定ではない。
+- 未確認の候補：タッチスレッドが I2C をせずに眠るだけの版、I2C の割り込みを Core 1 に置く版、ポーリング間隔を長くする版。
+
+タッチスレッドを起動し、ループでは I2C 通信をせず4 ms眠るだけにした版も、約160秒、3回目の同期の途中で同じ `Double exception` になった（PC `_xt_context_save`、SP `0x3fcb1490`、A9 `0x0000cdcd`）。I2C の通信は再現に必要ない。タッチを丸ごと止めた版が10分落ちなかったのは偶然だった可能性が高く、タッチは原因から外れる。4 msごとに起きるスレッドが Core 0 の割り込みとタスク切り替えを増やし、メインタスクのスタックの壊れた部分を踏む機会を増やしているだけかもしれない。
+
+ここまでの共通点は、同期をする版でだけ起き、メインタスクが割り込まれてレジスタを退避する瞬間（`_xt_context_save`）に、メインタスクのスタック上の値が壊れていることである。原因はまだわかっていない。
+
+同期スレッドを Core 1 に固定した版（`ThreadSpawnConfiguration` の `pin_to_core`）も、約4分、13回目の同期の開始直後に同じ形で落ちた。SP は前の版と同じ `0x3fcb1490` だった。
+
+落ちた PC の前後を逆アセンブルすると、`_xt_context_save` の後半でレジスタウィンドウを順に退避する処理（`rotw` と `and a12, a12, a12` の繰り返し）だった。退避の途中で、呼び出し元の SP として使う値が `0x800`、`0xcdcd`、`0` といった不正な値になっていて、書き込み先が無効になって二重例外になる。
+
+内蔵の USB-JTAG で OpenOCD と GDB をつなぎ、パニックの瞬間に止めた。OpenOCD はそのままだと flash の確認に失敗して接続を拒否し、実機の動作も乱したので、`-c "set ESP_FLASH_SIZE 0"` を付けて起動し、GDB から `mon reset halt` したあと `continue` した。デバッガがつながっていると、パニック処理は `_DoubleExceptionVector` に入ったところで止まる。
+
+```sh
+OCD=~/.espressif/tools/openocd-esp32/v0.12.0-esp32-20260831/openocd-esp32
+$OCD/bin/openocd -s $OCD/share/openocd/scripts -c "set ESP_FLASH_SIZE 0" -f board/esp32s3-builtin.cfg
+xtensa-esp32s3-elf-gdb -batch -x dump.gdb target/xtensa-esp32s3-espidf/release/rauna-firmware
+```
+
+止めた時点では、メインタスクは `inbox_client::Sync::tick` の中で割り込まれていた。そのときのレジスタウィンドウには、SP として FreeRTOS のカーネルロック `xKernelLock`（`0x3fc9dd08`）の番地が入った枠があった。同期スレッドはすでに終わっていて存在せず、ほかのタスクはすべて待ち状態だった。シリアルログでは、落ちる時点は同期の開始時、ページの読み込み後、同期していないときとばらばらだった。
+
+同期スレッドを Core 1 に移しても、Core 0 には Wi-Fi のタスクと割り込みが残る。`CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y` と `CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y` で Wi-Fi と lwIP を Core 1 に移した版（起動ログに `wifi driver task: ... core=1`）は、最初の10分間、10回同期して落ちなかった。
+
+同じ設定を20分延長して、合計30分、29回同期しても落ちなかった。同期スレッドの Core 1 固定を外し、Wi-Fi と lwIP の固定だけを残した最終版でも、30分、31回同期して落ちなかった。FPS は移す前と同じ 8.6〜9.4 だった。修正前は、同じ条件で多くの場合3〜4分以内に落ちていた。
+
+`sdkconfig.defaults` に Wi-Fi と lwIP の Core 1 固定を残した。メインタスクのスタックが壊れる仕組みそのものは特定できていない。Core 0 で Wi-Fi の割り込みやタスク切り替えがメインタスクと重なることが条件だとわかっただけである。再発したら、OpenOCD を付けた状態で再現させ、パニックの瞬間の状態を取る。
+
+調査で気づいたこと。
+
+- 1回の10分試験で落ちないことは、修正の根拠にならない。タッチを止めた版は一度10分もったが、別の版の試験で偶然だったとわかった。効果を判断するときは、30分以上を2回取る。
+- 原因候補を外して再現しなくなっても、それが原因とは限らない。タッチのスレッドは再現しやすさを変えただけだった。
+- `_xt_context_save` の二重例外は、スタック上の保存領域が壊れていることを示すが、壊した処理の場所は示さない。デバッガでパニックの瞬間に止めると、レジスタウィンドウとスタックを壊れたまま読める。

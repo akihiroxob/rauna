@@ -9,3 +9,11 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# タッチは新しい I2C ドライバ（i2c_master）を使う。esp-idf-hal が旧ドライバも一緒にリンクするため、起動時の衝突チェックを外す。
+CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK=y
+
+# Wi-Fi と lwIP が Core 0 にあると、メインタスクのレジスタ退避中に二重例外で再起動する（原因は未特定）。
+# 描画と UI を動かすメインタスクから離すため、Core 1 に固定する。
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
