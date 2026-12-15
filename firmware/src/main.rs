@@ -27,18 +27,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-fn trace_stack(stage: &str) {
-    // A null handle queries the running FreeRTOS task.
-    let (name, free) = unsafe {
-        let task = std::ptr::null_mut();
-        (
-            std::ffi::CStr::from_ptr(esp_idf_svc::sys::pcTaskGetName(task)),
-            esp_idf_svc::sys::uxTaskGetStackHighWaterMark(task),
-        )
-    };
-    println!("diag {} {stage}: {free} bytes", name.to_string_lossy());
-}
-
 fn main() {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
@@ -62,7 +50,6 @@ fn main() {
     println!("Display initialized");
 
     let mut room = Room::new().expect("Room initialization failed");
-    trace_stack("room initialized");
     println!("Room background initialized");
 
     let mut initial_navigation = Navigation::new(initial, wifi_initial);
@@ -147,14 +134,9 @@ fn main() {
     let mut stats_time = Instant::now();
     let mut frames = 0u32;
     let mut previous_room_state = None;
-    let mut stack_log = Instant::now();
 
     loop {
         let now = Instant::now();
-        if now >= stack_log {
-            trace_stack("main loop");
-            stack_log = now + Duration::from_secs(2);
-        }
 
         let dt_ms = (now - previous_time).as_secs_f32() * 1000.0;
 
@@ -219,7 +201,6 @@ fn main() {
             .zip(settings_store.as_ref())
             .and_then(|(sync, store)| sync.tick(store, &mut inbox, ready, opened, show_messages));
         if let Some(result) = update {
-            trace_stack("sync returned");
             if result != sync_online {
                 println!("Inbox sync: {}", if result { "online" } else { "offline" });
             }
@@ -319,7 +300,6 @@ fn main() {
                 let next = inbox_view
                     .draw(&mut inbox, online)
                     .expect("Decoding inbox preview failed");
-                trace_stack("message frame decoded");
                 if opened {
                     display.draw_preview_rows(&next, 0..HEIGHT);
                 } else {

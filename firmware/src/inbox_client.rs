@@ -111,11 +111,8 @@ impl Credentials {
     }
 
     fn sync(&self, after: u64) -> Result<PageUpdate, ()> {
-        crate::trace_stack("sync start");
         let page = self.get(&format!("/v1/sync?after={after}&limit=1&include_sent=1"))?;
-        crate::trace_stack("sync page read");
         let contacts = self.get("/v1/contacts")?;
-        crate::trace_stack("sync contacts read");
         api::decode(after, &page, &contacts).map_err(|_| ())
     }
 }
@@ -229,9 +226,7 @@ impl Sync {
                 .name("rauna-inbox".into())
                 .stack_size(16384)
                 .spawn(move || {
-                    let result = config.sync(after);
-                    crate::trace_stack("sync result ready");
-                    let _ = sender.send(result);
+                    let _ = sender.send(config.sync(after));
                 })
                 .is_err()
             {
