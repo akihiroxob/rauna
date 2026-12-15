@@ -19,11 +19,9 @@ export type InboxChange =
       message: {
         id: string;
         conversation_id: string;
-        direction: "incoming";
         text: string;
         occurred_at_ms: number;
-        status: "received";
-      };
+      } & ({ direction: "incoming"; status: "received" } | { direction: "outgoing"; status: "sent" });
     }
   | {
       seq: number;

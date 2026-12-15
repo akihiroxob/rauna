@@ -10,18 +10,24 @@ const tokenA = Buffer.alloc(32, 1).toString("base64url");
 const tokenB = Buffer.alloc(32, 2).toString("base64url");
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 
-async function setup(t, configuredDestination = destination) {
+async function setup(t, configuredDestination = destination, outboundService) {
   const worker = new Miniflare(convertV4MiniflareOptions({
     modules: true,
     scriptPath: ".build/worker.mjs",
     compatibilityDate: "2026-01-01",
     d1Databases: ["DB"],
-    bindings: { LINE_CHANNEL_SECRET: secret, LINE_DESTINATION: configuredDestination },
+    bindings: {
+      LINE_CHANNEL_SECRET: secret, LINE_DESTINATION: configuredDestination,
+      ...(outboundService ? { LINE_CHANNEL_ACCESS_TOKEN: "test-access-token" } : {}),
+    },
+    outboundService,
   }));
   t.after(() => worker.dispose());
   const db = await worker.getD1Database("DB");
-  const migration = await readFile(new URL("../migrations/0001_inbox.sql", import.meta.url), "utf8");
-  await db.batch(migration.split(";").map((sql) => sql.trim()).filter(Boolean).map((sql) => db.prepare(sql)));
+  for (const migration of ["0001_inbox.sql", "0002_outbox.sql"]) {
+    const schema = await readFile(new URL(`../migrations/${migration}`, import.meta.url), "utf8");
+    await db.batch(schema.split(";").map((sql) => sql.trim()).filter(Boolean).map((sql) => db.prepare(sql)));
+  }
   const device = "INSERT INTO devices (id, token_hash, enabled) VALUES (?, ?, ?)";
   const contact = "INSERT INTO contacts (id, device_id, line_user_id, display_name, enabled) VALUES (?, ?, ?, ?, ?)";
   await db.batch([
@@ -44,7 +50,12 @@ async function setup(t, configuredDestination = destination) {
   const get = (path, token) => worker.dispatchFetch("http://localhost" + path, {
     headers: token === undefined ? {} : { Authorization: "Bearer " + token },
   });
-  return { db, raw, sign, webhook, get };
+  const send = (token, body) => worker.dispatchFetch("http://localhost/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  });
+  return { db, raw, sign, webhook, get, send };
 }
 
 function message(eventId, messageId, text, userId = "Ualice", timestamp = 42) {
@@ -171,4 +182,49 @@ test("does not acknowledge a webhook when persistence fails", async (t) => {
   await db.prepare("DROP TRIGGER fail_insert").run();
   assert.equal((await webhook([message("valid", "60001", "first"), message("fails", "60002", "second")])).status, 200);
   assert.equal(await db.prepare("SELECT count(*) FROM inbox_events").first("count(*)"), 2);
+});
+
+test("replies only to its enabled contact and syncs the accepted message once", async (t) => {
+  const pushes = [];
+  const { send, get, db } = await setup(t, destination, async (request) => {
+    pushes.push({
+      url: request.url, method: request.method, token: request.headers.get("Authorization"),
+      key: request.headers.get("X-Line-Retry-Key"), body: await request.json(),
+    });
+    // Model lost acknowledgement after LINE has accepted the initial push.
+    return pushes.length === 1 ? new Response(null, { status: 503 }) :
+      new Response(null, { status: 409, headers: { "x-line-accepted-request-id": "line-request" } });
+  });
+  const draft = {
+    retry_key: "123e4567-e89b-42d3-a456-426614174000",
+    conversation_id: "contact-a", text: "受け取ったよ！",
+  };
+  assert.equal((await send(undefined, draft)).status, 401);
+  assert.equal((await send(tokenB, draft)).status, 404);
+  assert.equal((await send(tokenA, { ...draft, conversation_id: "contact-disabled" })).status, 404);
+  assert.equal((await send(tokenA, { ...draft, text: " " })).status, 400);
+  assert.equal((await send(tokenA, { ...draft, text: "a".repeat(2048) })).status, 413);
+  assert.equal(pushes.length, 0);
+
+  assert.equal((await send(tokenA, draft)).status, 502);
+  assert.deepEqual((await (await get("/v1/sync?include_sent=1", tokenA)).json()).events, []);
+  assert.equal((await send(tokenA, { ...draft, text: "別の本文" })).status, 409);
+  assert.equal((await send(tokenB, { ...draft, conversation_id: "contact-b" })).status, 409);
+  assert.equal((await send(tokenA, draft)).status, 204);
+  assert.equal((await send(tokenA, draft)).status, 204);
+  assert.equal(pushes.length, 2);
+  assert.deepEqual(pushes[0], pushes[1]);
+  assert.deepEqual(pushes[0], {
+    url: "https://api.line.me/v2/bot/message/push", method: "POST", token: "Bearer test-access-token",
+    key: draft.retry_key, body: { to: "Ualice", messages: [{ type: "text", text: draft.text }] },
+  });
+
+  const { events } = await (await get("/v1/sync?include_sent=1", tokenA)).json();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].message.text, draft.text);
+  assert.equal(events[0].message.direction, "outgoing");
+  assert.equal(events[0].message.status, "sent");
+  assert.deepEqual((await (await get("/v1/sync", tokenA)).json()).events, []);
+  assert.deepEqual((await (await get("/v1/sync?include_sent=1", tokenB)).json()).events, []);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS total FROM inbox_events").first("total"), 1);
 });

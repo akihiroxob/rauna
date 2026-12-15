@@ -15,13 +15,27 @@ const worker = new Miniflare(convertV4MiniflareOptions({
   port,
   compatibilityDate: "2026-01-01",
   d1Databases: ["DB"],
-  bindings: { LINE_CHANNEL_SECRET: secret, LINE_DESTINATION: destination },
+  bindings: {
+    LINE_CHANNEL_SECRET: secret,
+    LINE_DESTINATION: destination,
+    LINE_CHANNEL_ACCESS_TOKEN: "local-demo-token",
+  },
+  outboundService: async (request) => {
+    // Mac 内だけで LINE の受付を模す。実際の LINE アカウントへは送らない。
+    if (request.url !== "https://api.line.me/v2/bot/message/push" || request.method !== "POST") {
+      return new Response(null, { status: 404 });
+    }
+    const { to } = await request.json();
+    return new Response(null, { status: to === "UdemoMama" ? 200 : 400 });
+  },
 }));
 
 try {
   const db = await worker.getD1Database("DB");
-  const schema = await readFile(new URL("../migrations/0001_inbox.sql", import.meta.url), "utf8");
-  await db.batch(schema.split(";").map((sql) => sql.trim()).filter(Boolean).map((sql) => db.prepare(sql)));
+  for (const migration of ["0001_inbox.sql", "0002_outbox.sql"]) {
+    const schema = await readFile(new URL(`../migrations/${migration}`, import.meta.url), "utf8");
+    await db.batch(schema.split(";").map((sql) => sql.trim()).filter(Boolean).map((sql) => db.prepare(sql)));
+  }
   await db.batch([
     db.prepare("INSERT INTO devices (id, token_hash) VALUES (?, ?)")
       .bind("demo-device", createHash("sha256").update(token).digest("hex")),

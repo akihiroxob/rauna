@@ -28,7 +28,7 @@ const insertDeletion = `
 
 const redactBody = `
   UPDATE inbox_events SET body = NULL
-  WHERE line_message_id = ?1 AND kind = 'create' AND body IS NOT NULL
+  WHERE line_message_id = ?1 AND kind = 'create' AND direction = 'incoming' AND body IS NOT NULL
     AND contact_id IN (SELECT id FROM contacts WHERE line_user_id = ?2)
     AND EXISTS (
       SELECT 1 FROM inbox_events e
@@ -41,10 +41,11 @@ type InboxRow = {
   contact_id: string;
   message_id: number;
   occurred_at_ms: number;
+  direction: "incoming" | "outgoing";
 } & ({ kind: "create"; body: string } | { kind: "delete"; body: null });
 
 const syncQuery = `
-  SELECT e.seq, e.contact_id, original.seq AS message_id, e.kind, e.body, e.occurred_at_ms
+  SELECT e.seq, e.contact_id, original.seq AS message_id, e.kind, e.body, e.occurred_at_ms, e.direction
   FROM inbox_events e
   JOIN contacts c ON c.id = e.contact_id
   JOIN devices d ON d.id = c.device_id
@@ -53,6 +54,7 @@ const syncQuery = `
     AND original.kind = 'create'
   WHERE c.device_id = ?1 AND c.enabled = 1 AND d.enabled = 1 AND e.seq > ?2
     AND (e.kind = 'delete' OR e.body IS NOT NULL)
+    AND (?4 = 1 OR e.direction = 'incoming')
   ORDER BY e.seq
   LIMIT ?3
 `;
@@ -69,8 +71,11 @@ function toSyncEvent(row: InboxRow): InboxChange {
     seq: row.seq,
     type: "message.created",
     message: {
-      id: messageId, conversation_id: row.contact_id, direction: "incoming",
-      text: row.body, occurred_at_ms: row.occurred_at_ms, status: "received",
+      id: messageId, conversation_id: row.contact_id,
+      text: row.body, occurred_at_ms: row.occurred_at_ms,
+      ...(row.direction === "incoming"
+        ? { direction: "incoming", status: "received" }
+        : { direction: "outgoing", status: "sent" }),
     },
   };
 }
@@ -101,8 +106,8 @@ export function d1Inbox(db: D1Database): InboxRepository {
       `).bind(deviceId).all<{ id: string; display_name: string }>();
       return results;
     },
-    async changes(deviceId, after, count) {
-      const { results } = await db.prepare(syncQuery).bind(deviceId, after, count).all<InboxRow>();
+    async changes(deviceId, after, count, includeSent) {
+      const { results } = await db.prepare(syncQuery).bind(deviceId, after, count, Number(includeSent)).all<InboxRow>();
       return results.map(toSyncEvent);
     },
   };

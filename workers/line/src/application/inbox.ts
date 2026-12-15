@@ -4,7 +4,7 @@ export interface InboxRepository {
   saveIncoming(events: IncomingEvent[]): Promise<void>;
   enabledDeviceId(tokenHash: string): Promise<string | null>;
   contacts(deviceId: string): Promise<Contact[]>;
-  changes(deviceId: string, after: number, count: number): Promise<InboxChange[]>;
+  changes(deviceId: string, after: number, count: number, includeSent: boolean): Promise<InboxChange[]>;
 }
 
 export async function authenticateDevice(repository: InboxRepository, authorization: string | undefined) {
@@ -15,8 +15,8 @@ export async function authenticateDevice(repository: InboxRepository, authorizat
   return repository.enabledDeviceId(hex);
 }
 
-export async function syncInbox(repository: InboxRepository, deviceId: string, after: number, limit: number) {
-  const changes = await repository.changes(deviceId, after, limit + 1);
+export async function syncInbox(repository: InboxRepository, deviceId: string, after: number, limit: number, includeSent: boolean) {
+  const changes = await repository.changes(deviceId, after, limit + 1, includeSent);
   const events = changes.slice(0, limit);
   return {
     next_cursor: events.at(-1)?.seq ?? after,
