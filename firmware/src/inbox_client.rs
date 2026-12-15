@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::http::{
@@ -120,7 +120,7 @@ impl Credentials {
 pub struct Sync {
     credentials: Credentials,
     cache: Cache,
-    pending: Option<Receiver<Result<PageUpdate, ()>>>,
+    pending: Option<JoinHandle<Result<PageUpdate, ()>>>,
     sending: Option<SendTask>,
     next: Instant,
     retry: Duration,
@@ -162,7 +162,7 @@ impl Sync {
     }
 
     pub fn poll_send(&mut self) -> Option<SendResult> {
-        let result = self.sending.as_ref()?.poll()?;
+        let result = self.sending.as_mut()?.poll()?;
         self.sending = None;
         self.next = Instant::now();
         Some(result)
@@ -189,12 +189,11 @@ impl Sync {
         let reconnected = !std::mem::replace(&mut self.connected, ready) && ready;
         let now = Instant::now();
         if let Some(pending) = &self.pending {
-            let result = match pending.try_recv() {
-                Ok(result) => result,
-                Err(TryRecvError::Empty) => return None,
-                Err(TryRecvError::Disconnected) => Err(()),
-            };
-            self.pending = None;
+            // 通信中は描画を続け、完了後に一度だけ結果を取り出す。
+            if !pending.is_finished() {
+                return None;
+            }
+            let result = self.pending.take().unwrap().join().unwrap_or(Err(()));
             match result {
                 Ok(page) => {
                     let mut next = inbox.clone();
@@ -219,20 +218,18 @@ impl Sync {
             }
         }
         if ready && (opened || reconnected || now >= self.next) {
-            let (sender, receiver) = mpsc::channel();
+            // Xtensa では mpsc の生成時にスタックの再整列が入り、
+            // 割り込み時にレジスタの退避先がずれる。結果はスレッドから直接返す。
             let config = self.credentials.clone();
             let after = inbox.cursor;
-            if std::thread::Builder::new()
+            let Ok(worker) = std::thread::Builder::new()
                 .name("rauna-inbox".into())
                 .stack_size(16384)
-                .spawn(move || {
-                    let _ = sender.send(config.sync(after));
-                })
-                .is_err()
-            {
+                .spawn(move || config.sync(after))
+            else {
                 return self.failed(now);
-            }
-            self.pending = Some(receiver);
+            };
+            self.pending = Some(worker);
         }
         None
     }

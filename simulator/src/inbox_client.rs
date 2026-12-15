@@ -123,7 +123,7 @@ impl Sync {
     }
 
     pub fn poll_send(&mut self) -> Option<SendResult> {
-        let result = self.sending.as_ref()?.poll()?;
+        let result = self.sending.as_mut()?.poll()?;
         self.sending = None;
         self.next = Instant::now();
         Some(result)

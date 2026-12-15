@@ -1,6 +1,6 @@
 use super::{Change, Contact, Message};
 use serde::{Deserialize, Serialize};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const fn poll_interval(viewing_messages: bool) -> Duration {
@@ -94,7 +94,7 @@ pub struct SendResult {
 
 pub struct SendTask {
     key: String,
-    response: Receiver<bool>,
+    worker: Option<JoinHandle<bool>>,
 }
 
 impl SendTask {
@@ -102,30 +102,30 @@ impl SendTask {
         request: SendRequest,
         transmit: impl FnOnce(SendRequest) -> bool + Send + 'static,
     ) -> Result<Self, SendResult> {
-        let (sender, response) = mpsc::channel();
+        // 返信は1回で完了する。ESP32-S3 でスタックの再整列を伴う
+        // mpsc チャネルを作らず、Mac でも同じ方法で結果を受け取る。
         let key = request.retry_key.clone();
-        if std::thread::Builder::new()
+        let Ok(worker) = std::thread::Builder::new()
             .name("rauna-send".into())
             .stack_size(16384)
-            .spawn(move || {
-                let _ = sender.send(transmit(request));
-            })
-            .is_err()
-        {
+            .spawn(move || transmit(request))
+        else {
             return Err(SendResult {
                 key,
                 accepted: false,
             });
-        }
-        Ok(Self { key, response })
+        };
+        Ok(Self {
+            key,
+            worker: Some(worker),
+        })
     }
 
-    pub fn poll(&self) -> Option<SendResult> {
-        let accepted = match self.response.try_recv() {
-            Ok(accepted) => accepted,
-            Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => false,
-        };
+    pub fn poll(&mut self) -> Option<SendResult> {
+        if !self.worker.as_ref()?.is_finished() {
+            return None;
+        }
+        let accepted = self.worker.take()?.join().unwrap_or(false);
         Some(SendResult {
             key: self.key.clone(),
             accepted,
@@ -186,4 +186,40 @@ pub fn valid_token(token: &str) -> bool {
         && token
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn send_task_returns_the_retry_key_once_after_completion() {
+        for accepted in [true, false] {
+            let request = SendRequest {
+                retry_key: "retry".into(),
+                conversation_id: "test".into(),
+                text: "test".into(),
+            };
+            let (release, wait) = std::sync::mpsc::channel();
+            let mut task = SendTask::start(request, move |_| {
+                wait.recv().unwrap();
+                accepted
+            })
+            .ok()
+            .unwrap();
+            assert!(task.poll().is_none());
+            release.send(()).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let result = loop {
+                if let Some(result) = task.poll() {
+                    break result;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            };
+            assert_eq!(result.key, "retry");
+            assert_eq!(result.accepted, accepted);
+            assert!(task.poll().is_none());
+        }
+    }
 }

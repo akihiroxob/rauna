@@ -1,5 +1,5 @@
 use std::ptr;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -32,7 +32,9 @@ pub fn start(
     reset.set_high()?;
     thread::sleep(Duration::from_millis(200));
 
-    let (initialized, startup) = mpsc::sync_channel(1);
+    // 起動時に一度だけ初期化結果を待つ。タッチの監視はその後も続く。
+    let startup = Arc::new(OnceLock::new());
+    let initialized = Arc::clone(&startup);
     thread::Builder::new()
         .name("rauna-touch".into())
         .stack_size(6144)
@@ -45,13 +47,12 @@ pub fn start(
             }) {
                 Ok(bus) => bus,
                 Err(error) => {
-                    let _ = initialized.send(Err(error));
+                    let _ = initialized.set(Err(error));
                     return;
                 }
             };
-            if initialized.send(Ok(())).is_err() {
-                return;
-            }
+            let _ = initialized.set(Ok(()));
+            drop(initialized);
             let mut last = None;
             let mut empty_sample = false;
             let mut wait_for_release = false;
@@ -87,7 +88,7 @@ pub fn start(
                 thread::sleep(Duration::from_millis(4));
             }
         })?;
-    startup.recv()??;
+    (*startup.wait())?;
     Ok(())
 }
 
