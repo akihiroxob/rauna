@@ -331,3 +331,11 @@ xtensa-esp32s3-elf-gdb -batch -x dump.gdb target/xtensa-esp32s3-espidf/release/r
 - 1回の10分試験で落ちないことは、修正の根拠にならない。タッチを止めた版は一度10分もったが、別の版の試験で偶然だったとわかった。効果を判断するときは、30分以上を2回取る。
 - 原因候補を外して再現しなくなっても、それが原因とは限らない。タッチのスレッドは再現しやすさを変えただけだった。
 - `_xt_context_save` の二重例外は、スタック上の保存領域が壊れていることを示すが、壊した処理の場所は示さない。デバッガでパニックの瞬間に止めると、レジスタウィンドウとスタックを壊れたまま読める。
+
+### PWR ボタンを離したあともバッテリー電源を保持する
+
+バッテリーだけで起動すると、PWR ボタンを離したときに電源が落ちるという報告があった。Waveshare の回路図で GPIO18 が電源保持用の `BAT_EN`、GPIO17 がボタン入力の `PWR_KEY` であることを確認した。GPIO18 は既存の画面、タッチ、電圧計測、USB のピンと重複しない。[Waveshare の回路図](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-1.32/ESP32-S3-Touch-AMOLED-1.32-schematic.pdf)
+
+起動直後に GPIO18 を出力に設定して HIGH にし、実行中は `main` が `PinDriver` を保持する。長押しによる電源オフは別の作業とする。
+
+通常版を ESP32-S3 に書き込んだ。USB 接続時の起動ログでは、画面の初期化より前に `Battery power hold enabled` が出た。その後、Wi-Fi 接続と LINE の同期に成功した。USB 接続中に Core 0 の `Double exception` も1回観測した。

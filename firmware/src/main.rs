@@ -17,6 +17,7 @@ use rauna_app::room::{Occupancy, RoomState};
 use rauna_app::ui::{Navigation, Screen};
 use rauna_renderer::{HEIGHT, room::Room};
 
+use esp_idf_svc::hal::gpio::PinDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::sys::{
     MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL, MALLOC_CAP_SPIRAM, heap_caps_get_free_size,
@@ -29,7 +30,18 @@ use std::time::{Duration, Instant, SystemTime};
 
 fn main() {
     esp_idf_svc::sys::link_patches();
+    let peripherals = Peripherals::take().expect("Peripherals unavailable");
+    let pins = peripherals.pins;
+
+    // GPIO18 (BAT_EN) holds battery power after the PWR button is released.
+    // Keep its driver alive for the whole main loop. GPIO17 is the separate PWR_KEY input.
+    let mut battery_enable = PinDriver::output(pins.gpio18).expect("BAT_EN setup failed");
+    battery_enable
+        .set_high()
+        .expect("BAT_EN could not be enabled");
+
     esp_idf_svc::log::EspLogger::initialize_default();
+    println!("Battery power hold enabled");
 
     let (settings_store, initial, wifi_initial) = match settings::open() {
         Ok((store, levels, wifi)) => (Some(store), levels, wifi),
@@ -84,7 +96,6 @@ fn main() {
     let mut previous_unread = false;
     let settings_store = settings_store.map(|store| Arc::new(Mutex::new(store)));
     let navigation = Arc::new(Mutex::new(initial_navigation));
-    let peripherals = Peripherals::take().expect("Peripherals unavailable");
     let clock_synced = Arc::new(AtomicBool::new(false));
     let wifi_available = match wifi::start(
         peripherals.modem,
@@ -98,7 +109,6 @@ fn main() {
             false
         }
     };
-    let pins = peripherals.pins;
     #[cfg(feature = "inbox-provision")]
     if let Some(store) = settings_store.clone()
         && inbox_provision::start(peripherals.usb_serial, pins.gpio19, pins.gpio20, store).is_err()
