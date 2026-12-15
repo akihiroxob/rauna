@@ -29,6 +29,8 @@ pub struct Message {
     pub contact_id: String,
     pub text: String,
     pub occurred_at_ms: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sent: bool,
 }
 
 pub enum Change {
@@ -56,7 +58,7 @@ impl Inbox {
         for change in changes {
             match change {
                 Change::Created(message) if allowed.contains(message.contact_id.as_str()) => {
-                    if !self.messages.contains_key(&message.id) {
+                    if !message.sent && !self.messages.contains_key(&message.id) {
                         self.unread.insert(message.id.clone());
                     }
                     self.messages.insert(message.id.clone(), message);
@@ -213,6 +215,7 @@ pub fn demo_inbox() -> Inbox {
             contact_id: contact_id.into(),
             text: text.into(),
             occurred_at_ms,
+            sent: false,
         })
     })
     .collect();

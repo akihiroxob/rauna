@@ -7,10 +7,10 @@ use esp_idf_svc::http::{
     client::{Configuration, EspHttpConnection, FollowRedirectsPolicy},
 };
 use esp_idf_svc::nvs::EspDefaultNvs;
-use esp_idf_svc::sys::{EspError, esp_crt_bundle_attach};
+use esp_idf_svc::sys::{EspError, esp_crt_bundle_attach, esp_fill_random};
 use rauna_app::inbox::{
     Inbox,
-    api::{self, PageUpdate},
+    api::{self, PageUpdate, SendRequest, SendResult, SendTask},
     cache,
 };
 
@@ -57,15 +57,37 @@ impl Credentials {
         })
     }
 
-    fn get(&self, path: &str) -> Result<Vec<u8>, ()> {
-        let mut connection = EspHttpConnection::new(&Configuration {
+    fn connection() -> Result<EspHttpConnection, EspError> {
+        EspHttpConnection::new(&Configuration {
             timeout: Some(Duration::from_secs(5)),
             follow_redirects_policy: FollowRedirectsPolicy::FollowNone,
             crt_bundle_attach: Some(esp_crt_bundle_attach),
             buffer_size: Some(2048),
             ..Default::default()
         })
-        .map_err(|_| ())?;
+    }
+
+    fn send(&self, request: SendRequest) -> Result<bool, EspError> {
+        let mut connection = Self::connection()?;
+        let url = format!("{}/v1/messages", self.origin);
+        let body = request.json();
+        let length = body.len().to_string();
+        connection.initiate_request(
+            Method::Post,
+            &url,
+            &[
+                ("Authorization", &self.authorization),
+                ("Content-Type", "application/json"),
+                ("Content-Length", &length),
+            ],
+        )?;
+        connection.write_all(&body)?;
+        connection.initiate_response()?;
+        Ok(connection.status() == 204)
+    }
+
+    fn get(&self, path: &str) -> Result<Vec<u8>, ()> {
+        let mut connection = Self::connection().map_err(|_| ())?;
         let url = format!("{}{path}", self.origin);
         connection
             .initiate_request(Method::Get, &url, &[("Authorization", &self.authorization)])
@@ -90,7 +112,7 @@ impl Credentials {
 
     fn sync(&self, after: u64) -> Result<PageUpdate, ()> {
         crate::trace_stack("sync start");
-        let page = self.get(&format!("/v1/sync?after={after}&limit=1"))?;
+        let page = self.get(&format!("/v1/sync?after={after}&limit=1&include_sent=1"))?;
         crate::trace_stack("sync page read");
         let contacts = self.get("/v1/contacts")?;
         crate::trace_stack("sync contacts read");
@@ -102,6 +124,7 @@ pub struct Sync {
     credentials: Credentials,
     cache: Cache,
     pending: Option<Receiver<Result<PageUpdate, ()>>>,
+    sending: Option<SendTask>,
     next: Instant,
     retry: Duration,
     connected: bool,
@@ -121,11 +144,31 @@ impl Sync {
             credentials,
             cache,
             pending: None,
+            sending: None,
             next: Instant::now(),
             retry: Duration::from_secs(5),
             connected: false,
         };
         (sync, inbox)
+    }
+
+    pub fn can_send(&self) -> bool {
+        self.pending.is_none() && self.sending.is_none()
+    }
+
+    pub fn start_send(&mut self, request: SendRequest) -> Result<(), SendResult> {
+        let credentials = self.credentials.clone();
+        self.sending = Some(SendTask::start(request, move |request| {
+            credentials.send(request).unwrap_or(false)
+        })?);
+        Ok(())
+    }
+
+    pub fn poll_send(&mut self) -> Option<SendResult> {
+        let result = self.sending.as_ref()?.poll()?;
+        self.sending = None;
+        self.next = Instant::now();
+        Some(result)
     }
 
     pub fn checkpoint(&mut self, store: &Mutex<EspDefaultNvs>, inbox: &mut Inbox) {
@@ -142,6 +185,10 @@ impl Sync {
         opened: bool,
         viewing: bool,
     ) -> Option<bool> {
+        // 同期と送信で TLS 接続や通信スレッドを同時に増やさない。
+        if self.sending.is_some() {
+            return None;
+        }
         let reconnected = !std::mem::replace(&mut self.connected, ready) && ready;
         let now = Instant::now();
         if let Some(pending) = &self.pending {
@@ -200,4 +247,11 @@ impl Sync {
         self.retry = (self.retry * 2).min(Duration::from_secs(60));
         Some(false)
     }
+}
+
+pub fn send_key() -> Option<String> {
+    let mut bytes = [0; 16];
+    // Wi-Fi 接続中は ESP32-S3 のハードウェア RNG を使える。
+    unsafe { esp_fill_random(bytes.as_mut_ptr().cast(), bytes.len()) };
+    Some(api::send_key(bytes))
 }

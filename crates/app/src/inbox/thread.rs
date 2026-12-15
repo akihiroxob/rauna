@@ -39,7 +39,7 @@ pub fn bubbles<'a>(
             id: Some(&message.id),
             body: &message.text,
             time: Some(message.occurred_at_ms),
-            sent: false,
+            sent: message.sent,
             demo_width: match (sample, message.id.as_str()) {
                 (true, "1") => Some(165),
                 (true, "2") => Some(255),

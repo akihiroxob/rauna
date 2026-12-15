@@ -3,6 +3,8 @@ mod compose;
 use minifb::{Key, KeyRepeat, Window};
 use rauna_app::inbox::{
     Inbox, Message,
+    api::{SendRequest, SendResult},
+    bitmap::SEND_HIT,
     compose::{Compose, Edit, Rect},
     thread::{
         self, BOTTOM as THREAD_BOTTOM, LEFT, RIGHT, SEND_BUTTON, TIMESTAMP_FONT_PX,
@@ -98,6 +100,7 @@ mod tests {
                 contact_id: "demo-mama".into(),
                 text: "折り返しを確認します。\n".repeat(35),
                 occurred_at_ms: jst_demo_time(9, 0),
+                sent: false,
             })],
             4,
         );
@@ -127,7 +130,7 @@ mod tests {
         assert!(view.pointer(press(200, 150), &inbox, true));
         assert!(!view.pointer(press(230, 390), &inbox, false));
         assert!(view.pointer(press(230, 390), &inbox, true));
-        assert!(!view.edit(press(300, 385)));
+        assert!(!view.edit(press(300, 385), true));
 
         let start = Point { x: 130, y: 200 };
         let end = Point { x: 130, y: 181 };
@@ -139,27 +142,30 @@ mod tests {
         assert!(view.update_flick(Some((start, end))));
         view.draw(&mut pixels, &mut inbox, true).unwrap();
         assert_eq!(pixels[top_tile], SENT);
-        assert!(view.edit(Release {
-            start,
-            end,
-            tap: false,
-            near_tap: true,
-        }));
+        assert!(view.edit(
+            Release {
+                start,
+                end,
+                tap: false,
+                near_tap: true,
+            },
+            true
+        ));
         assert!(view.update_flick(None));
         view.draw(&mut pixels, &mut inbox, true).unwrap();
         assert_ne!(pixels[top_tile], SENT);
-        assert!(view.edit(press(130, 330)));
-        assert!(view.edit(press(130, 330)));
-        assert!(!view.edit(press(300, 385)));
-        assert!(view.edit(press(150, 385)));
-        assert!(view.edit(press(230, 170)));
-        assert!(view.edit(press(300, 385)));
+        assert!(view.edit(press(130, 330), true));
+        assert!(view.edit(press(130, 330), true));
+        assert!(!view.edit(press(300, 385), true));
+        assert!(view.edit(press(150, 385), true));
+        assert!(view.edit(press(230, 170), true));
+        assert!(view.edit(press(300, 385), true));
         assert!(view.sent.is_empty());
-        assert!(view.edit(press(145, 390)));
-        assert!(view.edit(press(230, 198)));
-        assert!(view.edit(press(420, 225)));
-        assert!(view.edit(press(300, 385)));
-        assert!(view.edit(press(300, 390)));
+        assert!(view.edit(press(145, 390), true));
+        assert!(view.edit(press(230, 198), true));
+        assert!(view.edit(press(420, 225), true));
+        assert!(view.edit(press(300, 385), true));
+        assert!(view.edit(press(300, 390), true));
         assert_eq!(view.sent[0].text, "ゔ");
         assert_eq!(view.sent[0].contact_id, "demo-mama");
         assert!(view.compose.is_none());
@@ -188,6 +194,31 @@ impl View {
         self.contact.is_some()
     }
 
+    pub fn take_send(
+        &mut self,
+        make_key: impl FnOnce() -> Option<String>,
+        online: bool,
+    ) -> Option<SendRequest> {
+        self.compose
+            .as_mut()?
+            .take_send(self.contact.as_deref()?, make_key, online)
+    }
+
+    pub fn finish_send(&mut self, result: SendResult) -> bool {
+        if !self
+            .compose
+            .as_mut()
+            .is_some_and(|compose| compose.finish_send(&result))
+        {
+            return false;
+        }
+        if result.accepted {
+            self.compose = None;
+            self.scroll = None;
+        }
+        true
+    }
+
     pub fn update_flick(&mut self, contact: Option<(Point, Point)>) -> bool {
         self.compose
             .as_mut()
@@ -202,11 +233,7 @@ impl View {
         online: bool,
     ) -> bool {
         if self.compose.is_some() {
-            if !online {
-                self.compose = None;
-                return true;
-            }
-            return release.is_some_and(|release| self.edit(release));
+            return release.is_some_and(|release| self.edit(release, online));
         }
         let mut changed = release.is_some_and(|release| self.pointer(release, inbox, online));
         if self.contact.is_some() {
@@ -233,13 +260,7 @@ impl View {
     }
 
     fn pointer(&mut self, release: Release, inbox: &Inbox, online: bool) -> bool {
-        if self.demo
-            && online
-            && self.contact.is_some()
-            && release.tap
-            && SEND_BUTTON.contains(release.start)
-            && SEND_BUTTON.contains(release.end)
-        {
+        if online && self.contact.is_some() && SEND_HIT.button_tap(release) {
             self.compose = Some(Compose::default());
             true
         } else if self.contact.is_some()
@@ -251,12 +272,12 @@ impl View {
         }
     }
 
-    fn edit(&mut self, release: Release) -> bool {
+    fn edit(&mut self, release: Release, online: bool) -> bool {
         match self.compose.as_mut().unwrap().input(release) {
             Edit::Unchanged => false,
             Edit::Changed => true,
             Edit::Convert(request) => {
-                // デモでは端末内で候補を返す。通信処理はここに接続する。
+                // 端末内の候補を添える。読みは外部へ送らない。
                 let candidates = rauna_app::inbox::compose::demo_candidates(&request.reading);
                 self.compose
                     .as_mut()
@@ -265,6 +286,10 @@ impl View {
             }
             Edit::Back => {
                 self.compose = None;
+                true
+            }
+            Edit::Sent(_) if !self.demo || !online => {
+                self.compose.as_mut().unwrap().queue_send(online);
                 true
             }
             Edit::Sent(text) => {
@@ -276,6 +301,7 @@ impl View {
                     contact_id: self.contact.as_ref().unwrap().clone(),
                     text,
                     occurred_at_ms: time.as_millis() as i64,
+                    sent: true,
                 });
                 self.scroll = None;
                 self.compose = None;
@@ -354,7 +380,7 @@ impl View {
                         pixels,
                         include_bytes!("../../assets/ui/messages_thread.rgb565.zlib"),
                     )?;
-                    compose::draw(compose, pixels, &contact.name);
+                    compose::draw(compose, pixels, &contact.name, self.demo, online);
                     return Ok(());
                 }
                 return self.draw_thread(
@@ -526,8 +552,7 @@ impl View {
         }
 
         if online {
-            let fill = if self.demo { SENT } else { 0x81775e };
-            rounded(pixels, SEND_BUTTON, 22, fill, 0, 0..HEIGHT);
+            rounded(pixels, SEND_BUTTON, 22, SENT, 0, 0..HEIGHT);
             text(
                 pixels,
                 Rect(112, 378, 242, 30),

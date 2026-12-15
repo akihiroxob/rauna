@@ -4,7 +4,13 @@ use rauna_app::inbox::compose::{
 
 use super::{CARD, INK, MUTED, Rect, SENT, SENT_INK, TextFlow, draw_text, rounded, text};
 
-pub(super) fn draw(compose: &Compose, pixels: &mut [u32], recipient: &str) {
+pub(super) fn draw(
+    compose: &Compose,
+    pixels: &mut [u32],
+    recipient: &str,
+    demo: bool,
+    online: bool,
+) {
     text(
         pixels,
         Rect(123, 50, 220, 35),
@@ -17,7 +23,7 @@ pub(super) fn draw(compose: &Compose, pixels: &mut [u32], recipient: &str) {
         text(
             pixels,
             Rect(85, 107, 296, 26),
-            "デモ送信の確認",
+            compose.review_title(demo, online),
             17.0,
             MUTED,
             true,
@@ -31,8 +37,10 @@ pub(super) fn draw(compose: &Compose, pixels: &mut [u32], recipient: &str) {
             INK,
             TextFlow::Thread { offset: 0 },
         );
-        button(pixels, EDIT, "修正する", false);
-        button(pixels, SEND, "送信する", true);
+        if !compose.is_sending() {
+            button(pixels, EDIT, "修正する", false);
+            button(pixels, SEND, "送信する", online);
+        }
         return;
     }
     if !compose.candidates().is_empty() {

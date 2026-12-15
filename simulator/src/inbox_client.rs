@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use rauna_app::inbox::{
     Inbox,
-    api::{self, PageUpdate},
+    api::{self, PageUpdate, SendRequest, SendResult, SendTask},
 };
 use ureq::http::Uri;
 
@@ -76,15 +76,25 @@ impl Client {
     }
 
     fn sync(&self, after: u64) -> Result<PageUpdate, ()> {
-        let page = self.get(&format!("/v1/sync?after={after}&limit=12"))?;
+        let page = self.get(&format!("/v1/sync?after={after}&limit=12&include_sent=1"))?;
         let contacts = self.get("/v1/contacts")?;
         api::decode(after, &page, &contacts).map_err(|_| ())
+    }
+
+    fn send(&self, request: SendRequest) -> bool {
+        self.agent
+            .post(format!("{}/v1/messages", self.url))
+            .header("Authorization", &self.authorization)
+            .header("Content-Type", "application/json")
+            .send(request.json().as_slice())
+            .is_ok_and(|response| response.status() == 204)
     }
 }
 
 pub struct Sync {
     client: Client,
     pending: Option<Receiver<Result<PageUpdate, ()>>>,
+    sending: Option<SendTask>,
     next: Instant,
     retry: Duration,
 }
@@ -94,9 +104,29 @@ impl Sync {
         Self {
             client,
             pending: None,
+            sending: None,
             next: Instant::now(),
             retry: Duration::from_secs(5),
         }
+    }
+
+    pub fn can_send(&self) -> bool {
+        self.pending.is_none() && self.sending.is_none()
+    }
+
+    pub fn start_send(&mut self, request: SendRequest) -> Result<(), SendResult> {
+        let client = self.client.clone();
+        self.sending = Some(SendTask::start(request, move |request| {
+            client.send(request)
+        })?);
+        Ok(())
+    }
+
+    pub fn poll_send(&mut self) -> Option<SendResult> {
+        let result = self.sending.as_ref()?.poll()?;
+        self.sending = None;
+        self.next = Instant::now();
+        Some(result)
     }
 
     pub fn tick(
@@ -106,6 +136,9 @@ impl Sync {
         refresh: bool,
         open: bool,
     ) -> Option<bool> {
+        if self.sending.is_some() {
+            return None;
+        }
         let now = Instant::now();
         if let Some(pending) = &self.pending {
             let result = match pending.try_recv() {
@@ -147,6 +180,12 @@ impl Sync {
     }
 }
 
+pub fn send_key() -> Option<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(api::send_key(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,7 +203,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires the local LINE demo Worker"]
-    fn syncs_the_demo_worker_message() {
+    fn receives_and_replies_through_the_demo_worker() {
         let client = Client::from_env().unwrap().unwrap();
         let mut inbox = Inbox::default();
         let first = client.sync(inbox.cursor).unwrap();
@@ -178,5 +217,33 @@ mod tests {
         let next = client.sync(inbox.cursor).unwrap();
         assert_eq!(next.cursor, inbox.cursor);
         assert!(next.changes.is_empty());
+
+        let retry_key = send_key().unwrap();
+        for _ in 0..2 {
+            assert!(client.send(SendRequest {
+                retry_key: retry_key.clone(),
+                conversation_id: "demo-mama".into(),
+                text: "ただいま！".into(),
+            }));
+        }
+        let reply = client.sync(inbox.cursor).unwrap();
+        assert_eq!(reply.changes.len(), 1);
+        inbox.apply(reply.contacts, reply.changes, reply.cursor);
+        let sent = inbox
+            .messages("demo-mama")
+            .into_iter()
+            .find(|message| message.sent)
+            .unwrap();
+        assert_eq!(sent.text, "ただいま！");
+        assert!(!inbox.is_unread(&sent.id));
+        let mut saved = Vec::new();
+        inbox.write_snapshot(&mut saved).unwrap();
+        let saved = Inbox::read_snapshot(saved.as_slice()).unwrap();
+        assert!(
+            saved
+                .messages("demo-mama")
+                .iter()
+                .any(|message| message.sent)
+        );
     }
 }

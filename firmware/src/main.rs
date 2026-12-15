@@ -210,6 +210,10 @@ fn main() {
         let show_messages = screen == Screen::Messages;
         let opened = show_messages && previous_screen != Screen::Messages;
         let ready = wifi_enabled && wifi_connected && wall_time.is_some();
+        let send_finished = inbox_sync
+            .as_mut()
+            .and_then(inbox_client::Sync::poll_send)
+            .is_some_and(|result| inbox_view.finish_send(result));
         let update = inbox_sync
             .as_mut()
             .zip(settings_store.as_ref())
@@ -226,9 +230,16 @@ fn main() {
             inbox_view.reset();
         }
         let sent_before = inbox_view.sent_count();
-        let inbox_input = show_messages
+        let mut inbox_input = show_messages
             && message_release
                 .is_some_and(|release| inbox_view.release(release, &inbox, online, wall_time));
+        if let Some(sync) = inbox_sync.as_mut()
+            && sync.can_send()
+            && let Some(request) = inbox_view.take_send(inbox_client::send_key, online)
+            && let Err(result) = sync.start_send(request)
+        {
+            inbox_input |= inbox_view.finish_send(result);
+        }
         let flick_changed =
             show_messages && inbox_view.update_flick(if online { message_contact } else { None });
         if inbox_view.sent_count() != sent_before {
@@ -300,6 +311,7 @@ fn main() {
         } else if show_messages {
             if opened
                 || inbox_input
+                || send_finished
                 || flick_changed
                 || update == Some(true)
                 || online != previous_online

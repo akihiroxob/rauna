@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use super::api::{SendRequest, SendResult};
 use crate::ui::{Point, Release};
 
 #[derive(Clone, Copy)]
@@ -56,6 +57,17 @@ pub struct Compose {
     candidates: Vec<String>,
     review: bool,
     flick: Option<FlickPreview>,
+    send: SendState,
+    retry: Option<(String, String)>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum SendState {
+    #[default]
+    Draft,
+    Queued,
+    Sending,
+    Failed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -119,6 +131,9 @@ impl Compose {
     }
 
     pub fn input(&mut self, release: Release) -> Edit {
+        if self.is_sending() {
+            return Edit::Unchanged;
+        }
         let Release {
             start, end, tap, ..
         } = release;
@@ -127,6 +142,7 @@ impl Compose {
             if self.review || !self.candidates.is_empty() {
                 self.review = false;
                 self.candidates.clear();
+                self.send = SendState::Draft;
                 return Edit::Changed;
             }
             return Edit::Back;
@@ -134,10 +150,11 @@ impl Compose {
         if self.review {
             if EDIT.button_tap(release) {
                 self.review = false;
+                self.send = SendState::Draft;
                 return Edit::Changed;
             }
             if SEND.button_tap(release) && self.can_review() {
-                return Edit::Sent(std::mem::take(&mut self.body));
+                return Edit::Sent(self.body.clone());
             }
             return Edit::Unchanged;
         }
@@ -253,6 +270,73 @@ impl Compose {
     pub fn is_review(&self) -> bool {
         self.review
     }
+    pub fn is_sending(&self) -> bool {
+        matches!(self.send, SendState::Queued | SendState::Sending)
+    }
+
+    pub fn review_title(&self, demo: bool, online: bool) -> &'static str {
+        match self.send {
+            SendState::Queued | SendState::Sending => "送信中",
+            _ if !online => "通信できません",
+            SendState::Failed => "送信を確認できません",
+            _ if demo => "デモ送信の確認",
+            _ => "送信内容の確認",
+        }
+    }
+
+    pub fn queue_send(&mut self, online: bool) {
+        self.send = if online {
+            SendState::Queued
+        } else {
+            SendState::Failed
+        };
+    }
+
+    pub fn take_send(
+        &mut self,
+        contact_id: &str,
+        make_key: impl FnOnce() -> Option<String>,
+        online: bool,
+    ) -> Option<SendRequest> {
+        if self.send != SendState::Queued {
+            return None;
+        }
+        if !online {
+            self.send = SendState::Failed;
+            return None;
+        }
+        // 応答が途切れても、本文が同じなら以前のキーで照会・再送する。
+        if !self
+            .retry
+            .as_ref()
+            .is_some_and(|(body, _)| body == &self.body)
+        {
+            self.retry = make_key().map(|key| (self.body.clone(), key));
+        }
+        let Some((text, key)) = &self.retry else {
+            self.send = SendState::Failed;
+            return None;
+        };
+        self.send = SendState::Sending;
+        Some(SendRequest {
+            retry_key: key.clone(),
+            conversation_id: contact_id.into(),
+            text: text.clone(),
+        })
+    }
+
+    pub fn finish_send(&mut self, result: &SendResult) -> bool {
+        if self.send != SendState::Sending
+            || !self
+                .retry
+                .as_ref()
+                .is_some_and(|(_, key)| key == &result.key)
+        {
+            return false;
+        }
+        self.send = SendState::Failed;
+        true
+    }
     pub fn can_convert(&self) -> bool {
         self.pending.is_none() && !self.reading.is_empty()
     }
@@ -335,6 +419,36 @@ mod tests {
         assert!(draft.reading().is_empty());
         assert!(matches!(draft.input(press(REVIEW)), Edit::Changed));
         assert!(matches!(draft.input(press(SEND)), Edit::Sent(body) if body == "今日は楽しかった"));
+    }
+
+    #[test]
+    fn keeps_the_draft_and_retry_key_if_the_send_cannot_be_confirmed() {
+        let mut draft = Compose {
+            body: "またね".into(),
+            ..Default::default()
+        };
+        assert!(matches!(draft.input(press(REVIEW)), Edit::Changed));
+        assert!(matches!(draft.input(press(SEND)), Edit::Sent(_)));
+        draft.queue_send(true);
+        let request = draft
+            .take_send("papa", || Some("first-key".into()), true)
+            .unwrap();
+        assert!(matches!(draft.input(press(SEND)), Edit::Unchanged));
+        assert!(!draft.finish_send(&SendResult {
+            key: "old-key".into(),
+            accepted: true
+        }));
+        assert!(draft.finish_send(&SendResult {
+            key: request.retry_key,
+            accepted: false
+        }));
+        assert_eq!(draft.body(), "またね");
+        draft.queue_send(true);
+        let retry = draft
+            .take_send("papa", || panic!("existing key"), true)
+            .unwrap();
+        assert_eq!(retry.retry_key, "first-key");
+        assert_eq!(retry.text, "またね");
     }
 }
 

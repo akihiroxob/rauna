@@ -88,6 +88,7 @@ mod tests {
                 contact_id: "demo-mama".into(),
                 text: "あ".repeat(MAX_BYTES / 3),
                 occurred_at_ms: i64::MIN,
+                sent: false,
             })],
             4,
         );

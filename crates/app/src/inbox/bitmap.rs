@@ -1,5 +1,6 @@
 use super::{
     Inbox, Message,
+    api::{SendRequest, SendResult},
     compose::{
         BACK, CONVERT, Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND,
         candidate_rect, demo_candidates, key_rect, tail,
@@ -34,7 +35,7 @@ const CARD: u16 = 0x3288;
 const SENT: u16 = 0xc5b1;
 const SENT_INK: u16 = 0x1964;
 // 見た目は SVG に合わせ、押しやすいよう下側の当たり判定を広く取る。
-const DEMO_SEND_HIT: Rect = Rect(112, 368, 242, 60);
+pub const SEND_HIT: Rect = Rect(112, 368, 242, 60);
 const RECEIVED: u16 = 0x3aa8;
 const RECEIVED_INK: u16 = 0xef9d;
 const TIMESTAMP: u16 = 0xc697;
@@ -85,6 +86,31 @@ impl View {
         self.sent.len()
     }
 
+    pub fn take_send(
+        &mut self,
+        make_key: impl FnOnce() -> Option<String>,
+        online: bool,
+    ) -> Option<SendRequest> {
+        self.compose
+            .as_mut()?
+            .take_send(self.contact.as_deref()?, make_key, online)
+    }
+
+    pub fn finish_send(&mut self, result: SendResult) -> bool {
+        if !self
+            .compose
+            .as_mut()
+            .is_some_and(|compose| compose.finish_send(&result))
+        {
+            return false;
+        }
+        if result.accepted {
+            self.compose = None;
+            self.scroll = None;
+        }
+        true
+    }
+
     pub fn is_detail(&self) -> bool {
         self.contact.is_some()
     }
@@ -103,10 +129,6 @@ impl View {
         time: Option<std::time::SystemTime>,
     ) -> bool {
         if let Some(compose) = &mut self.compose {
-            if !online {
-                self.compose = None;
-                return true;
-            }
             return match compose.input(release) {
                 Edit::Unchanged => false,
                 Edit::Changed => true,
@@ -115,6 +137,10 @@ impl View {
                 }
                 Edit::Back => {
                     self.compose = None;
+                    true
+                }
+                Edit::Sent(_) if !self.demo || !online => {
+                    compose.queue_send(online);
                     true
                 }
                 Edit::Sent(text) => {
@@ -126,6 +152,7 @@ impl View {
                         occurred_at_ms: time
                             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                             .map_or(0, |elapsed| elapsed.as_millis() as i64),
+                        sent: true,
                     });
                     self.scroll = None;
                     self.compose = None;
@@ -133,7 +160,7 @@ impl View {
                 }
             };
         }
-        if self.demo && online && self.contact.is_some() && DEMO_SEND_HIT.button_tap(release) {
+        if online && self.contact.is_some() && SEND_HIT.button_tap(release) {
             self.compose = Some(Compose::default());
             return true;
         }
@@ -194,7 +221,7 @@ impl View {
             if let Some(contact) = inbox.contacts.iter().find(|contact| contact.id == id) {
                 if let Some(compose) = &self.compose {
                     let mut frame = decode_background(THREAD)?;
-                    draw_compose(&mut frame, compose, &contact.name);
+                    draw_compose(&mut frame, compose, &contact.name, self.demo, online);
                     return Ok(frame);
                 }
                 let frame = decode_background(if online { THREAD } else { THREAD_OFFLINE })?;
@@ -349,7 +376,7 @@ impl View {
         for id in read {
             inbox.mark_read(&id);
         }
-        if online && self.demo {
+        if online {
             rounded(&mut frame, SEND_BUTTON, 22, SENT, 0, 0..SIZE);
             centered(&mut frame, 381, "メッセージを送る", SENT_INK);
         }
@@ -357,16 +384,18 @@ impl View {
     }
 }
 
-fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str) {
+fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str, demo: bool, online: bool) {
     centered(frame, 54, &name.chars().take(11).collect::<String>(), INK);
     if compose.is_review() {
-        centered(frame, 109, "デモ送信の確認", MUTED);
+        centered(frame, 109, compose.review_title(demo, online), MUTED);
         rectangle(frame, 75, 135, 316, 197, CARD);
         for (row, line) in lines(compose.body(), 14).enumerate() {
             draw_line(frame, 92, 143 + row * 22, line.chars(), INK);
         }
-        compose_button(frame, EDIT, "修正する", false);
-        compose_button(frame, SEND, "送信する", true);
+        if !compose.is_sending() {
+            compose_button(frame, EDIT, "修正する", false);
+            compose_button(frame, SEND, "送信する", online);
+        }
         return;
     }
     if !compose.candidates().is_empty() {
@@ -610,6 +639,7 @@ mod tests {
                 contact_id: "demo-mama".into(),
                 text: "折り返しを確認します。\n".repeat(12),
                 occurred_at_ms: jst_demo_time(9, 0),
+                sent: false,
             })],
             4,
         );

@@ -197,6 +197,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh = std::mem::take(&mut lid_was_closed)
             || messages_opened
             || (wifi.enabled() && !previous_wifi);
+        let send_finished = sync
+            .as_mut()
+            .and_then(inbox_client::Sync::poll_send)
+            .is_some_and(|result| messages.finish_send(result));
         let update = sync
             .as_mut()
             .and_then(|sync| sync.tick(&mut inbox, wifi.enabled(), refresh, show_messages));
@@ -207,9 +211,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if messages_opened {
             messages.reset();
         }
-        let inbox_input = show_messages
+        let mut inbox_input = show_messages
             && previous_screen == Screen::Messages
             && messages.input(&window, message_release, &inbox, online);
+        if let Some(sync) = sync.as_mut()
+            && sync.can_send()
+            && let Some(request) = messages.take_send(inbox_client::send_key, online)
+            && let Err(result) = sync.start_send(request)
+        {
+            inbox_input |= messages.finish_send(result);
+        }
         let flick_changed =
             show_messages && messages.update_flick(if online { message_contact } else { None });
         if current == Screen::Clock && window.is_key_pressed(Key::B, KeyRepeat::No) {
@@ -254,6 +265,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if show_messages {
             if messages_opened
                 || inbox_input
+                || send_finished
                 || flick_changed
                 || update == Some(true)
                 || online != previous_online
