@@ -1,0 +1,387 @@
+mod battery;
+mod display;
+mod inbox_cache;
+mod inbox_client;
+#[cfg(feature = "inbox-provision")]
+mod inbox_provision;
+mod settings;
+mod touch;
+mod wifi;
+
+use display::Display;
+use rauna_app::clock::Face;
+use rauna_app::inbox::{Inbox, bitmap};
+use rauna_app::levels::Level;
+use rauna_app::preview;
+use rauna_app::room::{Occupancy, RoomState};
+use rauna_app::ui::{Navigation, Screen};
+use rauna_renderer::{HEIGHT, room::Room};
+
+use esp_idf_svc::hal::gpio::PinDriver;
+use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::sys::{
+    MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL, MALLOC_CAP_SPIRAM, heap_caps_get_free_size,
+};
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+fn main() {
+    esp_idf_svc::sys::link_patches();
+    let peripherals = Peripherals::take().expect("Peripherals unavailable");
+    let pins = peripherals.pins;
+
+    // GPIO18 (BAT_EN) holds battery power after the PWR button is released.
+    // Keep its driver alive for the whole main loop. GPIO17 is the separate PWR_KEY input.
+    let mut battery_enable = PinDriver::output(pins.gpio18).expect("BAT_EN setup failed");
+    battery_enable
+        .set_high()
+        .expect("BAT_EN could not be enabled");
+
+    esp_idf_svc::log::EspLogger::initialize_default();
+    println!("Battery power hold enabled");
+
+    let (settings_store, initial, wifi_initial) = match settings::open() {
+        Ok((store, levels, wifi)) => (Some(store), levels, wifi),
+        Err(error) => {
+            println!("Settings could not be loaded: {error}");
+            (None, Default::default(), true)
+        }
+    };
+    let mut display = Display::new();
+    let mut brightness = initial.get(Level::Brightness);
+    if let Err(error) = display.set_brightness(brightness) {
+        println!("Brightness could not be applied: {error}");
+    }
+    println!(
+        "Settings loaded: brightness={brightness}% volume={}%",
+        initial.get(Level::Volume)
+    );
+    println!("Display initialized");
+
+    let mut room = Room::new().expect("Room initialization failed");
+    println!("Room background initialized");
+
+    let mut initial_navigation = Navigation::new(initial, wifi_initial);
+    if let Some(store) = &settings_store {
+        match settings::load_network(store) {
+            Ok(saved) => initial_navigation.wifi_mut().restore(saved),
+            Err(error) => println!("Saved Wi-Fi connection could not be read: {error}"),
+        }
+    }
+    let demo = cfg!(feature = "inbox-demo");
+    let saved_inbox = settings_store.as_ref().filter(|_| !demo).and_then(|store| {
+        match inbox_client::Credentials::load(store) {
+            Ok(config) => config.map(|config| inbox_client::Sync::new(config, store)),
+            Err(_) => {
+                println!("Inbox configuration could not be read");
+                None
+            }
+        }
+    });
+    let (mut inbox_sync, saved_history) = match saved_inbox {
+        Some((sync, history)) => (Some(sync), history),
+        None => (None, Inbox::default()),
+    };
+    let mut inbox = if demo {
+        rauna_app::inbox::demo_inbox()
+    } else {
+        saved_history
+    };
+    let mut inbox_view = bitmap::View::new(demo);
+    let mut sync_online = false;
+    let mut previous_online = false;
+    let mut previous_unread = false;
+    let settings_store = settings_store.map(|store| Arc::new(Mutex::new(store)));
+    let navigation = Arc::new(Mutex::new(initial_navigation));
+    let clock_synced = Arc::new(AtomicBool::new(false));
+    let wifi_available = match wifi::start(
+        peripherals.modem,
+        Arc::clone(&navigation),
+        settings_store.clone(),
+        Arc::clone(&clock_synced),
+    ) {
+        Ok(()) => true,
+        Err(error) => {
+            println!("Wi-Fi setup failed: {error}");
+            false
+        }
+    };
+    #[cfg(feature = "inbox-provision")]
+    if let Some(store) = settings_store.clone()
+        && inbox_provision::start(peripherals.usb_serial, pins.gpio19, pins.gpio20, store).is_err()
+    {
+        println!("Inbox provisioning could not start");
+    }
+    let mut battery = match battery::Battery::new(peripherals.adc1, pins.gpio4) {
+        Ok(battery) => Some(battery),
+        Err(error) => {
+            println!("Battery monitor setup failed: {error}");
+            None
+        }
+    };
+    match touch::start(
+        peripherals.i2c0,
+        pins.gpio7,
+        pins.gpio47,
+        pins.gpio48,
+        Arc::clone(&navigation),
+    ) {
+        Ok(()) => println!("Touch initialized"),
+        Err(error) => println!("Touch initialization failed: {error}"),
+    }
+    let mut previous_screen = Screen::Main;
+    let mut previous_levels = initial;
+    let mut previous_committed = initial;
+    let mut previous_wifi = wifi_initial;
+    let mut wifi_revision = 0;
+    let mut previous_clock = None;
+    let mut preview_frame = Vec::new();
+
+    let mut previous_time = Instant::now();
+    let mut stats_time = Instant::now();
+    let mut frames = 0u32;
+    let mut previous_room_state = None;
+
+    loop {
+        let now = Instant::now();
+
+        let dt_ms = (now - previous_time).as_secs_f32() * 1000.0;
+
+        previous_time = now;
+        let battery_percent = battery.as_mut().and_then(|sensor| sensor.update(now));
+        let wall_time = clock_synced.load(Ordering::Relaxed).then(SystemTime::now);
+
+        let (
+            screen,
+            levels,
+            committed,
+            wifi_enabled,
+            wifi_connected,
+            wifi_view,
+            clock,
+            message_release,
+            message_contact,
+        ) = {
+            let mut nav = navigation.lock().unwrap();
+            nav.set_messages_context(inbox.has_unread(), inbox_view.is_detail());
+            if !wifi_available {
+                if let Some(request) = nav.wifi().request() {
+                    nav.wifi_mut().complete(request, Err(()));
+                }
+                if let Some(id) = nav.wifi().attempt().map(|attempt| attempt.id) {
+                    nav.finish_wifi_connection(id, false);
+                }
+            }
+            let screen = nav.screen();
+            let wifi = nav.wifi();
+            let clock = (screen == Screen::Clock)
+                .then(|| Face::new(wall_time, wifi).with_battery(battery_percent));
+            let redraw = (screen != previous_screen && clock.is_none())
+                || (matches!(
+                    screen,
+                    Screen::WifiNetworks
+                        | Screen::WifiSetup
+                        | Screen::Setting(rauna_app::ui::Setting::Wifi)
+                ) && wifi.revision() != wifi_revision);
+            (
+                screen,
+                nav.levels(),
+                nav.committed_levels(),
+                wifi.enabled(),
+                wifi.is_connected(),
+                redraw.then(|| wifi.view()),
+                clock,
+                nav.take_message_release(),
+                nav.message_contact(),
+            )
+        };
+
+        let show_messages = screen == Screen::Messages;
+        let opened = show_messages && previous_screen != Screen::Messages;
+        let ready = wifi_enabled && wifi_connected && wall_time.is_some();
+        let send_finished = inbox_sync
+            .as_mut()
+            .and_then(inbox_client::Sync::poll_send)
+            .is_some_and(|result| inbox_view.finish_send(result));
+        let update = inbox_sync
+            .as_mut()
+            .zip(settings_store.as_ref())
+            .and_then(|(sync, store)| sync.tick(store, &mut inbox, ready, opened, show_messages));
+        if let Some(result) = update {
+            if result != sync_online {
+                println!("Inbox sync: {}", if result { "online" } else { "offline" });
+            }
+            sync_online = result;
+        }
+        let online = demo || (ready && sync_online);
+        if opened {
+            inbox_view.reset();
+        }
+        let sent_before = inbox_view.sent_count();
+        let mut inbox_input = show_messages
+            && message_release
+                .is_some_and(|release| inbox_view.release(release, &inbox, online, wall_time));
+        if let Some(sync) = inbox_sync.as_mut()
+            && sync.can_send()
+            && let Some(request) = inbox_view.take_send(inbox_client::send_key, online)
+            && let Err(result) = sync.start_send(request)
+        {
+            inbox_input |= inbox_view.finish_send(result);
+        }
+        let flick_changed =
+            show_messages && inbox_view.update_flick(if online { message_contact } else { None });
+        if inbox_view.sent_count() != sent_before {
+            println!("Inbox demo: message confirmed");
+        }
+
+        if wifi_enabled != previous_wifi {
+            if let Some(store) = &settings_store
+                && let Err(error) = settings::save_wifi(&store.lock().unwrap(), wifi_enabled)
+            {
+                println!("Wi-Fi setting could not be saved: {error}");
+            }
+            previous_wifi = wifi_enabled;
+        }
+
+        let requested_brightness = levels.get(Level::Brightness);
+        if brightness != requested_brightness {
+            if let Err(error) = display.set_brightness(requested_brightness) {
+                println!("Brightness could not be applied: {error}");
+            }
+            brightness = requested_brightness;
+        }
+
+        if committed != previous_committed {
+            if let Some(store) = &settings_store {
+                match settings::save(&store.lock().unwrap(), committed) {
+                    Ok(()) => println!(
+                        "Settings saved: brightness={}% volume={}%",
+                        committed.get(Level::Brightness),
+                        committed.get(Level::Volume),
+                    ),
+                    Err(error) => println!("Settings could not be saved: {error}"),
+                }
+            }
+            previous_committed = committed;
+        }
+
+        if screen == Screen::Main {
+            if previous_screen != Screen::Main {
+                preview_frame = Vec::new();
+            }
+            let state = wall_time.filter(|_| !demo).map_or(
+                RoomState {
+                    occupancy: Occupancy::Present,
+                    night: false,
+                },
+                RoomState::at,
+            );
+            let updated = room.draw(state, dt_ms).expect("Room rendering failed");
+            let unread = inbox.has_unread();
+            let rows = if previous_screen != Screen::Main {
+                0..HEIGHT
+            } else if previous_unread != unread && updated.is_empty() {
+                bitmap::ENVELOPE_ROWS
+            } else {
+                updated
+            };
+            if previous_room_state != Some(state) {
+                println!("Room: {:?}", state.occupancy);
+                previous_room_state = Some(state);
+                frames = 0;
+                stats_time = Instant::now();
+            }
+            if !rows.is_empty() {
+                display.draw_room_rows(room.frame(), rows, unread);
+                frames += 1;
+            }
+            previous_unread = unread;
+        } else if show_messages {
+            if opened
+                || inbox_input
+                || send_finished
+                || flick_changed
+                || update == Some(true)
+                || online != previous_online
+            {
+                let next = inbox_view
+                    .draw(&mut inbox, online)
+                    .expect("Decoding inbox preview failed");
+                if opened {
+                    display.draw_preview_rows(&next, 0..HEIGHT);
+                } else {
+                    display.draw_changed_rows(&preview_frame, &next);
+                }
+                preview_frame = next;
+            }
+        } else if wifi_view.is_some() || clock != previous_clock && clock.is_some() {
+            let next = if let Some(face) = clock {
+                preview::decode_clock(face)
+            } else {
+                let wifi = wifi_view.unwrap();
+                wifi_revision = wifi.revision;
+                preview::decode(screen, levels, &wifi)
+            }
+            .expect("Decoding preview failed");
+            if screen == previous_screen {
+                display.draw_changed_rows(&preview_frame, &next);
+            } else {
+                display.draw_preview_rows(&next, 0..HEIGHT);
+            }
+            preview_frame = next;
+        } else if let Some(level) = screen.level()
+            && levels.get(level) != previous_levels.get(level)
+        {
+            preview::update_level(&mut preview_frame, level, levels)
+                .expect("Updating slider failed");
+            display.draw_preview_rows(&preview_frame, preview::SLIDER_ROWS);
+        }
+        if let Some((sync, store)) = inbox_sync.as_mut().zip(settings_store.as_ref()) {
+            sync.checkpoint(store, &mut inbox);
+        }
+        previous_clock = clock;
+        previous_levels = levels;
+        previous_online = online;
+
+        if screen != previous_screen {
+            println!("Screen: {screen:?}");
+            previous_screen = screen;
+            frames = 0;
+            stats_time = Instant::now();
+        }
+
+        let elapsed = stats_time.elapsed().as_secs_f32();
+
+        if screen == Screen::Main && frames > 0 && elapsed >= 1.0 {
+            let fps = frames as f32 / elapsed;
+
+            let internal =
+                unsafe { heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) };
+
+            let psram = unsafe { heap_caps_get_free_size(MALLOC_CAP_SPIRAM) };
+
+            println!(
+                "FPS: {:.1} | SRAM: {} KiB | PSRAM: {} KiB",
+                fps,
+                internal / 1024,
+                psram / 1024,
+            );
+
+            frames = 0;
+            stats_time = Instant::now();
+        }
+
+        thread::sleep(Duration::from_millis(
+            if screen == Screen::Main
+                && previous_room_state.is_some_and(|state| state.occupancy != Occupancy::Empty)
+            {
+                1
+            } else {
+                10
+            },
+        ));
+    }
+}

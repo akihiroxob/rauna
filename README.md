@@ -6,6 +6,11 @@ magical pet for my daughter
 
 handover_from_gptディレクトリはGPTと議論した結果をCodex向けにまとめたもの
 
+## 開発資料
+
+- [作業記録](docs/development-log.md)
+- [V1 基本設計](docs/architecture.md)
+
 ## 世界設定資料
 
 - [設定資料の概要・管理方法](worldbuilding/README.md)

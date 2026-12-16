@@ -1,0 +1,25 @@
+[package]
+name = "rauna-firmware"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+inbox-demo = []
+inbox-provision = []
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+opt-level = "z"
+
+[dependencies]
+esp-idf-svc = { version = "0.54", default-features = false, features = ["std", "binstart"] }
+rauna-app = { path = "../crates/app" }
+rauna-renderer = { path = "../crates/renderer" }
+
+[build-dependencies]
+embuild = { version = "0.33.7", features = ["espidf"] }
+
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/board_display", "components/renderer"]

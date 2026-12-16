@@ -1,0 +1,65 @@
+use rauna_app::levels::Levels;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+pub fn path() -> Option<PathBuf> {
+    if let Some(directory) = std::env::var_os("RAUNA_DATA_DIR").filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(directory).join("levels"));
+    }
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Rauna/levels"))
+}
+
+pub fn load(path: &Path) -> io::Result<(Levels, bool)> {
+    match std::fs::read(path) {
+        Ok(bytes) => match *bytes.as_slice() {
+            [brightness, volume] => Ok((Levels::from_bytes([brightness, volume]), true)),
+            [brightness, volume, wifi @ 0..=1] => {
+                Ok((Levels::from_bytes([brightness, volume]), wifi != 0))
+            }
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid Rauna settings file",
+            )),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((Levels::default(), true)),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn save(path: &Path, levels: Levels, wifi: bool) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(parent)?;
+    let temporary = parent.join(format!("levels.tmp-{}", std::process::id()));
+    let result = (|| {
+        let mut file = std::fs::File::create(&temporary)?;
+        let [brightness, volume] = levels.to_bytes();
+        file.write_all(&[brightness, volume, u8::from(wifi)])?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_levels_between_instances() {
+        let directory =
+            std::env::temp_dir().join(format!("rauna-settings-test-{}", std::process::id()));
+        let file = directory.join("levels");
+        assert_eq!(load(&file).unwrap(), (Levels::default(), true));
+        let saved = Levels::from_bytes([35, 0]);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(&file, saved.to_bytes()).unwrap();
+        assert_eq!(load(&file).unwrap(), (saved, true));
+        save(&file, saved, false).unwrap();
+        assert_eq!(load(&file).unwrap(), (saved, false));
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+    }
+}

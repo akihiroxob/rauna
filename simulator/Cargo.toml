@@ -1,0 +1,16 @@
+[package]
+name = "rauna-simulator"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+getrandom = "0.4"
+rauna-app = { path = "../crates/app" }
+minifb = "0.29"
+rauna-renderer = { path = "../crates/renderer" }
+ureq = "3.5"
+miniz_oxide = "0.8"
+tempfile = "3"
+
+[build-dependencies]
+cc = "1"
