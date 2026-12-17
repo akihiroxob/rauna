@@ -4,7 +4,7 @@ import { knownQuestion } from "./application/language.js";
 import { chatPage, chatScript } from "./http/chat-page.js";
 import { classifyWithWorkersAi } from "./infrastructure/workers-ai.js";
 import { replyWithOllama } from "./infrastructure/ollama.js";
-import { DEMO_START } from "./application/world.js";
+import { DEMO_END, DEMO_START } from "./application/world.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
 export { MilnaWorld };
@@ -27,13 +27,12 @@ app.use("/demo/*", async (context, next) => {
 });
 
 const worldId = "milna-demo";
-const dayEnd = 86_399;
 
 function catchUp(env: Bindings, now: number) {
   const configured = env.DEMO_REAL_START_MS;
   if (!configured || !/^\d+$/.test(configured) || !Number.isSafeInteger(Number(configured))) return;
   const elapsed = Math.max(0, Math.floor((now - Number(configured)) / 1000));
-  const target = Math.min(DEMO_START + elapsed, dayEnd);
+  const target = Math.min(DEMO_START + elapsed, DEMO_END);
   return env.WORLDS.getByName(worldId).advanceDemo(worldId, target);
 }
 
@@ -46,10 +45,19 @@ app.get("/demo/world", async (context) => {
 app.post("/demo/advance", async (context) => {
   const body = await context.req.json<{ targetSeconds?: unknown }>().catch(() => null);
   const target = body?.targetSeconds;
-  if (typeof target !== "number" || !Number.isSafeInteger(target) || target < 0 || target > dayEnd) {
+  if (typeof target !== "number" || !Number.isSafeInteger(target) || target < 0 || target > DEMO_END) {
     return context.json({ code: "INVALID_DEMO_TIME" }, 400);
   }
   return context.json(await context.env.WORLDS.getByName(worldId).advanceDemo(worldId, target));
+});
+
+app.post("/demo/step", async (context) => {
+  const body = await context.req.json<{ step?: unknown }>().catch(() => null);
+  const step = body?.step;
+  if (step !== "night" && step !== "morning") return context.json({ code: "INVALID_DEMO_STEP" }, 400);
+  const result = await context.env.WORLDS.getByName(worldId).stepDemo(worldId, step);
+  if (!result) return context.json({ code: "DEMO_END_REACHED" }, 409);
+  return context.json(result);
 });
 
 app.post("/demo/catch-up", async (context) => {
@@ -82,10 +90,10 @@ async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
       return context.json({ code: "INVALID_RECALL_DAY" }, 400);
     }
     const data = await world.chatContext(worldId, question, daysLater);
+    if (data.evidence === "no-breakfast-yet") {
+      return context.json({ text: "今朝はまだ朝ごはんを食べていないよ。", usedFactIds: [], source: "record" });
+    }
     if (data.evidence === "forgotten") {
-      if (intent === "breakfast" && daysLater === 0) {
-        return context.json({ ...await world.answerDemo(worldId, intent), source: "record" });
-      }
       return context.json({ text: "え、忘れちゃった！", usedFactIds: [], source: "record" });
     }
     const reply = await replyWithOllama(MILNA_OLLAMA_MODEL, data);

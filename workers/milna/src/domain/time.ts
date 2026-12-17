@@ -4,7 +4,7 @@ declare const worldTimeBrand: unique symbol;
 export type RealTime = number & { readonly [realTimeBrand]: true };
 export type WorldTime = number & { readonly [worldTimeBrand]: true };
 
-const SECONDS_PER_DAY = 86_400;
+export const daySeconds = 86_400;
 
 // Match the firmware's JST midnight anchor, including its year-end convention.
 export const WORLD_EPOCH_MS = Date.UTC(2025, 11, 31, 15);
@@ -39,7 +39,7 @@ export function raunaDate(time: WorldTime): { year: number; day: CalendarDay } {
   const year = date.getUTCFullYear();
   if (!Number.isFinite(year)) throw new RangeError("Date outside calendar range");
   const yearStart = Date.UTC(year, 0, 1);
-  const ordinal = Math.floor((date.getTime() - yearStart) / 1000 / SECONDS_PER_DAY);
+  const ordinal = Math.floor((date.getTime() - yearStart) / 1000 / daySeconds);
   const raunaYear = RAUNA_EPOCH_YEAR + year - EPOCH_YEAR;
   if (ordinal < 360) {
     return {
@@ -47,7 +47,7 @@ export function raunaDate(time: WorldTime): { year: number; day: CalendarDay } {
       day: { kind: "month", month: Math.floor(ordinal / 30) + 1, day: ordinal % 30 + 1 },
     };
   }
-  const leap = (Date.UTC(year + 1, 0, 1) - yearStart) / 1000 / SECONDS_PER_DAY === 366;
+  const leap = (Date.UTC(year + 1, 0, 1) - yearStart) / 1000 / daySeconds === 366;
   if (leap && ordinal === 360) return { year: raunaYear, day: { kind: "extra" } };
   return { year: raunaYear, day: { kind: "year-end", day: ordinal - 359 - Number(leap) } };
 }

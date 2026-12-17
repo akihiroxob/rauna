@@ -1,5 +1,5 @@
 import { nextRandom } from "../domain/random.js";
-import { worldTime, type RealTime, type WorldTime } from "../domain/time.js";
+import { daySeconds, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 
 export interface Checkpoint {
   worldId: string;
@@ -27,6 +27,7 @@ export interface WorldOptions {
 
 // The demo starts on a fixed morning so a test never advances from the calendar epoch to today.
 export const DEMO_START = worldTime(7 * 3600);
+export const DEMO_END = worldTime(2 * daySeconds - 1);
 export const DEMO_SEED = 12345;
 
 export function openWorld(storage: WorldStorage, worldId: string, options: WorldOptions): Checkpoint {

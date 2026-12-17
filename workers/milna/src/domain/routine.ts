@@ -1,4 +1,4 @@
-import { worldTime, type WorldTime } from "./time.js";
+import { daySeconds, worldTime, type WorldTime } from "./time.js";
 
 const at = (hour: number, minute = 0) => worldTime(hour * 3600 + minute * 60);
 
@@ -18,15 +18,16 @@ type Event = { at: WorldTime } & (
   | { kind: "start"; activity: RoutineActivity; until: WorldTime }
 );
 
-// A single school-day fixture. These times are independent from the device's display schedule.
+// Local times for the repeating school-day fixture.
 const schedule: readonly Event[] = [
+  { at: at(7), kind: "finish" },
   { at: at(7, 30), kind: "rain" },
   { at: at(8, 5), kind: "start", activity: "school", until: at(15, 14) },
   { at: at(12), kind: "clear" },
   { at: at(15, 14), kind: "finish" },
   { at: at(16), kind: "start", activity: "rest", until: at(16, 30) },
   { at: at(16, 30), kind: "finish" },
-  { at: at(21), kind: "start", activity: "sleep", until: at(24) },
+  { at: at(21), kind: "start", activity: "sleep", until: worldTime(daySeconds + at(7)) },
 ];
 const maxFatigue = 43_200;
 const restThreshold = 6 * 3600;
@@ -35,6 +36,7 @@ export function advanceRoutine(
   current: Readonly<RoutineState>,
   from: WorldTime,
   target: WorldTime,
+  dayStart: number,
 ) {
   const state = { ...current };
   const activities: { kind: RoutineActivity; occurredAt: WorldTime }[] = [];
@@ -52,20 +54,21 @@ export function advanceRoutine(
   }
 
   for (const event of schedule) {
-    if (event.at <= from) continue;
-    if (event.at > target) break;
-    integrate(event.at);
+    const eventTime = worldTime(dayStart + event.at);
+    if (eventTime <= from) continue;
+    if (eventTime > target) break;
+    integrate(eventTime);
     switch (event.kind) {
       case "rain":
       case "clear":
         if (state.weather !== event.kind) {
           state.weather = event.kind;
-          weather.push({ weather: event.kind, occurredAt: event.at });
+          weather.push({ weather: event.kind, occurredAt: eventTime });
         }
         break;
       case "finish":
-        if (state.occupied !== "home" && state.until === event.at) {
-          activities.push({ kind: state.occupied, occurredAt: event.at });
+        if (state.occupied !== "home" && state.until === eventTime) {
+          if (state.occupied !== "sleep") activities.push({ kind: state.occupied, occurredAt: eventTime });
           state.occupied = "home";
           state.until = null;
         }
@@ -73,8 +76,8 @@ export function advanceRoutine(
       case "start":
         if (event.activity === "rest" && state.fatigue < restThreshold) break;
         state.occupied = event.activity;
-        state.until = event.until;
-        if (state.occupied === "sleep") activities.push({ kind: "sleep", occurredAt: event.at });
+        state.until = worldTime(dayStart + event.until);
+        if (state.occupied === "sleep") activities.push({ kind: "sleep", occurredAt: eventTime });
     }
   }
   integrate(target);

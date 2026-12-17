@@ -25,7 +25,10 @@ label { display: block; margin-bottom: .35rem; }
 </head>
 <body>
 <main>
-<header><h1>ミルナとの会話</h1><button type="button" id="advance">一日の終わりまで進める</button></header>
+<header><h1>ミルナとの会話</h1></header>
+<p id="world-clock" aria-live="polite"></p>
+<button type="button" id="advance">一日の終わりまで進める</button>
+<button type="button" id="morning">翌朝まで進める</button>
 ${ollamaEnabled ? `<label for="recall-day">記憶を試す日</label>
 <select id="recall-day">
 <option value="0">今日</option>
@@ -48,6 +51,8 @@ const form = document.querySelector("#ask");
 const input = document.querySelector("#question");
 const send = document.querySelector("#send");
 const advance = document.querySelector("#advance");
+const morning = document.querySelector("#morning");
+const worldClock = document.querySelector("#world-clock");
 const chat = document.querySelector("#chat");
 const status = document.querySelector("#status");
 const recallDay = document.querySelector("#recall-day");
@@ -70,9 +75,29 @@ function line(text, mine = false) {
 function pending(value) {
   send.disabled = value;
   advance.disabled = value;
+  morning.disabled = value;
   input.readOnly = value;
   if (recallDay) recallDay.disabled = value;
 }
+
+function showClock(simulatedTo) {
+  const day = Math.floor(simulatedTo / 86400) + 1;
+  const seconds = simulatedTo % 86400;
+  const hour = String(Math.floor(seconds / 3600)).padStart(2, "0");
+  const minute = String(Math.floor(seconds / 60) % 60).padStart(2, "0");
+  worldClock.textContent = day + "日目 " + hour + ":" + minute;
+}
+
+async function loadClock() {
+  try {
+    const response = await fetch("/demo/world");
+    if (response.ok) showClock((await response.json()).simulatedTo);
+  } catch {
+    worldClock.textContent = "現在の時刻を取得できませんでした。";
+  }
+}
+
+loadClock();
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
@@ -96,15 +121,20 @@ form.addEventListener("submit", async event => {
   }
 });
 
-advance.addEventListener("click", async () => {
+async function stepWorld(step) {
   pending(true);
   try {
-    await request("advance", {targetSeconds: 86399});
-    status.textContent = "一日の終わりまで進みました。";
-  } catch {
-    status.textContent = "時刻を進められませんでした。";
+    const { simulatedTo } = await request("step", {step});
+    showClock(simulatedTo);
+    if (recallDay) recallDay.value = "0";
+    status.textContent = step === "morning" ? "翌朝まで進みました。" : "一日の終わりまで進みました。";
+  } catch (error) {
+    status.textContent = error.message === "409" ? "このデモは2日目までです。" : "時刻を進められませんでした。";
   } finally {
     pending(false);
   }
-});
+}
+
+advance.addEventListener("click", () => stepWorld("night"));
+morning.addEventListener("click", () => stepWorld("morning"));
 `;

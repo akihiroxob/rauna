@@ -284,3 +284,65 @@ test("an Ollama reply with unknown fact IDs falls back to the stored fact", asyn
     await worker.dispose();
   }
 });
+
+test("a restart before midnight keeps yesterday's breakfast separate from the next morning", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rauna-two-days-"));
+  const chatRequests = [];
+  const ai = async request => {
+    const body = await request.json();
+    const prompt = JSON.parse(body.messages.at(-1).content);
+    chatRequests.push(prompt);
+    return Response.json({ message: {
+      content: JSON.stringify({ text: "リンゴを食べたよ。", usedFactIds: [prompt.facts[0].id] }),
+    } });
+  };
+  let worker = runtime(dir, true, ai);
+  try {
+    const night = await post(worker, "step", { step: "night" });
+    assert.equal(night.routine.occupied, "sleep");
+    assert.equal(night.routine.until, 86_400 + 25_200);
+    await worker.dispose();
+    worker = runtime(dir, true, ai);
+    const midnight = await post(worker, "advance", { targetSeconds: 86_400 });
+    assert.equal(midnight.routine.occupied, "sleep");
+    assert.equal(midnight.state.applePosition, "table");
+    const morning = await post(worker, "advance", { targetSeconds: 86_400 + 25_200 });
+    assert.equal(morning.routine.occupied, "home");
+    assert.deepEqual(await post(worker, "chat", { text: "今朝のメニューは？" }), {
+      text: "今朝はまだ朝ごはんを食べていないよ。", usedFactIds: [], source: "record",
+    });
+    assert.deepEqual((await post(worker, "chat", { text: "昨日何食べた？" })).usedFactIds, [4]);
+    assert.equal(chatRequests[0].facts[0].day.day.day, 1);
+    assert.equal(chatRequests[0].now.date.day.day, 2);
+    const fed = await post(worker, "advance", { targetSeconds: 86_400 + 25_680 });
+    assert.equal(fed.state.applePosition, "consumed");
+    assert.equal(fed.sweetPreference.count, 2);
+    const today = await post(worker, "ask", { text: "朝なに食べた？" });
+    assert.deepEqual(today.usedFactIds, [11]);
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a jump to day two agrees with advancing across the day boundary in steps", async () => {
+  const whole = runtime(false);
+  const split = runtime(false);
+  try {
+    const target = 86_400 + 25_680;
+    const combined = await post(whole, "advance", { targetSeconds: target });
+    await post(split, "step", { step: "night" });
+    const firstMorning = await post(split, "step", { step: "morning" });
+    assert.equal(firstMorning.simulatedTo, 86_400 + 25_200);
+    const stepped = await post(split, "advance", { targetSeconds: target });
+    for (const key of ["simulatedTo", "state", "routine", "sweetPreference"]) {
+      assert.deepEqual(stepped[key], combined[key]);
+    }
+    const response = await split.dispatchFetch(host + "/demo/step", {
+      method: "POST", body: JSON.stringify({ step: "morning" }),
+    });
+    assert.equal(response.status, 409);
+  } finally {
+    await Promise.all([whole.dispose(), split.dispose()]);
+  }
+});

@@ -1,9 +1,9 @@
-import { buildChatContext, daySeconds } from "../application/chat-context.js";
+import { buildChatContext } from "../application/chat-context.js";
 import type { QuestionIntent } from "../application/language.js";
 import { DurableObject } from "cloudflare:workers";
 import { answerDemoQuestion, answerMemoryQuestion } from "../application/conversation.js";
-import { DEMO_SEED, DEMO_START, openWorld } from "../application/world.js";
-import { realTime, worldTime } from "../domain/time.js";
+import { DEMO_END, DEMO_SEED, DEMO_START, openWorld } from "../application/world.js";
+import { daySeconds, realTime, worldTime } from "../domain/time.js";
 import { SqliteWorld } from "./sqlite-world.js";
 
 const clock = () => realTime(Date.now());
@@ -20,9 +20,22 @@ export class MilnaWorld extends DurableObject {
     return this.store.advance(this.checkpoint(worldId), worldTime(targetSeconds), clock(), rules);
   }
 
+  stepDemo(worldId: string, step: "night" | "morning") {
+    const checkpoint = this.checkpoint(worldId);
+    const dayStart = Math.floor(checkpoint.simulatedTo / daySeconds) * daySeconds;
+    const target = step === "night" ? dayStart + daySeconds - 1 : dayStart + daySeconds + DEMO_START;
+    if (target > DEMO_END) return undefined;
+    return this.store.advance(checkpoint, worldTime(target), clock(), rules);
+  }
+
   answerDemo(worldId: string, intent: QuestionIntent) {
-    this.checkpoint(worldId);
-    return answerDemoQuestion(intent, this.store.completedBreakfast(), this.store.routineActivities());
+    const { simulatedTo } = this.checkpoint(worldId);
+    const dayStart = Math.floor(simulatedTo / daySeconds) * daySeconds;
+    return answerDemoQuestion(
+      intent,
+      this.store.completedBreakfast(dayStart, simulatedTo),
+      this.store.routineActivities(dayStart, simulatedTo),
+    );
   }
 
   chatContext(worldId: string, question: string, daysLater: number) {

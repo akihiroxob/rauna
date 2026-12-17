@@ -1,12 +1,13 @@
 import type { ChatActivity, ChatFact } from "../application/chat-context.js";
 import type { Checkpoint, InitialWorld, WorldStorage } from "../application/world.js";
 import {
-  advanceBreakfast, initialBreakfast, type BreakfastRules, type BreakfastState,
+  initialBreakfast, type BreakfastRules, type BreakfastState,
 } from "../domain/breakfast.js";
-import { advanceRoutine, type RoutineActivity, type RoutineState } from "../domain/routine.js";
+import { advanceLife } from "../domain/life.js";
+import type { RoutineActivity, RoutineState } from "../domain/routine.js";
 import { initialSweetPreference, learnPreference, rememberApple, type MealMemory } from "../domain/experience.js";
 import type { Fact } from "../application/conversation.js";
-import { realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
+import { daySeconds, realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 
 interface StoredCommit extends Record<string, SqlStorageValue> {
   world_id: string;
@@ -38,7 +39,7 @@ export class SqliteWorld implements WorldStorage {
         )`);
         sql.exec("INSERT INTO schema_version VALUES (1)");
       }
-      if (versions.length > 1 || version < 0 || version > 4) {
+      if (versions.length > 1 || version < 0 || version > 5) {
         throw new Error("Unsupported world schema");
       }
       if (version < 2) {
@@ -110,6 +111,13 @@ export class SqliteWorld implements WorldStorage {
         )`);
         sql.exec("UPDATE schema_version SET version = 4");
       }
+      if (version < 5) {
+        // Existing first-day saves used midnight as the sleep end while the
+        // demo stopped before that boundary. Keep the recorded sleep intact.
+        sql.exec("UPDATE routine_state SET until_time = ? WHERE occupied = 'sleep' AND until_time = ?",
+          daySeconds + 7 * 3600, daySeconds);
+        sql.exec("UPDATE schema_version SET version = 5");
+      }
     });
   }
 
@@ -164,19 +172,19 @@ export class SqliteWorld implements WorldStorage {
         return { ...checkpoint, state: current, routine, sweetPreference: this.sweetPreference() };
       }
 
-      const { state, activities } = advanceBreakfast(current, checkpoint.simulatedTo, target, rules);
-      const day = advanceRoutine(routine, checkpoint.simulatedTo, target);
+      const day = advanceLife(current, routine, checkpoint.simulatedTo, target, rules);
+      const { state } = day;
       sql.exec("INSERT INTO simulation_commits (world_id, simulated_from, simulated_to, committed_at, rng_state) VALUES (?, ?, ?, ?, ?)",
         checkpoint.worldId, checkpoint.simulatedTo, target, now, checkpoint.rngState);
       const { id: commitId } = sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one();
       sql.exec("UPDATE breakfast_state SET location = ?, apple_position = ?, noticed_apple = ?, energy = ? WHERE id = 1",
         state.location, state.applePosition, Number(state.noticedApple), state.energy);
       sql.exec("UPDATE routine_state SET occupied = ?, until_time = ?, wetness = ?, fatigue = ? WHERE id = 1",
-        day.state.occupied, day.state.until, day.state.wetness, day.state.fatigue);
+        day.routine.occupied, day.routine.until, day.routine.wetness, day.routine.fatigue);
       for (const change of day.weather) {
         sql.exec("INSERT INTO world_region_states VALUES (?, ?)", change.occurredAt, change.weather);
       }
-      for (const event of [...activities, ...day.activities]) {
+      for (const event of day.activities) {
         const { id } = sql.exec<{ id: number }>(
           "INSERT INTO agent_activities (occurred_at, kind, commit_id) VALUES (?, ?, ?) RETURNING id",
           event.occurredAt, event.kind, commitId,
@@ -187,7 +195,7 @@ export class SqliteWorld implements WorldStorage {
       }
       return {
         ...checkpoint, commitId, committedAt: now, simulatedTo: target, state,
-        routine: day.state, sweetPreference: this.sweetPreference(),
+        routine: day.routine, sweetPreference: this.sweetPreference(),
       };
     });
   }
@@ -243,17 +251,18 @@ export class SqliteWorld implements WorldStorage {
     }));
   }
 
-  completedBreakfast(): Fact | undefined {
+  completedBreakfast(from: number, through: WorldTime): Fact | undefined {
     const row = this.storage.sql.exec<{ id: number; occurred_at: number }>(
-      "SELECT id, occurred_at FROM agent_activities WHERE kind = ? ORDER BY occurred_at DESC LIMIT 1",
-      "consume",
+      "SELECT id, occurred_at FROM agent_activities WHERE kind = 'consume' AND occurred_at BETWEEN ? AND ? ORDER BY occurred_at DESC LIMIT 1",
+      from, through,
     ).toArray()[0];
     return row && { id: row.id, occurredAt: worldTime(row.occurred_at), kind: "consume" };
   }
 
-  routineActivities(): { id: number; kind: RoutineActivity }[] {
+  routineActivities(from: number, through: WorldTime): { id: number; kind: RoutineActivity }[] {
     return this.storage.sql.exec<{ id: number; kind: RoutineActivity }>(
-      "SELECT id, kind FROM agent_activities WHERE kind IN ('school', 'rest', 'sleep') ORDER BY occurred_at, id",
+      "SELECT id, kind FROM agent_activities WHERE kind IN ('school', 'rest', 'sleep') AND occurred_at BETWEEN ? AND ? ORDER BY occurred_at, id",
+      from, through,
     ).toArray();
   }
 }
