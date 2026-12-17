@@ -1,6 +1,8 @@
 use minifb::{MouseButton, MouseMode, Window};
 use rauna_app::clock::Face;
 use rauna_app::levels::Levels;
+use rauna_app::talk::art::{MIC_COLUMNS, MIC_ROWS, mic_pixel};
+use rauna_app::talk::overlay_pixel;
 use rauna_app::ui::{Navigation, Point, PointerEvent, Release, Screen};
 use rauna_app::wifi::WifiView;
 use rauna_renderer::{HEIGHT, WIDTH};
@@ -74,6 +76,24 @@ pub fn draw_preview(
 
 pub fn draw_clock(face: Face, pixels: &mut [u32]) -> Result<(), &'static str> {
     copy_preview(&rauna_app::preview::decode_clock(face)?, pixels)
+}
+
+pub fn draw_mic(pixels: &mut [u32], online: bool) {
+    for y in MIC_ROWS {
+        for x in MIC_COLUMNS {
+            if let Some(color) = mic_pixel(x, y, online) {
+                pixels[y * WIDTH + x] = rgb565_to_rgb888(color);
+            }
+        }
+    }
+}
+
+pub fn draw_overlay(overlay: &[u8], pixels: &mut [u32]) {
+    for (index, pixel) in pixels.iter_mut().enumerate() {
+        if let Some(color) = overlay_pixel(overlay, index % WIDTH, index / WIDTH) {
+            *pixel = rgb565_to_rgb888(color);
+        }
+    }
 }
 
 pub fn copy_preview(rgb565: &[u8], pixels: &mut [u32]) -> Result<(), &'static str> {

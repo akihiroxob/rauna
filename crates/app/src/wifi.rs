@@ -173,6 +173,10 @@ impl Wifi {
         self.connected.is_some()
     }
 
+    pub fn has_saved(&self) -> bool {
+        self.saved.is_some()
+    }
+
     pub fn revision(&self) -> u32 {
         self.revision
     }

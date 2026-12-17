@@ -117,6 +117,8 @@ try writePreview("clock", svg: """
 try writePreview("settings", svg: rootScreen(title: "設定", content: settings))
 try writePreview("messages", svg: rootScreen(title: "メッセージ", content: messages))
 try writePreview("messages_inbox", svg: rootScreen(title: "メッセージ", content: ""))
+// 接続中と会話の画面は、見出しと本文をアプリ側で描く。
+try writePreview("plain", svg: rootScreen(title: "", content: ""))
 for (name, asset) in [("message", "messages_thread"), ("message_offline", "messages_thread_offline")] {
     let document = try XMLDocument(xmlString: readSvg(name))
     guard let content = document.rootElement()?.elements(forName: "g").last else {

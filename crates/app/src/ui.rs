@@ -1,5 +1,6 @@
 use crate::levels::{Level, Levels, SLIDER_END, SLIDER_START};
 
+use crate::talk::art::MIC;
 use crate::wifi::{Credentials, Setup, Wifi};
 use crate::wifi_keyboard::{self, Mode, PressedKey};
 
@@ -17,6 +18,10 @@ pub enum Screen {
     Clock,
     Settings,
     Messages,
+    /// 起動したときの接続画面。
+    Connecting,
+    /// ミルナとの音声会話。
+    Talk,
     Setting(Setting),
     WifiNetworks,
     WifiSetup,
@@ -70,7 +75,7 @@ pub struct Navigation {
     levels: Levels,
     committed_levels: Levels,
     wifi: Wifi,
-    message_release: Option<Release>,
+    release: Option<Release>,
     unread_envelope: bool,
     message_detail: bool,
 }
@@ -133,8 +138,15 @@ impl Navigation {
         self.screen
     }
 
-    pub fn take_message_release(&mut self) -> Option<Release> {
-        self.message_release.take()
+    /// 接続や会話の画面を、操作以外の理由で切り替える。
+    pub fn show(&mut self, screen: Screen) {
+        self.cancel_pointer();
+        self.release = None;
+        self.screen = screen;
+    }
+
+    pub fn take_release(&mut self) -> Option<Release> {
+        self.release.take()
     }
 
     pub fn message_contact(&self) -> Option<(Point, Point)> {
@@ -202,8 +214,16 @@ impl Navigation {
                         && [gesture.start, end]
                             .into_iter()
                             .all(crate::inbox::envelope_hit);
+                    let release = Release {
+                        start: gesture.start,
+                        end,
+                        tap: is_tap,
+                        near_tap: gesture.furthest_distance_squared <= 24 * 24,
+                    };
                     let next = if opens_inbox {
                         Some(Screen::Messages)
+                    } else if self.screen == Screen::Main && MIC.tapped(release) {
+                        Some(Screen::Talk)
                     } else if self.screen == Screen::Messages && self.message_detail {
                         // A detail view owns its pointer gestures, including keyboard flicks.
                         None
@@ -216,16 +236,13 @@ impl Navigation {
                     };
                     if let Some(next) = next {
                         self.screen = next;
-                        self.message_release = None;
-                    } else if self.screen == Screen::Messages
-                        && gesture.furthest_distance_squared != i32::MAX
+                        self.release = None;
+                    } else if matches!(
+                        self.screen,
+                        Screen::Messages | Screen::Talk | Screen::Connecting
+                    ) && gesture.furthest_distance_squared != i32::MAX
                     {
-                        self.message_release = Some(Release {
-                            start: gesture.start,
-                            end,
-                            tap: is_tap,
-                            near_tap: gesture.furthest_distance_squared <= 24 * 24,
-                        });
+                        self.release = Some(release);
                     }
                 }
             }
@@ -495,12 +512,12 @@ mod tests {
         nav.set_messages_context(true, false);
         gesture(&mut nav, (20, 233), (36, 234));
         assert_eq!(nav.screen(), Screen::Messages);
-        assert!(nav.take_message_release().is_none());
+        assert!(nav.take_release().is_none());
 
         nav.set_messages_context(true, true);
         gesture(&mut nav, (445, 233), (233, 233));
         assert_eq!(nav.screen(), Screen::Messages);
-        assert!(!nav.take_message_release().unwrap().tap);
+        assert!(!nav.take_release().unwrap().tap);
 
         nav.set_messages_context(true, false);
         gesture(&mut nav, (445, 233), (233, 233));

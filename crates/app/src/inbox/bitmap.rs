@@ -565,7 +565,7 @@ fn draw_glyphs_clipped(
     }
 }
 
-fn rounded(
+pub(crate) fn rounded(
     frame: &mut [u8],
     Rect(x, y, width, height): Rect,
     radius: usize,
@@ -588,7 +588,14 @@ fn rounded(
     }
 }
 
-fn rectangle(frame: &mut [u8], x: usize, y: usize, width: usize, height: usize, color: u16) {
+pub(crate) fn rectangle(
+    frame: &mut [u8],
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    color: u16,
+) {
     for row in y..y + height {
         let start = (row * SIZE + x) * 2;
         for pixel in frame[start..start + width * 2].as_chunks_mut::<2>().0 {
@@ -680,7 +687,7 @@ mod tests {
         let mut gesture = |from: Point, to: Point| {
             nav.handle(PointerEvent::Down(from));
             nav.handle(PointerEvent::Up(to));
-            nav.take_message_release()
+            nav.take_release()
         };
         assert!(gesture(Point { x: 25, y: 233 }, Point { x: 160, y: 233 }).is_none());
         let mut press = |x, y| {
@@ -711,7 +718,7 @@ mod tests {
             nav.handle(PointerEvent::Down(start));
             nav.handle(PointerEvent::Move(end));
             nav.handle(PointerEvent::Up(end));
-            nav.take_message_release()
+            nav.take_release()
         };
         gesture(&mut nav, Point { x: 25, y: 233 }, Point { x: 160, y: 233 });
         let mut touch = |start, end| gesture(&mut nav, start, end).unwrap();
@@ -748,7 +755,7 @@ mod tests {
         let open = Point { x: 230, y: 400 };
         nav.handle(PointerEvent::Down(open));
         nav.handle(PointerEvent::Up(open));
-        assert!(view.release(nav.take_message_release().unwrap(), &inbox, true, None));
+        assert!(view.release(nav.take_release().unwrap(), &inbox, true, None));
         let idle = view.draw(&mut inbox, true).unwrap();
 
         let start = Point { x: 233, y: 187 };
@@ -771,7 +778,7 @@ mod tests {
         nav.handle(PointerEvent::Down(start));
         assert!(view.update_flick(nav.message_contact()));
         nav.handle(PointerEvent::Up(left));
-        assert!(view.release(nav.take_message_release().unwrap(), &inbox, true, None));
+        assert!(view.release(nav.take_release().unwrap(), &inbox, true, None));
         assert!(view.update_flick(nav.message_contact()));
         let compose = view.compose.as_ref().unwrap();
         assert_eq!(compose.reading(), "き");

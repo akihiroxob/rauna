@@ -1,0 +1,169 @@
+use super::*;
+use crate::ui::Point;
+
+fn at(x: i32, y: i32) -> Release {
+    let point = Point { x, y };
+    Release {
+        start: point,
+        end: point,
+        tap: true,
+        near_tap: true,
+    }
+}
+
+fn press(Rect(x, y, width, height): Rect) -> Release {
+    at((x + width / 2) as i32, (y + height / 2) as i32)
+}
+
+fn commands(view: &mut View) -> Vec<Command> {
+    std::iter::from_fn(|| view.take_command()).collect()
+}
+
+fn sent(now: Instant) -> View {
+    let mut view = View::open(true, now);
+    view.capture(SAMPLE_RATE, 50);
+    view.release(press(RIGHT_BUTTON), true, now);
+    assert_eq!(commands(&mut view), [Command::Record, Command::Send]);
+    view
+}
+
+#[test]
+fn cancel_and_closing_the_lid_discard_the_recording() {
+    let now = Instant::now();
+    for lid in [false, true] {
+        let mut view = View::open(true, now);
+        view.capture(SAMPLE_RATE * 4, 50);
+        if lid {
+            view.lid_closed();
+        } else {
+            view.release(press(LEFT_BUTTON), true, now);
+        }
+        assert_eq!(
+            commands(&mut view),
+            [Command::Record, Command::Discard, Command::Close]
+        );
+    }
+    // 送信したあとは、蓋を閉じても処理を取り消さない。
+    let mut view = sent(now);
+    view.lid_closed();
+    assert!(commands(&mut view).is_empty());
+}
+
+#[test]
+fn the_limit_stops_without_sending_and_short_or_offline_audio_is_discarded() {
+    let now = Instant::now();
+    let mut view = View::open(true, now);
+    view.capture(MAX_SAMPLES + 10, 50);
+    assert_eq!(view.phase, Phase::Recording { full: true });
+    assert_eq!(commands(&mut view), [Command::Record]);
+    view.release(press(RIGHT_BUTTON), false, now);
+    assert_eq!(view.phase, Phase::Failed(Failure::Offline));
+    assert_eq!(commands(&mut view), [Command::Discard]);
+
+    let mut view = View::open(true, now);
+    view.release(press(RIGHT_BUTTON), true, now);
+    assert_eq!(view.phase, Phase::Failed(Failure::TooShort));
+    assert_eq!(commands(&mut view), [Command::Record, Command::Discard]);
+
+    let mut view = View::open(false, now);
+    assert_eq!(view.phase, Phase::Failed(Failure::Offline));
+    view.release(press(RIGHT_BUTTON), false, now);
+    assert!(commands(&mut view).is_empty());
+}
+
+#[test]
+fn send_is_accepted_once_and_waiting_times_out_into_a_check() {
+    let now = Instant::now();
+    let mut view = sent(now);
+    view.release(press(RIGHT_BUTTON), true, now);
+    assert!(commands(&mut view).is_empty());
+    view.tick(now + WAIT_LIMIT);
+    assert_eq!(view.phase, Phase::Failed(Failure::Timeout));
+    view.release(press(RIGHT_BUTTON), true, now);
+    assert_eq!(commands(&mut view), [Command::Check]);
+}
+
+#[test]
+fn every_reply_line_is_reachable_before_the_next_microphone() {
+    let now = Instant::now();
+    let mut view = sent(now);
+    let reply = "朝はリンゴを食べたよ。".repeat(11);
+    view.update(Update::Received, now);
+    view.update(Update::Heard("今日なにしてたの？".into()), now);
+    assert!(view.shows_room());
+    view.update(Update::Reply(reply.clone()), now);
+    // 確定した返答を、遅れて届いた状態で上書きしない。
+    view.update(Update::Received, now);
+    let mut read = String::new();
+    loop {
+        let Phase::Reply { lines, page } = &view.phase else {
+            panic!("Reply was replaced");
+        };
+        let (page, pages) = (*page, lines.len().div_ceil(LINES_PER_PAGE));
+        read +=
+            &lines[page * LINES_PER_PAGE..lines.len().min((page + 1) * LINES_PER_PAGE)].concat();
+        if page + 1 == pages {
+            break;
+        }
+        view.release(press(BUBBLE), true, now);
+    }
+    assert_eq!(read, reply);
+    view.release(at(MIC.x, MIC.y), true, now);
+    assert_eq!(commands(&mut view), [Command::Record]);
+}
+
+#[test]
+fn every_screen_stays_inside_the_circle() {
+    let now = Instant::now();
+    let mut screens = Vec::new();
+    let mut view = View::open(true, now);
+    view.capture(MAX_SAMPLES, 100);
+    screens.push(view.draw().unwrap());
+    let mut view = sent(now);
+    for update in [
+        Update::Received,
+        Update::Heard("あ".repeat(60)),
+        Update::Reply("長い返答の表示を確かめる。".repeat(10)),
+    ] {
+        screens.push(view.draw().unwrap());
+        assert!(view.draw().is_none());
+        view.update(update, now);
+    }
+    screens.push(view.draw().unwrap());
+    for failure in [
+        Failure::Offline,
+        Failure::Microphone,
+        Failure::TooShort,
+        Failure::NoSpeech,
+        Failure::Network,
+        Failure::Timeout,
+        Failure::Unavailable,
+    ] {
+        view.enter(Phase::Failed(failure), now);
+        screens.push(view.draw().unwrap());
+    }
+    for screen in screens {
+        for index in 0..SIZE * SIZE {
+            let point = Point {
+                x: (index % SIZE) as i32,
+                y: (index / SIZE) as i32,
+            };
+            if !point.inside_display() {
+                let color = overlay_pixel(&screen, index % SIZE, index / SIZE);
+                assert!(matches!(color, None | Some(0)), "{}, {}", point.x, point.y);
+            }
+        }
+    }
+}
+
+#[test]
+fn demo_reaches_a_reply() {
+    let now = Instant::now();
+    let mut view = sent(now);
+    let mut demo = DemoReply::new(now);
+    assert_eq!(demo.poll(now), None);
+    while let Some(update) = demo.poll(now + Duration::from_secs(9)) {
+        view.update(update, now);
+    }
+    assert!(matches!(view.phase, Phase::Reply { .. }));
+}

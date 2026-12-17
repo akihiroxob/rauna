@@ -23,6 +23,7 @@ pub fn decode_clock(face: Face) -> Result<Vec<u8>, &'static str> {
 pub fn decode(screen: Screen, levels: Levels, wifi: &WifiView) -> Result<Vec<u8>, &'static str> {
     let source = match screen {
         Screen::Main => return Err("The main screen requires the 3D renderer"),
+        Screen::Connecting | Screen::Talk => return Err("This screen draws its own view"),
         Screen::Clock => CLOCK_BACKGROUND,
         Screen::Settings => include_bytes!("../../../assets/ui/settings.rgb565.zlib").as_slice(),
         Screen::Messages => include_bytes!("../../../assets/ui/messages.rgb565.zlib").as_slice(),

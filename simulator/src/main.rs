@@ -3,12 +3,14 @@ mod inbox_client;
 mod messages;
 mod room;
 mod settings;
+mod talk;
 mod ui;
 
 use minifb::{Key, KeyRepeat, Window, WindowOptions};
 use rauna_app::clock::Face;
+use rauna_app::connect::{self, Link};
 use rauna_app::levels::Level;
-use rauna_app::ui::{DISPLAY_SIZE, Navigation, Point, Screen};
+use rauna_app::ui::{DISPLAY_SIZE, Navigation, Point, Screen, Setting};
 use rauna_app::wifi::{Network, Security};
 use rauna_renderer::{AlignedAsset, HEIGHT, Renderer, WIDTH};
 use std::time::{Duration, Instant, SystemTime};
@@ -125,6 +127,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scan = None;
     let mut connection = None;
     let mut mouse = ui::MouseInput::default();
+    let started = Instant::now();
+    let mut connecting = connect::View::new(started);
+    if matches!(scene, MainScene::Room(_)) {
+        navigation.show(Screen::Connecting);
+    }
+    let mut talk: Option<talk::Talk> = None;
     let mut previous_screen = Screen::Main;
     let mut previous_clock = None;
     let battery_levels = [Some(80), Some(15), None];
@@ -139,6 +147,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let time = room.update(&mut window);
             if room.lid_closed() {
                 lid_was_closed = true;
+                if let Some(talk) = &mut talk {
+                    talk.view.lid_closed();
+                }
                 navigation.handle(rauna_app::ui::PointerEvent::Cancel);
                 mouse = ui::MouseInput::default();
                 dimmed.fill(0);
@@ -154,7 +165,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let release = mouse.update(&window, &mut navigation);
         let message_contact = navigation.message_contact();
         // 円形画面の外へ出たドラッグなど、ナビゲーションが取り消した操作は渡さない。
-        let message_release = navigation.take_message_release().and(release);
+        let release = navigation.take_release().and(release);
         let request = navigation.wifi().request();
         if let Some(id) = request {
             let (current_id, since) = *scan.get_or_insert((id, now));
@@ -190,6 +201,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             connection = None;
         }
+        if navigation.screen() == Screen::Connecting {
+            if previous_screen != Screen::Connecting {
+                connecting = connect::View::new(now);
+            }
+            // Mac では保存済みの接続先につながる流れを、時間だけ再現する。
+            let elapsed = now.duration_since(started);
+            let link = Link {
+                enabled: navigation.wifi().enabled(),
+                saved: true,
+                connecting: elapsed < Duration::from_millis(1500),
+                connected: navigation.wifi().enabled() && elapsed >= Duration::from_millis(1500),
+                clock_synced: elapsed >= Duration::from_millis(2500),
+            };
+            match connecting.update(link, release, now) {
+                Some(connect::Action::Enter) => navigation.show(Screen::Main),
+                Some(connect::Action::WifiSettings) => {
+                    navigation.show(Screen::Setting(Setting::Wifi));
+                }
+                Some(connect::Action::Retry) | None => {}
+            }
+        }
+        if navigation.screen() == Screen::Talk {
+            let online = navigation.wifi().enabled();
+            let talk = talk.get_or_insert_with(|| talk::Talk::open(demo, online, now));
+            if talk.update(release, online, now) {
+                navigation.show(Screen::Main);
+            }
+        }
+        if navigation.screen() != Screen::Talk {
+            talk = None;
+        }
         let wifi = navigation.wifi();
         let current = navigation.screen();
         let show_messages = current == Screen::Messages;
@@ -213,7 +255,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let mut inbox_input = show_messages
             && previous_screen == Screen::Messages
-            && messages.input(&window, message_release, &inbox, online);
+            && messages.input(&window, release, &inbox, online);
         if let Some(sync) = sync.as_mut()
             && sync.can_send()
             && let Some(request) = messages.take_send(inbox_client::send_key, online)
@@ -261,6 +303,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if inbox.has_unread() {
                 messages::envelope(&mut screen);
+            }
+            if matches!(scene, MainScene::Room(_)) {
+                ui::draw_mic(&mut screen, wifi.enabled());
+            }
+        } else if current == Screen::Connecting {
+            if let Some(frame) = connecting.draw() {
+                ui::copy_preview(&frame, &mut screen)?;
+            }
+        } else if let Some(talk) = &mut talk {
+            let shows_room = talk.view.shows_room();
+            if shows_room && let MainScene::Room(room) = &mut scene {
+                room.draw(wall_time, &mut screen, dt_ms)?;
+            }
+            if let Some(next) = talk.view.draw() {
+                talk.overlay = next;
+            }
+            if shows_room {
+                ui::draw_overlay(&talk.overlay, &mut screen);
+            } else {
+                ui::copy_preview(&talk.overlay, &mut screen)?;
             }
         } else if show_messages {
             if messages_opened

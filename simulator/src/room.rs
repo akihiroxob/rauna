@@ -4,7 +4,7 @@ use minifb::{Key, KeyRepeat, Window};
 use rauna_app::room::RoomState;
 use rauna_renderer::room::Room;
 
-use crate::rgb565_to_rgb888;
+use crate::ui::copy_preview;
 
 // Monday, 2026-12-14 JST. These timestamps are confined to the Mac preview.
 const SCENARIOS: [(Key, u64, &str); 3] = [
@@ -62,10 +62,7 @@ impl Preview {
         dt_ms: f32,
     ) -> Result<(), &'static str> {
         self.room.draw(RoomState::at(time), dt_ms)?;
-        for (output, &input) in pixels.iter_mut().zip(self.room.frame().as_chunks::<2>().0) {
-            *output = rgb565_to_rgb888(u16::from_le_bytes(input));
-        }
-        Ok(())
+        copy_preview(self.room.frame(), pixels)
     }
 }
 

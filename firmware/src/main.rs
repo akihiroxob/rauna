@@ -194,7 +194,7 @@ fn main() {
                 wifi.is_connected(),
                 redraw.then(|| wifi.view()),
                 clock,
-                nav.take_message_release(),
+                nav.take_release(),
                 nav.message_contact(),
             )
         };

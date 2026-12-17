@@ -1,4 +1,4 @@
-"""Build the compact inbox glyph table from NotoSansCJKjp-Regular.otf using Pillow."""
+"""Build the inbox and talk glyph tables from NotoSansCJKjp-Regular.otf using Pillow."""
 
 import argparse
 import struct
@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-SIZE = 20
-GLYPH_BYTES = (SIZE * SIZE) // 8
+# Output name, square cell size, font size, baseline.
+TABLES = [("inbox-jp.bin", 20, 17, 16), ("talk-jp.bin", 26, 24, 22)]
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("font", type=Path)
@@ -24,21 +24,22 @@ for first in range(0xA1, 0xFF):
             continue
         codes.add(ord(value))
 
-font = ImageFont.truetype(str(args.font), 17)
-table = bytearray()
-glyphs = bytearray()
-for code in sorted(codes):
-    glyph = Image.new("L", (SIZE, SIZE))
-    # Place every glyph on a common baseline, including punctuation and kana.
-    ImageDraw.Draw(glyph).text((SIZE // 2, 16), chr(code), font=font, fill=255, anchor="ms")
-    pixels = list(glyph.getdata())
-    mask = bytes(
-        sum((alpha >= 100) << (7 - bit) for bit, alpha in enumerate(pixels[i:i + 8]))
-        for i in range(0, SIZE * SIZE, 8)
-    )
-    assert len(mask) == GLYPH_BYTES
-    table += struct.pack("<H", code)
-    glyphs += mask
+for name, size, pixels, baseline in TABLES:
+    font = ImageFont.truetype(str(args.font), pixels)
+    table = bytearray()
+    glyphs = bytearray()
+    for code in sorted(codes):
+        glyph = Image.new("L", (size, size))
+        # Place every glyph on a common baseline, including punctuation and kana.
+        ImageDraw.Draw(glyph).text((size // 2, baseline), chr(code), font=font, fill=255, anchor="ms")
+        alphas = glyph.tobytes()
+        mask = bytes(
+            sum((alpha >= 100) << (7 - bit) for bit, alpha in enumerate(alphas[i:i + 8]))
+            for i in range(0, size * size, 8)
+        )
+        assert len(mask) == (size * size + 7) // 8
+        table += struct.pack("<H", code)
+        glyphs += mask
 
-out = Path(__file__).resolve().parents[1] / "assets/ui/fonts/inbox-jp.bin"
-out.write_bytes(struct.pack("<H", len(codes)) + table + glyphs)
+    out = Path(__file__).resolve().parents[1] / "assets/ui/fonts" / name
+    out.write_bytes(struct.pack("<H", len(codes)) + table + glyphs)
