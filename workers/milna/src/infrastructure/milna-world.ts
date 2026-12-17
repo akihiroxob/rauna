@@ -6,12 +6,18 @@ import { buildChatContext, chatDates } from "../application/chat-context.js";
 import type { QuestionIntent } from "../application/language.js";
 import { DurableObject } from "cloudflare:workers";
 import { answerDemoQuestion, answerMemoryQuestion } from "../application/conversation.js";
-import { DEMO_END, DEMO_SEED, DEMO_START, openWorld } from "../application/world.js";
+import { DEMO_END, DEMO_START, openWorld } from "../application/world.js";
+import { breakfastSeed } from "../config/breakfast-seed.js";
 import { daySeconds, realTime, worldTime } from "../domain/time.js";
 import { SqliteWorld } from "./sqlite-world.js";
 
 const clock = () => realTime(Date.now());
-const rules = { start: DEMO_START, secondsPerOperation: 120, appleEnergy: 0.25, appleTasteReward: 0.85 };
+const rules = {
+  start: DEMO_START,
+  secondsPerOperation: 120,
+  appleEnergy: breakfastSeed.world.apple.nutrition.energyGain,
+  appleTasteReward: 0.85,
+};
 
 export class MilnaWorld extends DurableObject {
   private readonly store = new SqliteWorld(this.ctx.storage);
@@ -43,7 +49,7 @@ export class MilnaWorld extends DurableObject {
   }
 
   checkpoint(worldId: string) {
-    return openWorld(this.store, worldId, { clock, seed: DEMO_SEED, startsAt: DEMO_START });
+    return openWorld(this.store, worldId, clock);
   }
 
   advanceDemo(worldId: string, targetSeconds: number) {

@@ -7,10 +7,12 @@ import memory from "./0006-memory.js";
 import chat from "./0007-chat.js";
 import conversationKnowledge from "./0009-conversation-knowledge.js";
 import rulesVersion from "./0010-rules-version.js";
+import simulationFixture from "./0011-simulation-fixture.js";
 
 const migrations = [
   [1, world], [2, breakfast], [3, routine], [4, learning], [5, sleep], [6, memory],
   [7, chat], [9, conversationKnowledge], [10, rulesVersion],
+  [11, simulationFixture],
 ] as const;
 
 export function migrateWorld(storage: Pick<DurableObjectStorage, "sql" | "transactionSync">) {

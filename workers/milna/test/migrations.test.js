@@ -48,7 +48,8 @@ test("v9 upgrade rolls back on failure and keeps existing world data on retry", 
   db.exec("DROP TRIGGER deny_version_update");
   migrateWorld(storage);
   migrateWorld(storage);
-  assert.equal(db.prepare("SELECT version FROM schema_version").get().version, 10);
+  assert.equal(db.prepare("SELECT version FROM schema_version").get().version, 11);
+  assert.equal(db.prepare("SELECT COUNT(*) AS total FROM simulation_fixtures").get().total, 0);
   assert.deepEqual(db.prepare("SELECT simulated_to, rng_state, rules_version FROM simulation_commits").all()
     .map(row => ({ ...row })), [{ simulated_to: 25680, rng_state: 17, rules_version: null }]);
   assert.equal(db.prepare("SELECT kind FROM agent_activities").get().kind, "consume");

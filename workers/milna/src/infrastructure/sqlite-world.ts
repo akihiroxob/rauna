@@ -46,6 +46,9 @@ export class SqliteWorld implements WorldStorage {
           VALUES (1, ?, ?, ?, ?, ?, ?)`,
         worldId, initial.simulatedTo, initial.simulatedTo, committedAt, initial.rngState, DEMO_RULES_VERSION,
       );
+      // Persist the fixture inputs with the first commit. Older demo worlds
+      // have no such snapshot and keep the state they already recorded.
+      sql.exec("INSERT INTO simulation_fixtures VALUES (1, ?, ?)", initial.fixture.id, JSON.stringify(initial.fixture));
       return { worldId, commitId: 1, committedAt, simulatedTo: initial.simulatedTo, rngState: initial.rngState };
     });
   }

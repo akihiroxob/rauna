@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { raunaDate, realTime, toWorldTime, WORLD_EPOCH_MS } from "../.build/test/domain/time.mjs";
 
@@ -47,6 +48,7 @@ test("SQLite world initialization is idempotent and the checkpoint survives rest
       assert.equal(initial.worldId, "milna-demo");
       assert.equal(initial.commitId, 1);
       assert.equal(initial.simulatedTo, 25200);
+      assert.equal(initial.rngState, 3336926330);
       assert.deepEqual(await (await worker.dispatchFetch(host + "/demo/world")).json(), initial);
       while (Date.now() <= initial.committedAt) await new Promise(resolve => setTimeout(resolve, 1));
     } finally {
@@ -57,6 +59,45 @@ test("SQLite world initialization is idempotent and the checkpoint survives rest
       assert.deepEqual(await (await worker.dispatchFetch(host + "/demo/world")).json(), initial);
     } finally {
       await worker.dispose();
+    }
+
+    const paths = await readdir(dir, { recursive: true });
+    const worldDb = paths.find(path => path.endsWith(".sqlite") && path.includes("MilnaWorld"));
+    assert.ok(worldDb, "Durable Object SQLite file exists");
+    const db = new DatabaseSync(join(dir, worldDb), { readOnly: true });
+    try {
+      const rows = db.prepare("SELECT * FROM simulation_fixtures").all();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].initial_commit_id, 1);
+      assert.equal(rows[0].fixture_id, "breakfast-rev3-v1");
+      const seed = JSON.parse(rows[0].seed_json);
+      assert.equal(seed.startsAt, initial.simulatedTo);
+      assert.equal(seed.rngSeed, 12345);
+      assert.equal(seed.world.region.initialWeather, "cloudy");
+      assert.equal(seed.world.region.initialTemperatureC, 18);
+      const { connections, spaces, desk, apple, milna } = seed.world;
+      const spaceIds = new Set(spaces.map(space => space.id));
+      assert.equal(spaceIds.size, spaces.length);
+      for (const { from, to, distanceM } of connections) {
+        assert.ok(spaceIds.has(from) && spaceIds.has(to));
+        assert.equal(distanceM / milna.speedMps, 10);
+      }
+      assert.equal(apple.on, desk.id);
+      assert.ok(spaceIds.has(desk.space) && spaceIds.has(milna.space));
+      assert.deepEqual(milna.body, { energy: 0.3, fatigue: 0.12, hydration: 0.8, health: 1 });
+      assert.deepEqual(apple.nutrition, {
+        servings: 1, energyGain: 0.25, hydrationGain: 0, taste: "sweet", edible: true,
+      });
+      const water = seed.scenarios.longRun.dailyWater;
+      assert.equal(water.on, desk.id);
+      assert.equal(water.nutrition.energyGain, 0);
+      assert.equal(water.nutrition.servings * water.nutrition.hydrationGain, 0.75);
+      assert.deepEqual(seed.scenarios.breakfast.weatherEvents, [
+        { at: 25320, weather: "rain" },
+        { at: 42300, weather: "clear" },
+      ]);
+    } finally {
+      db.close();
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
