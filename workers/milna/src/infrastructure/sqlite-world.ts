@@ -1,5 +1,9 @@
 import type { Checkpoint, InitialWorld, WorldStorage } from "../application/world.js";
-import { realTime, worldTime, type RealTime } from "../domain/time.js";
+import {
+  advanceBreakfast, initialBreakfast, type BreakfastRules, type BreakfastState,
+} from "../domain/breakfast.js";
+import type { Fact } from "../application/conversation.js";
+import { realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 
 interface StoredCommit extends Record<string, SqlStorageValue> {
   world_id: string;
@@ -15,7 +19,8 @@ export class SqliteWorld implements WorldStorage {
       const sql = storage.sql;
       sql.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)");
       const versions = sql.exec<{ version: number }>("SELECT version FROM schema_version").toArray();
-      if (versions.length === 0) {
+      const version = versions[0]?.version ?? 0;
+      if (version === 0) {
         sql.exec(`CREATE TABLE simulation_commits (
           id INTEGER PRIMARY KEY,
           world_id TEXT NOT NULL,
@@ -29,8 +34,32 @@ export class SqliteWorld implements WorldStorage {
           weather TEXT NOT NULL CHECK (weather IN ('clear', 'rain'))
         )`);
         sql.exec("INSERT INTO schema_version VALUES (1)");
-      } else if (versions.length !== 1 || versions[0].version !== 1) {
+      }
+      if (versions.length > 1 || version < 0 || version > 2) {
         throw new Error("Unsupported world schema");
+      }
+      if (version < 2) {
+        sql.exec(`CREATE TABLE breakfast_state (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          location TEXT NOT NULL CHECK (location IN ('bedroom', 'kitchen')),
+          apple_position TEXT NOT NULL CHECK (apple_position IN ('table', 'held', 'consumed')),
+          noticed_apple INTEGER NOT NULL CHECK (noticed_apple IN (0, 1)),
+          energy REAL NOT NULL CHECK (energy BETWEEN 0 AND 1)
+        )`);
+        sql.exec(`CREATE TABLE agent_activities (
+          id INTEGER PRIMARY KEY,
+          occurred_at INTEGER NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('move', 'observe', 'grasp', 'consume')),
+          commit_id INTEGER NOT NULL REFERENCES simulation_commits(id),
+          UNIQUE (occurred_at, kind)
+        )`);
+        // A world created before the breakfast simulation starts from the same fixture.
+        sql.exec(
+          "INSERT INTO breakfast_state VALUES (1, ?, ?, ?, ?)",
+          initialBreakfast.location, initialBreakfast.applePosition,
+          Number(initialBreakfast.noticedApple), initialBreakfast.energy,
+        );
+        sql.exec("UPDATE schema_version SET version = 2");
       }
     });
   }
@@ -59,4 +88,39 @@ export class SqliteWorld implements WorldStorage {
       return { worldId, commitId: 1, committedAt, simulatedTo: initial.simulatedTo, rngState: initial.rngState };
     });
   }
+
+  advance(checkpoint: Checkpoint, target: WorldTime, now: RealTime, rules: BreakfastRules) {
+    const sql = this.storage.sql;
+    return this.storage.transactionSync(() => {
+      const { location, apple_position, noticed_apple, energy } = sql.exec<{
+        location: BreakfastState["location"];
+        apple_position: BreakfastState["applePosition"];
+        noticed_apple: number;
+        energy: number;
+      }>("SELECT location, apple_position, noticed_apple, energy FROM breakfast_state WHERE id = 1").one();
+      const current = { location, applePosition: apple_position, noticedApple: noticed_apple === 1, energy };
+      if (target <= checkpoint.simulatedTo) return { ...checkpoint, state: current };
+
+      const { state, activities } = advanceBreakfast(current, checkpoint.simulatedTo, target, rules);
+      sql.exec("INSERT INTO simulation_commits (world_id, simulated_from, simulated_to, committed_at, rng_state) VALUES (?, ?, ?, ?, ?)",
+        checkpoint.worldId, checkpoint.simulatedTo, target, now, checkpoint.rngState);
+      const { id: commitId } = sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one();
+      sql.exec("UPDATE breakfast_state SET location = ?, apple_position = ?, noticed_apple = ?, energy = ? WHERE id = 1",
+        state.location, state.applePosition, Number(state.noticedApple), state.energy);
+      for (const event of activities) {
+        sql.exec("INSERT INTO agent_activities (occurred_at, kind, commit_id) VALUES (?, ?, ?)",
+          event.occurredAt, event.kind, commitId);
+      }
+      return { ...checkpoint, commitId, committedAt: now, simulatedTo: target, state };
+    });
+  }
+
+  completedBreakfast(): Fact | undefined {
+    const row = this.storage.sql.exec<{ id: number; occurred_at: number }>(
+      "SELECT id, occurred_at FROM agent_activities WHERE kind = ? ORDER BY occurred_at DESC LIMIT 1",
+      "consume",
+    ).toArray()[0];
+    return row && { id: row.id, occurredAt: worldTime(row.occurred_at), kind: "consume" };
+  }
+
 }
