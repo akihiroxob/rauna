@@ -509,3 +509,7 @@ Mac の Ollama で「わたしは焼き芋が大好き。」と送ったあと�
 Workers AI の Gemma 4 26B A4B と OpenAI API の GPT-6 Luna を候補にした。入力・出力100万トークンあたりの公開単価は、Gemma が $0.10・$0.30、Luna が $0.10・$0.50。入力2,000、出力200トークンを1往復の合計と仮定すると、1,000往復あたり Gemma は $0.26、Luna は $0.30。無料枠、キャッシュ、音声認識は試算に含めていない。 [Gemma 4 の仕様と料金](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/) · [GPT-6 Luna の仕様と料金](https://developers.openai.com/api/docs/models/gpt-6-luna)
 
 同じ架空の会話を使い、返答までの時間、ミルナらしい日本語、構造化した出力が検証を通る割合を比べる。朝食前に食べたと答えないこと、相手の好みをミルナ自身の好みと取り違えないこと、期限切れの記憶を答えに使わないことを確認する。比較はテキストで行い、音声認識は Workers AI の Whisper を候補に置く。公開資料まで確認した段階で、両モデルの応答は未計測。 [Workers AI の Whisper](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/)
+
+### 2026-12-17　シミュレーションの処理順を開発計画に追記
+
+ユーザーが示した Simulation Runtime の順序を、実装仕様書 §8 と現行の朝食デモに照らした。次に確認する範囲は、朝食を選び、食べた結果を記録し、その結果を次の判断で使うところまでとした。 [シミュレーションの処理順と現在地](development-plan.md#シミュレーションの処理順と現在地)
