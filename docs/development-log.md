@@ -503,3 +503,9 @@ Ollama が起動し、モデルを利用できる状態でも、出力を検証�
 好きな食べ物のような普段の好みと、相手が教えてくれた知識を、「覚えてね」と頼まれない場合も記憶の候補にした。Worker はモデルが返した候補の種類と、値が元の発言に含まれることを確認する。普段の会話では、記憶の保存と一緒に会話への返答を返す。
 
 Mac の Ollama で「わたしは焼き芋が大好き。」と送ったあと、「今日はラーメンが食べたい気分。」と伝えた。好物を尋ねると、焼き芋だと思い出せた。自動テスト20件が成功した。[Mac での試し方](milna-local-demo.md#会話で教えたことを覚えてもらう)
+
+### 2026-12-17　実機の会話に使うモデルの候補
+
+Workers AI の Gemma 4 26B A4B と OpenAI API の GPT-6 Luna を候補にした。入力・出力100万トークンあたりの公開単価は、Gemma が $0.10・$0.30、Luna が $0.10・$0.50。入力2,000、出力200トークンを1往復の合計と仮定すると、1,000往復あたり Gemma は $0.26、Luna は $0.30。無料枠、キャッシュ、音声認識は試算に含めていない。 [Gemma 4 の仕様と料金](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/) · [GPT-6 Luna の仕様と料金](https://developers.openai.com/api/docs/models/gpt-6-luna)
+
+同じ架空の会話を使い、返答までの時間、ミルナらしい日本語、構造化した出力が検証を通る割合を比べる。朝食前に食べたと答えないこと、相手の好みをミルナ自身の好みと取り違えないこと、期限切れの記憶を答えに使わないことを確認する。比較はテキストで行い、音声認識は Workers AI の Whisper を候補に置く。公開資料まで確認した段階で、両モデルの応答は未計測。 [Workers AI の Whisper](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/)
