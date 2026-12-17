@@ -4,7 +4,6 @@ export interface Preference {
   mean: number;
 }
 
-export const initialSweetPreference: Readonly<Preference> = { score: 0.6, count: 0, mean: 0 };
 const learningRate = 0.2;
 
 export function learnPreference(previous: Readonly<Preference>, reward: number): Preference {

@@ -29,6 +29,7 @@ export interface WorldOptions {
 export const DEMO_START = worldTime(7 * 3600);
 export const DEMO_END = worldTime(2 * daySeconds - 1);
 export const DEMO_SEED = 12345;
+export const DEMO_RULES_VERSION = "breakfast-demo-v1";
 
 export function openWorld(storage: WorldStorage, worldId: string, options: WorldOptions): Checkpoint {
   const rngState = nextRandom(options.seed);

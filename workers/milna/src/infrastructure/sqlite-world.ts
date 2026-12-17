@@ -1,15 +1,15 @@
-import { createChatSchema, createConversationMemorySchema } from "./sqlite-chat.js";
-import { firstMeetingWithFia, rememberApple, type Memory, type TaggedMemory } from "../domain/memory.js";
+import { migrateWorld } from "./migrations/index.js";
+import { rememberApple, type Memory, type TaggedMemory } from "../domain/memory.js";
 import type { ChatActivity, ChatFact } from "../application/chat-context.js";
-import type { Checkpoint, InitialWorld, WorldStorage } from "../application/world.js";
+import { DEMO_RULES_VERSION, type Checkpoint, type InitialWorld, type WorldStorage } from "../application/world.js";
 import {
-  initialBreakfast, type BreakfastRules, type BreakfastState,
+  type BreakfastRules, type BreakfastState,
 } from "../domain/breakfast.js";
 import { advanceLife } from "../domain/life.js";
 import type { RoutineActivity, RoutineState } from "../domain/routine.js";
-import { initialSweetPreference, learnPreference } from "../domain/experience.js";
+import { learnPreference } from "../domain/experience.js";
 import type { Fact } from "../application/conversation.js";
-import { daySeconds, realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
+import { realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 
 interface StoredCommit extends Record<string, SqlStorageValue> {
   world_id: string;
@@ -21,138 +21,7 @@ interface StoredCommit extends Record<string, SqlStorageValue> {
 
 export class SqliteWorld implements WorldStorage {
   constructor(private readonly storage: DurableObjectStorage) {
-    storage.transactionSync(() => {
-      const sql = storage.sql;
-      sql.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)");
-      const versions = sql.exec<{ version: number }>("SELECT version FROM schema_version").toArray();
-      const version = versions[0]?.version ?? 0;
-      if (version === 0) {
-        sql.exec(`CREATE TABLE simulation_commits (
-          id INTEGER PRIMARY KEY,
-          world_id TEXT NOT NULL,
-          simulated_from INTEGER NOT NULL CHECK (simulated_from >= 0),
-          simulated_to INTEGER NOT NULL CHECK (simulated_to >= simulated_from),
-          committed_at INTEGER NOT NULL,
-          rng_state INTEGER NOT NULL CHECK (rng_state BETWEEN 1 AND 4294967295)
-        )`);
-        sql.exec(`CREATE TABLE world_region_states (
-          occurred_at INTEGER PRIMARY KEY,
-          weather TEXT NOT NULL CHECK (weather IN ('clear', 'rain'))
-        )`);
-        sql.exec("INSERT INTO schema_version VALUES (1)");
-      }
-      if (versions.length > 1 || version < 0 || version > 9) {
-        throw new Error("Unsupported world schema");
-      }
-      if (version < 2) {
-        sql.exec(`CREATE TABLE breakfast_state (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          location TEXT NOT NULL CHECK (location IN ('bedroom', 'kitchen')),
-          apple_position TEXT NOT NULL CHECK (apple_position IN ('table', 'held', 'consumed')),
-          noticed_apple INTEGER NOT NULL CHECK (noticed_apple IN (0, 1)),
-          energy REAL NOT NULL CHECK (energy BETWEEN 0 AND 1)
-        )`);
-        sql.exec(`CREATE TABLE agent_activities (
-          id INTEGER PRIMARY KEY,
-          occurred_at INTEGER NOT NULL,
-          kind TEXT NOT NULL CHECK (kind IN ('move', 'observe', 'grasp', 'consume')),
-          commit_id INTEGER NOT NULL REFERENCES simulation_commits(id),
-          UNIQUE (occurred_at, kind)
-        )`);
-        // A world created before the breakfast simulation starts from the same fixture.
-        sql.exec(
-          "INSERT INTO breakfast_state VALUES (1, ?, ?, ?, ?)",
-          initialBreakfast.location, initialBreakfast.applePosition,
-          Number(initialBreakfast.noticedApple), initialBreakfast.energy,
-        );
-        sql.exec("UPDATE schema_version SET version = 2");
-      }
-      if (version < 3) {
-        sql.exec(`CREATE TABLE routine_state (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          occupied TEXT NOT NULL CHECK (occupied IN ('home', 'school', 'rest', 'sleep')),
-          until_time INTEGER,
-          wetness INTEGER NOT NULL CHECK (wetness BETWEEN 0 AND 3600),
-          fatigue INTEGER NOT NULL CHECK (fatigue BETWEEN 0 AND 43200),
-          CHECK ((occupied = 'home') = (until_time IS NULL))
-        )`);
-        sql.exec("INSERT INTO routine_state VALUES (1, 'home', NULL, 0, 0)");
-        sql.exec("ALTER TABLE agent_activities RENAME TO breakfast_activities_v2");
-        sql.exec(`CREATE TABLE agent_activities (
-          id INTEGER PRIMARY KEY,
-          occurred_at INTEGER NOT NULL,
-          kind TEXT NOT NULL CHECK (kind IN ('move', 'observe', 'grasp', 'consume', 'school', 'rest', 'sleep')),
-          commit_id INTEGER NOT NULL REFERENCES simulation_commits(id),
-          UNIQUE (occurred_at, kind)
-        )`);
-        sql.exec("INSERT INTO agent_activities SELECT id, occurred_at, kind, commit_id FROM breakfast_activities_v2");
-        sql.exec("DROP TABLE breakfast_activities_v2");
-        sql.exec("UPDATE schema_version SET version = 3");
-      }
-      if (version < 4) {
-        sql.exec(`CREATE TABLE learned_experiences (
-          activity_id INTEGER PRIMARY KEY REFERENCES agent_activities(id),
-          feature TEXT NOT NULL CHECK (feature = 'taste:sweet'),
-          reward REAL NOT NULL CHECK (reward BETWEEN -1 AND 1)
-        )`);
-        sql.exec(`CREATE TABLE agent_preferences (
-          feature TEXT PRIMARY KEY,
-          score REAL NOT NULL CHECK (score BETWEEN -1 AND 1),
-          count INTEGER NOT NULL CHECK (count >= 0),
-          mean REAL NOT NULL CHECK (mean BETWEEN -1 AND 1)
-        )`);
-        sql.exec(
-          "INSERT INTO agent_preferences VALUES ('taste:sweet', ?, ?, ?)",
-          initialSweetPreference.score, initialSweetPreference.count, initialSweetPreference.mean,
-        );
-        sql.exec(`CREATE TABLE memories (
-          id INTEGER PRIMARY KEY,
-          kind TEXT NOT NULL CHECK (kind = 'sweet-apple'),
-          occurred_at INTEGER NOT NULL,
-          expires_at INTEGER NOT NULL CHECK (expires_at > occurred_at)
-        )`);
-        sql.exec("UPDATE schema_version SET version = 4");
-      }
-      if (version < 5) {
-        // Existing first-day saves used midnight as the sleep end while the
-        // demo stopped before that boundary. Keep the recorded sleep intact.
-        sql.exec("UPDATE routine_state SET until_time = ? WHERE occupied = 'sleep' AND until_time = ?",
-          daySeconds + 7 * 3600, daySeconds);
-        sql.exec("UPDATE schema_version SET version = 5");
-      }
-      if (version < 6) {
-        sql.exec("ALTER TABLE memories RENAME TO meal_memories_v5");
-        sql.exec(`CREATE TABLE memories (
-          id TEXT NOT NULL PRIMARY KEY,
-          activity_id INTEGER UNIQUE,
-          occurred_at INTEGER CHECK (occurred_at >= 0),
-          expires_at INTEGER CHECK (expires_at > occurred_at),
-          summary TEXT NOT NULL CHECK (length(summary) > 0),
-          CHECK (expires_at IS NULL OR occurred_at IS NOT NULL)
-        )`);
-        sql.exec(`CREATE TABLE memory_tags (
-          memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
-          tag TEXT NOT NULL,
-          PRIMARY KEY (memory_id, tag)
-        )`);
-        sql.exec("CREATE INDEX memory_tags_by_tag ON memory_tags (tag, memory_id)");
-        sql.exec(`INSERT INTO memories
-          SELECT 'activity:' || id, id, occurred_at, expires_at, '甘いリンゴを朝ごはんに食べたことを覚えている'
-          FROM meal_memories_v5`);
-        sql.exec("INSERT INTO memory_tags SELECT id, 'meal' FROM memories");
-        sql.exec("DROP TABLE meal_memories_v5");
-        this.saveMemory(firstMeetingWithFia);
-        sql.exec("UPDATE schema_version SET version = 6");
-      }
-      if (version < 7) {
-        createChatSchema(sql);
-        sql.exec("UPDATE schema_version SET version = 7");
-      }
-      if (version < 9) {
-        createConversationMemorySchema(sql, version === 8);
-        sql.exec("UPDATE schema_version SET version = 9");
-      }
-    });
+    migrateWorld(storage);
   }
 
   initialize(worldId: string, initial: InitialWorld, committedAt: RealTime): Checkpoint {
@@ -173,8 +42,9 @@ export class SqliteWorld implements WorldStorage {
       }
       sql.exec("INSERT INTO world_region_states VALUES (?, ?)", initial.simulatedTo, initial.weather);
       sql.exec(
-        "INSERT INTO simulation_commits VALUES (1, ?, ?, ?, ?, ?)",
-        worldId, initial.simulatedTo, initial.simulatedTo, committedAt, initial.rngState,
+        `INSERT INTO simulation_commits (id, world_id, simulated_from, simulated_to, committed_at, rng_state, rules_version)
+          VALUES (1, ?, ?, ?, ?, ?, ?)`,
+        worldId, initial.simulatedTo, initial.simulatedTo, committedAt, initial.rngState, DEMO_RULES_VERSION,
       );
       return { worldId, commitId: 1, committedAt, simulatedTo: initial.simulatedTo, rngState: initial.rngState };
     });
@@ -208,8 +78,9 @@ export class SqliteWorld implements WorldStorage {
 
       const day = advanceLife(current, routine, checkpoint.simulatedTo, target, rules);
       const { state } = day;
-      sql.exec("INSERT INTO simulation_commits (world_id, simulated_from, simulated_to, committed_at, rng_state) VALUES (?, ?, ?, ?, ?)",
-        checkpoint.worldId, checkpoint.simulatedTo, target, now, checkpoint.rngState);
+      sql.exec(`INSERT INTO simulation_commits (world_id, simulated_from, simulated_to, committed_at, rng_state, rules_version)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+      checkpoint.worldId, checkpoint.simulatedTo, target, now, checkpoint.rngState, DEMO_RULES_VERSION);
       const { id: commitId } = sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one();
       sql.exec("UPDATE breakfast_state SET location = ?, apple_position = ?, noticed_apple = ?, energy = ? WHERE id = 1",
         state.location, state.applePosition, Number(state.noticedApple), state.energy);

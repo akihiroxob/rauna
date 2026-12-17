@@ -539,3 +539,9 @@ Workers AI の Gemma 4 26B A4B と OpenAI API の GPT-6 Luna を候補にした�
 ### 2026-12-18　Rust と TypeScript の暦テストを共通化
 
 UTC の時刻と期待する世界時刻・共暦の日付・曜日を、両方のテストが読む JSON にまとめた。平年の年渡り、閏年の余白の日、日本時間0時での年越しなど11件を確認した。Worker の暦の返り値に曜日を加えた。Mac 上で Rust の43件と Worker の20件が成功した。次は既存 SQLite を保持する Migration を作る。 [共通の検証データ](../tests/fixtures/rauna-calendar.json) · [開発計画](development-plan.md#開発順序と完了条件)
+
+### 2026-12-18　SQLite の移行を分離し、旧 DB から再開する
+
+移行を番号付きのファイルに分け、同じトランザクションでデータと `schema_version` を更新する。v10 から新しいチェックポイントに `rules_version` を記録する。既存チェックポイントの `rules_version` と、時刻や出所が不明な記憶は未設定のまま保持する。今回の対象は既存のデモ DB で、rev.3 の全テーブルへの移行は後続の作業。
+
+旧 Worker で作った v9 のテスト DB を新 Worker で開いた。処理済み時刻、朝食の記憶、保存済みの返答を引き継ぎ、続きの時刻まで進められた。`schema_version` の更新時にエラーを起こし、列の追加を含めて取り消されることも確認した。Worker の自動テスト21件が成功した。 [移行処理](../workers/milna/src/infrastructure/migrations/index.ts)
