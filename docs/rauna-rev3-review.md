@@ -6,7 +6,7 @@
 
 | 項目 | 照合結果 | 決めること |
 | --- | --- | --- |
-| LLM の呼び出し順 | rev.3 §10.3 は理解→根拠取得→応答計画→言語化を基本とする。現行の合意と Mac デモは、通常は返答用の1回で、過去の Memory を探すときだけ事前に検索条件を作る。 | 常に理解を先に呼ぶ rev.3 を採るか、通常会話は1回のままにするかを明記する。どちらの場合も、根拠を選び、保存を決めるのは Rauna。 [現行計画](development-plan.md#ミルナが思い出せる範囲) · [現行の分岐](../workers/milna/src/index.ts) |
+| LLM の呼び出し順 | rev.3 §10.3 は理解→根拠取得→応答計画→言語化を基本とする。現行の合意と Mac デモは、通常は返答用の1回で、過去の Memory を探すときだけ事前に検索条件を作る。 | 通常会話は1回を維持する。Memory 以外への二段階方式の適用は、1回の方式で問題が出た場面を比較して決める。 [設計判断](architecture/DECISIONS.md#llm-の呼び出し回数と役割) |
 | 日付・曜日 | rev.3 §2.1 は既存設定を優先する。Worker と Rust は2026年と共暦2460年の年境界を合わせ、日本側の閏年を使う。世界設定の閏年規則を共暦2460年に適用すると、同じ年は閏年になる。 | 端末表示と生活シミュレーションがどの換算を共用するかを決め、曜日・余白の日・学校の予定を同じ日付で検証する。 [Worker の時刻](../workers/milna/src/domain/time.ts) · [端末の時刻](../crates/app/src/clock.rs) · [世界設定の暦](../worldbuilding/calendar/README.md) |
 | Worker の配置と端末認証 | rev.3 §15.8 の最終配置案は `workers/server`。現行は `workers/line` が既存の LINE API と D1 認証を持ち、`workers/milna` が生活用の DO とローカルデモを持つ。`/v1/rauna/*` は未実装。 | 統合先と、端末IDを世界・会話主体に結びつける規則を決める。既存の Webhook、D1、`/v1/contacts`・`/v1/sync`・`/v1/messages` は現行契約を維持する。 [LINE 側の設定](../workers/line/wrangler.jsonc) · [Milna 側の設定](../workers/milna/wrangler.jsonc) |
 
