@@ -430,3 +430,50 @@ test("invalid memory search conditions cannot reach the reply generator", async 
     await worker.dispose();
   }
 });
+
+test("an established childhood memory survives restart and does not acquire a fabricated date", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rauna-preset-memory-"));
+  const grounding = [];
+  const ai = async request => {
+    const body = await request.json();
+    const prompt = JSON.parse(body.messages.at(-1).content);
+    if (body.format.properties.acts) {
+      return modelResponse({
+        acts: ["ask"], topics: ["フィア"], claims: [], questions: [prompt.question],
+        memoryQueries: [{
+          tags: ["fia", "friendship"],
+          period: prompt.question.includes("一昨日") ? "dayBeforeYesterday" : "any",
+        }],
+      });
+    }
+    grounding.push(prompt);
+    const fact = prompt.facts.find(fact => fact.id === "preset:fia-first-meeting");
+    assert.ok(fact);
+    return modelResponse({ text: "街の図書館で、フィアと初めて話したよ。", usedFactIds: [fact.id] });
+  };
+  let worker = runtime(dir, true, ai);
+  try {
+    await post(worker, "advance", { targetSeconds: 25_680 });
+    const question = "フィアとはどう知り合ったの？";
+    const answer = await post(worker, "chat", { text: question });
+    assert.equal(answer.source, "ollama");
+    assert.deepEqual(answer.usedFactIds, ["preset:fia-first-meeting"]);
+    await worker.dispose();
+    worker = runtime(dir, true, ai);
+
+    assert.deepEqual(await post(worker, "chat", { text: question, daysLater: 8 }), answer);
+    const oldFact = grounding[1].facts[0];
+    assert.equal(oldFact.day, null);
+    assert.equal(oldFact.time, null);
+    assert.equal(oldFact.relativeDay, "日付不明");
+    assert.match(oldFact.text, /フィアと初めて話したのは、街の図書館/);
+    assert.equal(grounding[1].facts.length, 1);
+    assert.deepEqual(await post(worker, "chat", {
+      text: "一昨日フィアと初めて話した？", daysLater: 2,
+    }), { text: "え、忘れちゃった！", usedFactIds: [], source: "record" });
+    assert.equal(grounding.length, 2);
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

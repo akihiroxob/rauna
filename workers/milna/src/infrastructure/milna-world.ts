@@ -60,10 +60,10 @@ export class MilnaWorld extends DurableObject {
       sweetPreference: sweetPreference.score,
     }, {
       activities: (from, through, limit) => this.store.chatActivities(from, through, limit),
-      mealMemories: (time, from, through, limit) =>
-        this.store.recallMeals(time, from, through, limit).map(memory => ({
-          id: memory.id, at: memory.occurredAt, source: "memory",
-          kind: "consume", text: "甘いリンゴを朝ごはんに食べたことを覚えている",
+      memories: (time, from, through, tags, limit) =>
+        this.store.recallMemories(time, from, through, tags, limit).map(memory => ({
+          id: memory.activityId ?? memory.id, at: memory.occurredAt, source: "memory",
+          kind: memory.activityId === null ? "experience" : "consume", text: memory.text,
         })),
     });
   }

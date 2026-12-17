@@ -1,3 +1,4 @@
+import { firstMeetingWithFia, rememberApple, type Memory, type TaggedMemory } from "../domain/memory.js";
 import type { ChatActivity, ChatFact } from "../application/chat-context.js";
 import type { Checkpoint, InitialWorld, WorldStorage } from "../application/world.js";
 import {
@@ -5,7 +6,7 @@ import {
 } from "../domain/breakfast.js";
 import { advanceLife } from "../domain/life.js";
 import type { RoutineActivity, RoutineState } from "../domain/routine.js";
-import { initialSweetPreference, learnPreference, rememberApple, type MealMemory } from "../domain/experience.js";
+import { initialSweetPreference, learnPreference } from "../domain/experience.js";
 import type { Fact } from "../application/conversation.js";
 import { daySeconds, realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 
@@ -39,7 +40,7 @@ export class SqliteWorld implements WorldStorage {
         )`);
         sql.exec("INSERT INTO schema_version VALUES (1)");
       }
-      if (versions.length > 1 || version < 0 || version > 5) {
+      if (versions.length > 1 || version < 0 || version > 6) {
         throw new Error("Unsupported world schema");
       }
       if (version < 2) {
@@ -117,6 +118,30 @@ export class SqliteWorld implements WorldStorage {
         sql.exec("UPDATE routine_state SET until_time = ? WHERE occupied = 'sleep' AND until_time = ?",
           daySeconds + 7 * 3600, daySeconds);
         sql.exec("UPDATE schema_version SET version = 5");
+      }
+      if (version < 6) {
+        sql.exec("ALTER TABLE memories RENAME TO meal_memories_v5");
+        sql.exec(`CREATE TABLE memories (
+          id TEXT NOT NULL PRIMARY KEY,
+          activity_id INTEGER UNIQUE,
+          occurred_at INTEGER CHECK (occurred_at >= 0),
+          expires_at INTEGER CHECK (expires_at > occurred_at),
+          summary TEXT NOT NULL CHECK (length(summary) > 0),
+          CHECK (expires_at IS NULL OR occurred_at IS NOT NULL)
+        )`);
+        sql.exec(`CREATE TABLE memory_tags (
+          memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+          tag TEXT NOT NULL,
+          PRIMARY KEY (memory_id, tag)
+        )`);
+        sql.exec("CREATE INDEX memory_tags_by_tag ON memory_tags (tag, memory_id)");
+        sql.exec(`INSERT INTO memories
+          SELECT 'activity:' || id, id, occurred_at, expires_at, '甘いリンゴを朝ごはんに食べたことを覚えている'
+          FROM meal_memories_v5`);
+        sql.exec("INSERT INTO memory_tags SELECT id, 'meal' FROM memories");
+        sql.exec("DROP TABLE meal_memories_v5");
+        this.saveMemory(firstMeetingWithFia);
+        sql.exec("UPDATE schema_version SET version = 6");
       }
     });
   }
@@ -217,22 +242,42 @@ export class SqliteWorld implements WorldStorage {
     if (applied.rowsWritten === 0) return;
     sql.exec("UPDATE agent_preferences SET score = ?, count = ?, mean = ? WHERE feature = 'taste:sweet'",
       next.score, next.count, next.mean);
-    const memory = rememberApple(activityId, at);
-    sql.exec("INSERT INTO memories VALUES (?, ?, ?, ?)", memory.id, memory.kind, memory.occurredAt, memory.expiresAt);
+    this.saveMemory(rememberApple(activityId, at));
   }
 
-  recallApple(at: WorldTime): MealMemory | undefined {
-    return this.recallMeals(at, 0, at, 1)[0];
+  private saveMemory(memory: TaggedMemory) {
+    const sql = this.storage.sql;
+    sql.exec("INSERT INTO memories (id, activity_id, occurred_at, expires_at, summary) VALUES (?, ?, ?, ?, ?)",
+      memory.id, memory.activityId, memory.occurredAt, memory.expiresAt, memory.text);
+    for (const tag of memory.tags) {
+      sql.exec("INSERT INTO memory_tags (memory_id, tag) VALUES (?, ?)", memory.id, tag);
+    }
   }
 
-  recallMeals(at: WorldTime, from: number, through: number, limit: number): MealMemory[] {
+  recallApple(at: WorldTime): Memory | undefined {
+    return this.recallMemories(at, 0, at, ["meal"], 1)[0];
+  }
+
+  recallMemories(
+    at: WorldTime, from: number | undefined, through: number | undefined, tags: readonly string[], limit: number,
+  ): Memory[] {
+    // A guessed date never matches a dated question. An undated query can recall either kind.
+    const range = from === undefined && through === undefined ? "1 = 1" : "occurred_at BETWEEN ? AND ?";
+    const bounds = from === undefined && through === undefined ? [] : [from ?? 0, Math.min(through ?? at, at)];
+    const tagChecks = tags.map(() =>
+      "EXISTS (SELECT 1 FROM memory_tags WHERE memory_id = m.id AND tag = ?)").join(" AND ");
     return this.storage.sql.exec<{
-      id: number; kind: MealMemory["kind"]; occurred_at: number; expires_at: number;
+      id: string; activity_id: number | null; occurred_at: number | null; expires_at: number | null; summary: string;
     }>(
-      "SELECT id, kind, occurred_at, expires_at FROM memories WHERE occurred_at BETWEEN ? AND ? AND expires_at > ? ORDER BY occurred_at DESC LIMIT ?",
-      from, Math.min(through, at), at, limit,
+      `SELECT id, activity_id, occurred_at, expires_at, summary FROM memories AS m
+       WHERE (occurred_at IS NULL OR occurred_at <= ?) AND (expires_at IS NULL OR expires_at > ?)
+         AND ${range}${tagChecks ? " AND " + tagChecks : ""}
+       ORDER BY occurred_at DESC, id LIMIT ?`,
+      at, at, ...bounds, ...tags, limit,
     ).toArray().map(row => ({
-      id: row.id, kind: row.kind, occurredAt: worldTime(row.occurred_at), expiresAt: worldTime(row.expires_at),
+      id: row.id, activityId: row.activity_id, text: row.summary,
+      occurredAt: row.occurred_at === null ? null : worldTime(row.occurred_at),
+      expiresAt: row.expires_at === null ? null : worldTime(row.expires_at),
     }));
   }
 

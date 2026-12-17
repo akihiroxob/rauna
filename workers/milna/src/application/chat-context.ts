@@ -1,4 +1,5 @@
 import { daySeconds, raunaDate, type WorldTime } from "../domain/time.js";
+import type { MemoryId } from "../domain/memory.js";
 import type { ConversationMessage, Understanding } from "./understanding.js";
 
 const activityLimit = 8;
@@ -15,10 +16,10 @@ const milnaProfile = {
 export type ChatActivity = "consume" | "school" | "rest" | "sleep";
 
 export interface ChatFact {
-  id: number;
+  id: MemoryId;
   source: "activity" | "memory";
-  kind: ChatActivity;
-  at: WorldTime;
+  kind: ChatActivity | "experience";
+  at: WorldTime | null;
   text: string;
 }
 
@@ -32,7 +33,7 @@ export interface ChatStatus {
 
 export interface ChatRecords {
   activities(from: number, through: number, limit: number): ChatFact[];
-  mealMemories(at: WorldTime, from: number, through: number, limit: number): ChatFact[];
+  memories(at: WorldTime, from: number | undefined, through: number | undefined, tags: string[], limit: number): ChatFact[];
 }
 
 export interface ChatContext {
@@ -41,7 +42,8 @@ export interface ChatContext {
   profile: typeof milnaProfile;
   now: { date: ReturnType<typeof raunaDate>; time: string };
   status: (ChatStatus & { breakfastToday: "食べた" | "まだ食べていない" }) | null;
-  facts: (ChatFact & { day: ReturnType<typeof raunaDate>; time: string; relativeDay: string })[];
+  facts: (ChatFact & { day: ReturnType<typeof raunaDate> | null; time: string | null; relativeDay: string })[];
+  understoodMemoryQuestions?: string[];
   memorySearch: "not-requested" | "found" | "empty";
 }
 
@@ -65,7 +67,7 @@ export function chatDates(now: WorldTime) {
 export function requestsOlderMemory(question: string, recent: ConversationMessage[] = []): boolean {
   if (/一昨日|おととい|先週|先月|去年|数日前|[３-９3-9三四五六七八九]日前/.test(question)) return true;
   if (/今日|きょう|今朝|昨日|きのう/.test(question)) return false;
-  if (/昔|以前|この前|前に|思い出|覚えて(?:る|いる|ます|た)/.test(question)) return true;
+  if (/昔|以前|この前|前に|思い出|覚えて(?:る|いる|ます|た)|知り合|出会|初めて話/.test(question)) return true;
   if (!/^(?:それ|その|あれ|あの|おいしかった|美味しかった)/.test(question.trim())) return false;
   const previous = [...recent].reverse().find(message => message.role === "user");
   return previous ? requestsOlderMemory(previous.text) : false;
@@ -81,15 +83,13 @@ export function buildChatContext(
 ): ChatContext {
   const { today, yesterday } = chatDates(now);
   const activities = records.activities(yesterday?.from ?? today.from, now, activityLimit);
-  const memories = new Map<number, ChatFact>();
+  const memories = new Map<MemoryId, ChatFact>();
   for (const query of memoryRequest?.memoryQueries ?? []) {
-    if (query.tags.length && !query.tags.some(tag => tag === "meal" || tag === "activity")) continue;
-    const from = query.from ?? 0;
-    const through = Math.min(query.to ?? now, now);
     const remaining = memoryLimit - memories.size;
     if (!remaining) break;
-    if (from > through) continue;
-    for (const memory of records.mealMemories(now, from, through, remaining)) {
+    if (query.from !== undefined && query.from > now) continue;
+    const tags = [...new Set(query.tags.filter(tag => tag !== "activity"))];
+    for (const memory of records.memories(now, query.from, query.to, tags, remaining)) {
       memories.set(memory.id, memory);
     }
   }
@@ -103,14 +103,16 @@ export function buildChatContext(
     now: { date: raunaDate(now), time: timeOfDay(now) },
     status: status && {
       ...status,
-      breakfastToday: activities.some(fact => fact.kind === "consume" && fact.at >= today.from)
+      breakfastToday: activities.some(fact => fact.kind === "consume" && fact.at !== null && fact.at >= today.from)
         ? "食べた" : "まだ食べていない",
     },
     facts: [...facts.values()].map(fact => ({
-      ...fact, day: raunaDate(fact.at), time: timeOfDay(fact.at),
-      relativeDay: fact.at >= today.from ? "今日"
+      ...fact, day: fact.at === null ? null : raunaDate(fact.at),
+      time: fact.at === null ? null : timeOfDay(fact.at),
+      relativeDay: fact.at === null ? "日付不明" : fact.at >= today.from ? "今日"
         : yesterday && fact.at >= yesterday.from ? "昨日" : "一昨日以前",
     })),
+    ...(memoryRequest ? { understoodMemoryQuestions: memoryRequest.questions } : {}),
     memorySearch: memoryRequest ? memories.size ? "found" : "empty" : "not-requested",
   };
 }

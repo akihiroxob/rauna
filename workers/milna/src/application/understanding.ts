@@ -1,5 +1,6 @@
+import { memoryTags } from "../domain/memory.js";
+
 const acts = ["greet", "ask", "inform", "express", "request", "correct", "farewell"] as const;
-const tags = ["meal", "school", "rest", "sleep", "activity"] as const;
 const periods = ["today", "yesterday", "dayBeforeYesterday", "any"] as const;
 
 type DayRange = { from: number; to: number };
@@ -46,7 +47,7 @@ export const understandingFormat = {
       type: "array", items: {
         type: "object",
         properties: {
-          tags: { type: "array", items: { type: "string", enum: tags } },
+          tags: { type: "array", items: { type: "string", enum: memoryTags } },
           period: { type: "string", enum: periods },
         },
         required: ["tags", "period"],
@@ -95,7 +96,7 @@ export function readUnderstanding(value: unknown, dates: SearchDates): Understan
 
   const memoryQueries: MemoryQuery[] = [];
   for (const query of value.memoryQueries) {
-    if (!record(query) || !strings(query.tags, 5) || !query.tags.every(tag => tags.some(allowed => allowed === tag))) return undefined;
+    if (!record(query) || !strings(query.tags, 5) || !query.tags.every(tag => memoryTags.some(allowed => allowed === tag))) return undefined;
     const period = periods.find(allowed => allowed === query.period);
     if (!period) return undefined;
     const range = period === "any" ? undefined : dates[period] ?? { from: 0, to: 0 };
