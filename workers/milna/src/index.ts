@@ -10,6 +10,8 @@ import { readRecent } from "./application/understanding.js";
 import { chatPage, chatScript } from "./http/chat-page.js";
 import { ollamaLanguage } from "./infrastructure/ollama.js";
 import { DEMO_END, DEMO_START } from "./application/world.js";
+import { previewBreakfastWorld } from "./application/breakfast-world.js";
+import { worldTime } from "./domain/time.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
 export { MilnaWorld };
@@ -44,6 +46,15 @@ app.use("/demo/*", bodyLimit({ maxSize: 28 * 1024 }));
 
 app.get("/demo/world", async (context) => {
   return context.json(await context.env.WORLDS.getByName(worldId).checkpoint(worldId));
+});
+
+app.get("/demo/world/physics", context => {
+  const requested = context.req.query("at");
+  const target = requested === undefined ? DEMO_START : /^\d+$/.test(requested) ? Number(requested) : NaN;
+  if (!Number.isSafeInteger(target) || target < DEMO_START || target > DEMO_END) {
+    return context.json({ code: "INVALID_DEMO_TIME" }, 400);
+  }
+  return context.json(previewBreakfastWorld(worldTime(target)));
 });
 
 app.post("/demo/advance", async (context) => {

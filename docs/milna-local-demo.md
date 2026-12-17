@@ -23,6 +23,17 @@ curl --json '{"text":"朝なに食べた？"}' http://localhost:8796/demo/ask
 
 サーバーを停止して同じコマンドで起動し直すと、朝食後の状態から続けられる。朝食前からもう一度試す場合は、起動コマンドの末尾に `--persist-to /tmp/rauna-milna-second-demo` を追加し、未使用の保存先を指定する。
 
+## 世界の変化を見る
+
+世界のプレビューは朝7時の seed から指定時刻まで天候・地面・身体の変化を計算する。次のコマンドは朝7時の状態と、7時2分に雨が降り始めたあとの7時30分の状態を表示する。
+
+```sh
+curl 'http://localhost:8796/demo/world/physics?at=25200'
+curl 'http://localhost:8796/demo/world/physics?at=27000'
+```
+
+`regionHistory` は地域の天候履歴、`local.environments.garden.wetness` は庭の湿り気、`local.components.body.milna` はミルナの身体の値。プレビューの計算はその場で終わる。保存済みのデモを進める操作は、上の `/demo/advance` を使う。
+
 ## テストする
 
 ```sh

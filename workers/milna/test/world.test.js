@@ -108,6 +108,26 @@ test("demo routes require explicit local configuration", async () => {
   const worker = runtime(false, false);
   try {
     assert.equal((await worker.dispatchFetch(host + "/demo/world")).status, 404);
+    assert.equal((await worker.dispatchFetch(host + "/demo/world/physics")).status, 404);
+  } finally {
+    await worker.dispose();
+  }
+});
+
+test("the local physics preview shows the seeded world without advancing the chat demo", async () => {
+  const worker = runtime(false);
+  try {
+    const initial = await (await worker.dispatchFetch(host + "/demo/world")).json();
+    const response = await worker.dispatchFetch(host + "/demo/world/physics?at=27000");
+    assert.equal(response.status, 200);
+    const preview = await response.json();
+    assert.equal(preview.at, 27000);
+    assert.equal(preview.region.weather, "rain");
+    assert.equal(preview.region.occurredAt, 25320);
+    assert.equal(preview.rngState, 12345);
+    assert.equal(preview.local.components.nutrition.apple_001.servings, 1);
+    assert.deepEqual(await (await worker.dispatchFetch(host + "/demo/world")).json(), initial);
+    assert.equal((await worker.dispatchFetch(host + "/demo/world/physics?at=NaN")).status, 400);
   } finally {
     await worker.dispose();
   }
