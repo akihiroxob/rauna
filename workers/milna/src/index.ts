@@ -60,6 +60,17 @@ app.post("/demo/ask", async (context) => {
   return context.json(await context.env.WORLDS.getByName(worldId).answerDemo(worldId, question));
 });
 
+app.post("/demo/recall", async (context) => {
+  const body = await context.req.json<{ atSeconds?: unknown }>().catch(() => null);
+  const at = body?.atSeconds;
+  if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) {
+    return context.json({ code: "INVALID_RECALL_TIME" }, 400);
+  }
+  const result = await context.env.WORLDS.getByName(worldId).recallDemo(worldId, at);
+  if (!result) return context.json({ code: "RECALL_BEFORE_CHECKPOINT" }, 409);
+  return context.json(result);
+});
+
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: Bindings) {

@@ -46,3 +46,17 @@ curl --json '{"text":"今日は何してた？"}' http://localhost:8796/demo/ask
 curl 'http://localhost:8796/cdn-cgi/local/scheduled?format=json'
 curl --json '{}' http://localhost:8796/demo/catch-up
 ```
+
+## 好みと記憶を見る
+
+初回の朝食で甘いリンゴを食べると、`sweetPreference.score` が 0.60 から 0.65 になる。`count` は学習した回数、`mean` はその経験の評価の平均。同じ時刻まで何度進めても、朝食1回分だけが反映される。前回までのデモで食べ終えた保存には味の評価がないため、未使用の保存先で起動するとこの変化を試せる。
+
+下の例は、翌朝にリンゴを思い出せるかを調べ、その記憶が期限を迎えた時刻でもう一度調べる。`atSeconds` は記憶を探す時刻で、世界の進み具合には影響しない。
+
+```sh
+curl --json '{"targetSeconds":25680}' http://localhost:8796/demo/advance
+curl --json '{"atSeconds":112080}' http://localhost:8796/demo/recall
+curl --json '{"atSeconds":630480}' http://localhost:8796/demo/recall
+```
+
+リンゴの記憶は食べてから7日で想起の対象から外れる。今日の食事を答える行動記録と、その経験で変わった好みは保持する。

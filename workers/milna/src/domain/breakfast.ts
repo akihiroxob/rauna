@@ -11,12 +11,14 @@ export type Operation = "move" | "observe" | "grasp" | "consume";
 export interface Activity {
   occurredAt: WorldTime;
   kind: Operation;
+  tasteReward?: number;
 }
 
 export interface BreakfastRules {
   start: WorldTime;
   secondsPerOperation: number;
   appleEnergy: number;
+  appleTasteReward: number;
 }
 
 export const initialBreakfast: Readonly<BreakfastState> = {
@@ -68,7 +70,9 @@ export function advanceBreakfast(
     // A saved checkpoint already includes any operation completed at its boundary.
     if (occurredAt <= from) continue;
     apply(state, operation, rules.appleEnergy);
-    activities.push({ occurredAt, kind: operation });
+    activities.push(operation === "consume"
+      ? { occurredAt, kind: operation, tasteReward: rules.appleTasteReward }
+      : { occurredAt, kind: operation });
   }
   return { state, activities };
 }

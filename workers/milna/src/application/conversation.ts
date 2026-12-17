@@ -1,4 +1,5 @@
 import type { Activity } from "../domain/breakfast.js";
+import type { MealMemory } from "../domain/experience.js";
 import type { RoutineActivity } from "../domain/routine.js";
 
 export interface Fact extends Activity {
@@ -33,4 +34,12 @@ export function answerDemoQuestion(
     return { text: "今朝はまだ朝ごはんを食べていないよ。", usedFactIds: [] };
   }
   return { text: "朝はリンゴを食べたよ。", usedFactIds: [breakfast.id] };
+}
+
+export function answerMemoryQuestion(memory: MealMemory | undefined) {
+  if (!memory) return { text: "覚えている朝ごはんの話はないよ。", usedFactIds: [] };
+  const memories: Record<MealMemory["kind"], string> = {
+    "sweet-apple": "甘いリンゴを食べた朝を覚えてるよ。",
+  };
+  return { text: memories[memory.kind], usedFactIds: [memory.id] };
 }

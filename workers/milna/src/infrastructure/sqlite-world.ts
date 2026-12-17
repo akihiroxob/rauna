@@ -3,6 +3,7 @@ import {
   advanceBreakfast, initialBreakfast, type BreakfastRules, type BreakfastState,
 } from "../domain/breakfast.js";
 import { advanceRoutine, type RoutineActivity, type RoutineState } from "../domain/routine.js";
+import { initialSweetPreference, learnPreference, rememberApple, type MealMemory } from "../domain/experience.js";
 import type { Fact } from "../application/conversation.js";
 import { realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 
@@ -36,7 +37,7 @@ export class SqliteWorld implements WorldStorage {
         )`);
         sql.exec("INSERT INTO schema_version VALUES (1)");
       }
-      if (versions.length > 1 || version < 0 || version > 3) {
+      if (versions.length > 1 || version < 0 || version > 4) {
         throw new Error("Unsupported world schema");
       }
       if (version < 2) {
@@ -83,6 +84,30 @@ export class SqliteWorld implements WorldStorage {
         sql.exec("INSERT INTO agent_activities SELECT id, occurred_at, kind, commit_id FROM breakfast_activities_v2");
         sql.exec("DROP TABLE breakfast_activities_v2");
         sql.exec("UPDATE schema_version SET version = 3");
+      }
+      if (version < 4) {
+        sql.exec(`CREATE TABLE learned_experiences (
+          activity_id INTEGER PRIMARY KEY REFERENCES agent_activities(id),
+          feature TEXT NOT NULL CHECK (feature = 'taste:sweet'),
+          reward REAL NOT NULL CHECK (reward BETWEEN -1 AND 1)
+        )`);
+        sql.exec(`CREATE TABLE agent_preferences (
+          feature TEXT PRIMARY KEY,
+          score REAL NOT NULL CHECK (score BETWEEN -1 AND 1),
+          count INTEGER NOT NULL CHECK (count >= 0),
+          mean REAL NOT NULL CHECK (mean BETWEEN -1 AND 1)
+        )`);
+        sql.exec(
+          "INSERT INTO agent_preferences VALUES ('taste:sweet', ?, ?, ?)",
+          initialSweetPreference.score, initialSweetPreference.count, initialSweetPreference.mean,
+        );
+        sql.exec(`CREATE TABLE memories (
+          id INTEGER PRIMARY KEY,
+          kind TEXT NOT NULL CHECK (kind = 'sweet-apple'),
+          occurred_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL CHECK (expires_at > occurred_at)
+        )`);
+        sql.exec("UPDATE schema_version SET version = 4");
       }
     });
   }
@@ -134,7 +159,9 @@ export class SqliteWorld implements WorldStorage {
       const routine = {
         occupied, until: until_time === null ? null : worldTime(until_time), wetness, weather, fatigue,
       };
-      if (target <= checkpoint.simulatedTo) return { ...checkpoint, state: current, routine };
+      if (target <= checkpoint.simulatedTo) {
+        return { ...checkpoint, state: current, routine, sweetPreference: this.sweetPreference() };
+      }
 
       const { state, activities } = advanceBreakfast(current, checkpoint.simulatedTo, target, rules);
       const day = advanceRoutine(routine, checkpoint.simulatedTo, target);
@@ -149,11 +176,52 @@ export class SqliteWorld implements WorldStorage {
         sql.exec("INSERT INTO world_region_states VALUES (?, ?)", change.occurredAt, change.weather);
       }
       for (const event of [...activities, ...day.activities]) {
-        sql.exec("INSERT INTO agent_activities (occurred_at, kind, commit_id) VALUES (?, ?, ?)",
-          event.occurredAt, event.kind, commitId);
+        const { id } = sql.exec<{ id: number }>(
+          "INSERT INTO agent_activities (occurred_at, kind, commit_id) VALUES (?, ?, ?) RETURNING id",
+          event.occurredAt, event.kind, commitId,
+        ).one();
+        if ("tasteReward" in event && event.tasteReward !== undefined) {
+          this.learnAppleTaste(id, event.occurredAt, event.tasteReward);
+        }
       }
-      return { ...checkpoint, commitId, committedAt: now, simulatedTo: target, state, routine: day.state };
+      return {
+        ...checkpoint, commitId, committedAt: now, simulatedTo: target, state,
+        routine: day.state, sweetPreference: this.sweetPreference(),
+      };
     });
+  }
+
+  sweetPreference() {
+    return this.storage.sql.exec<{ score: number; count: number; mean: number }>(
+      "SELECT score, count, mean FROM agent_preferences WHERE feature = 'taste:sweet'",
+    ).one();
+  }
+
+  // Called inside advance's transaction, together with the corresponding activity.
+  private learnAppleTaste(activityId: number, at: WorldTime, reward: number) {
+    const sql = this.storage.sql;
+    const next = learnPreference(this.sweetPreference(), reward);
+    const applied = sql.exec(
+      "INSERT INTO learned_experiences VALUES (?, 'taste:sweet', ?) ON CONFLICT(activity_id) DO NOTHING",
+      activityId, reward,
+    );
+    if (applied.rowsWritten === 0) return;
+    sql.exec("UPDATE agent_preferences SET score = ?, count = ?, mean = ? WHERE feature = 'taste:sweet'",
+      next.score, next.count, next.mean);
+    const memory = rememberApple(activityId, at);
+    sql.exec("INSERT INTO memories VALUES (?, ?, ?, ?)", memory.id, memory.kind, memory.occurredAt, memory.expiresAt);
+  }
+
+  recallApple(at: WorldTime): MealMemory | undefined {
+    const row = this.storage.sql.exec<{
+      id: number; kind: MealMemory["kind"]; occurred_at: number; expires_at: number;
+    }>(
+      "SELECT id, kind, occurred_at, expires_at FROM memories WHERE occurred_at <= ? AND expires_at > ? ORDER BY occurred_at DESC LIMIT 1",
+      at, at,
+    ).toArray()[0];
+    return row && {
+      id: row.id, kind: row.kind, occurredAt: worldTime(row.occurred_at), expiresAt: worldTime(row.expires_at),
+    };
   }
 
   completedBreakfast(): Fact | undefined {

@@ -178,3 +178,34 @@ test("restarting during school preserves its end time and records attendance onc
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("apple taste changes preference once and the memory expires seven days after eating", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rauna-memory-"));
+  const breakfast = 25_680;
+  const expiry = breakfast + 7 * 86_400;
+  const empty = { text: "覚えている朝ごはんの話はないよ。", usedFactIds: [] };
+  let worker = runtime(dir);
+  try {
+    assert.deepEqual(await post(worker, "recall", { atSeconds: expiry - 1 }), empty);
+    const before = await post(worker, "advance", { targetSeconds: breakfast - 1 });
+    assert.deepEqual(before.sweetPreference, { score: 0.6, count: 0, mean: 0 });
+    const results = await Promise.all(Array.from({ length: 3 }, () =>
+      post(worker, "advance", { targetSeconds: breakfast })));
+    for (const result of results) {
+      assert.deepEqual(result, results[0]);
+      assert.deepEqual(result.sweetPreference, { score: 0.65, count: 1, mean: 0.85 });
+    }
+    await worker.dispose();
+    worker = runtime(dir);
+
+    const memory = await post(worker, "recall", { atSeconds: breakfast + 86_400 });
+    assert.deepEqual(memory, { text: "甘いリンゴを食べた朝を覚えてるよ。", usedFactIds: [4] });
+    assert.deepEqual(await post(worker, "recall", { atSeconds: expiry - 1 }), memory);
+    assert.deepEqual(await post(worker, "recall", { atSeconds: expiry }), empty);
+    assert.deepEqual(await post(worker, "advance", { targetSeconds: breakfast }), results[0]);
+    assert.deepEqual((await post(worker, "ask", { text: "朝なに食べた？" })).usedFactIds, [4]);
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
