@@ -236,7 +236,7 @@ export class SqliteWorld implements WorldStorage {
     }));
   }
 
-  chatActivities(from: number, through: number, kind: ChatActivity | undefined, limit: number): ChatFact[] {
+  chatActivities(from: number, through: number, limit: number): ChatFact[] {
     const descriptions: Record<ChatActivity, string> = {
       consume: "朝ごはんにリンゴを食べた",
       school: "学校へ行った",
@@ -249,12 +249,14 @@ export class SqliteWorld implements WorldStorage {
       `SELECT a.id, a.occurred_at, a.kind, e.reward FROM agent_activities AS a
        LEFT JOIN learned_experiences AS e ON e.activity_id = a.id
        WHERE a.occurred_at BETWEEN ? AND ? AND a.kind IN ('consume', 'school', 'rest', 'sleep')
-         AND (? IS NULL OR a.kind = ?)
-       ORDER BY a.occurred_at, a.id LIMIT ?`,
-      from, through, kind ?? null, kind ?? null, limit,
-    ).toArray().map(row => ({
-      id: row.id, source: "activity", kind: row.kind, at: worldTime(row.occurred_at), text: descriptions[row.kind],
-      ...(row.reward === null ? {} : { tasteReward: row.reward }),
+       ORDER BY a.occurred_at DESC, a.id DESC LIMIT ?`,
+      from, through, limit,
+    ).toArray().reverse().map(row => ({
+      id: row.id, source: "activity", kind: row.kind, at: worldTime(row.occurred_at),
+      text: descriptions[row.kind] + (
+        row.reward === null || row.reward === 0 ? "" : row.reward > 0
+          ? "。本人はおいしいと感じた" : "。本人の口には合わなかった"
+      ),
     }));
   }
 

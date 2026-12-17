@@ -243,18 +243,17 @@ function understandMeal(prompt, period = "today") {
   });
 }
 
-test("the Ollama chat uses recent records and older unexpired memories, without inventing days", async () => {
+test("only older memories are searched by Ollama, with their dates and expiry enforced", async () => {
   const prompts = [];
+  const searches = [];
   const worker = runtime(false, true, async request => {
     assert.equal(request.url, "http://127.0.0.1:11434/api/chat");
     const body = await request.json();
     assert.equal(body.model, "test-model");
     const prompt = JSON.parse(body.messages.at(-1).content);
     if (body.format.properties.acts) {
-      const period = prompt.question.startsWith("一昨日") ? "dayBeforeYesterday"
-        : prompt.question.startsWith("昨日") ? "yesterday"
-        : prompt.question.startsWith("前に") ? "any" : "today";
-      return understandMeal(prompt, period);
+      searches.push(prompt.question);
+      return understandMeal(prompt, prompt.question.startsWith("一昨日") ? "dayBeforeYesterday" : "any");
     }
     prompts.push(prompt);
     const fact = prompt.facts[0];
@@ -272,19 +271,29 @@ test("the Ollama chat uses recent records and older unexpired memories, without 
     assert.equal(prompts[0].status, null);
     assert.equal(prompts[0].facts[0].source, "activity");
     assert.equal(prompts[0].facts[0].time, "07:08");
+    assert.equal(prompts[0].facts[0].relativeDay, "昨日");
+    assert.equal(searches.length, 0);
+
+    await post(worker, "chat", { text: "昨日の朝ごはん覚えてる？", daysLater: 1 });
+    assert.equal(searches.length, 0);
 
     const older = await post(worker, "chat", { text: "一昨日何食べた？", daysLater: 2 });
     assert.equal(older.source, "ollama");
-    assert.equal(prompts[1].facts[0].source, "memory");
+    assert.equal(prompts[2].facts[0].source, "memory");
+    assert.equal(prompts[2].memorySearch, "found");
+    assert.equal(searches.length, 1);
     assert.deepEqual(await post(worker, "chat", { text: "前に食べたもの覚えてる？", daysLater: 8 }), {
       text: "え、忘れちゃった！", usedFactIds: [], source: "record",
     });
-    assert.equal(prompts.length, 2);
+    assert.equal(prompts.length, 3);
     assert.equal((await (await worker.dispatchFetch(host + "/demo/world")).json()).simulatedTo, 25_680);
 
     await post(worker, "chat", { text: "今朝のメニューは？" });
-    assert.equal(prompts[2].status.occupied, "home");
-    assert.equal(prompts[2].status.sweetPreference, 0.65);
+    assert.equal(prompts[3].status.occupied, "home");
+    assert.equal(prompts[3].status.sweetPreference, 0.65);
+    assert.equal(prompts[3].status.breakfastToday, "食べた");
+    assert.equal(prompts[3].profile.favoriteFood, "木の実の焼き菓子");
+    assert.deepEqual(searches, ["一昨日何食べた？", "前に食べたもの覚えてる？"]);
   } finally {
     await worker.dispose();
   }
@@ -293,13 +302,13 @@ test("the Ollama chat uses recent records and older unexpired memories, without 
 test("an Ollama reply with unknown fact IDs falls back to the stored fact", async () => {
   const worker = runtime(false, true, async request => {
     const body = await request.json();
-    if (body.format.properties.acts) return understandMeal(JSON.parse(body.messages.at(-1).content));
+    assert.equal(body.format.properties.acts, undefined);
     return modelResponse({ text: "アイスを食べたよ。", usedFactIds: [99] });
   });
   try {
     await post(worker, "advance", { targetSeconds: 25_680 });
-    assert.deepEqual(await post(worker, "chat", { text: "今朝のメニューは？" }), {
-      text: "朝ごはんにリンゴを食べたよ。", usedFactIds: [4], source: "fallback",
+    assert.deepEqual(await post(worker, "chat", { text: "朝なに食べた？" }), {
+      text: "朝はリンゴを食べたよ。", usedFactIds: [4], source: "fallback",
     });
   } finally {
     await worker.dispose();
@@ -312,10 +321,12 @@ test("a restart before midnight keeps yesterday's breakfast separate from the ne
   const ai = async request => {
     const body = await request.json();
     const prompt = JSON.parse(body.messages.at(-1).content);
-    if (body.format.properties.acts) {
-      return understandMeal(prompt, prompt.question.startsWith("昨日") ? "yesterday" : "today");
-    }
+    assert.equal(body.format.properties.acts, undefined);
     chatRequests.push(prompt);
+    if (prompt.question.startsWith("今朝")) {
+      assert.equal(prompt.status.breakfastToday, "まだ食べていない");
+      return modelResponse({ text: "今朝はまだ朝ごはんを食べていないよ。", usedFactIds: [] });
+    }
     return Response.json({ message: {
       content: JSON.stringify({ text: "リンゴを食べたよ。", usedFactIds: [prompt.facts[0].id] }),
     } });
@@ -333,7 +344,7 @@ test("a restart before midnight keeps yesterday's breakfast separate from the ne
     const morning = await post(worker, "advance", { targetSeconds: 86_400 + 25_200 });
     assert.equal(morning.routine.occupied, "home");
     assert.deepEqual(await post(worker, "chat", { text: "今朝のメニューは？" }), {
-      text: "今朝はまだ朝ごはんを食べていないよ。", usedFactIds: [], source: "record",
+      text: "今朝はまだ朝ごはんを食べていないよ。", usedFactIds: [], source: "ollama",
     });
     assert.deepEqual((await post(worker, "chat", { text: "昨日何食べた？" })).usedFactIds, [4]);
     assert.equal(chatRequests[0].facts[0].day.day.day, 1);
@@ -371,7 +382,7 @@ test("a jump to day two agrees with advancing across the day boundary in steps",
   }
 });
 
-test("a follow-up uses the previous turn to retrieve the recorded taste", async () => {
+test("a follow-up uses the previous turn and recorded taste in one reply call", async () => {
   const recent = [
     { role: "user", text: "昨日何食べた？" },
     { role: "assistant", text: "昨日はリンゴを食べたよ。" },
@@ -381,13 +392,7 @@ test("a follow-up uses the previous turn to retrieve the recorded taste", async 
     const body = await request.json();
     const prompt = JSON.parse(body.messages.at(-1).content);
     calls.push(prompt);
-    if (body.format.properties.acts) {
-      return modelResponse({
-        acts: ["ask"], topics: ["リンゴの味"], claims: [],
-        questions: ["昨日食べたリンゴはおいしかった？"],
-        memoryQueries: [{ tags: ["meal"], period: "yesterday" }],
-      });
-    }
+    assert.equal(body.format.properties.acts, undefined);
     return modelResponse({ text: "うん、おいしかったよ。", usedFactIds: [4] });
   });
   try {
@@ -395,12 +400,12 @@ test("a follow-up uses the previous turn to retrieve the recorded taste", async 
     assert.deepEqual(await post(worker, "chat", { text: "おいしかった？", recent }), {
       text: "うん、おいしかったよ。", usedFactIds: [4], source: "ollama",
     });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].recent, recent);
-    assert.deepEqual(calls[1].recent, recent);
-    assert.deepEqual(calls[1].understoodQuestions, ["昨日食べたリンゴはおいしかった？"]);
-    assert.equal(calls[1].facts.length, 1);
-    assert.equal(calls[1].facts[0].tasteReward, 0.85);
+    assert.equal(calls[0].facts.length, 4);
+    assert.equal(calls[0].facts[0].relativeDay, "昨日");
+    assert.equal(calls[0].facts[0].text, "朝ごはんにリンゴを食べた。本人はおいしいと感じた");
+    assert.equal(calls[0].facts[0].tasteReward, undefined);
   } finally {
     await worker.dispose();
   }
@@ -417,7 +422,7 @@ test("invalid memory search conditions cannot reach the reply generator", async 
   });
   try {
     const response = await worker.dispatchFetch(host + "/demo/chat", {
-      method: "POST", body: JSON.stringify({ text: "昨日の朝ごはんは？" }),
+      method: "POST", body: JSON.stringify({ text: "一昨日の朝ごはんは？" }),
     });
     assert.equal(response.status, 503);
     assert.equal(calls, 1);

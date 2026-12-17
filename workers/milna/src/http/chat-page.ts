@@ -1,8 +1,7 @@
-type ChatMode = "ollama" | "workers-ai" | "scripted";
+type ChatMode = "ollama" | "scripted";
 
 const modeNames: Record<ChatMode, string> = {
   ollama: "Ollama で会話",
-  "workers-ai": "Workers AI で質問を分類",
   scripted: "定型文デモ",
 };
 

@@ -46,7 +46,7 @@ export class MilnaWorld extends DurableObject {
 
   chatContext(
     worldId: string, question: string, daysLater: number, expectedTime: number,
-    understanding: Understanding, recent: ConversationMessage[],
+    understanding: Understanding | null, recent: ConversationMessage[],
   ) {
     const checkpoint = this.checkpoint(worldId);
     if (checkpoint.simulatedTo !== expectedTime) return undefined;
@@ -59,7 +59,7 @@ export class MilnaWorld extends DurableObject {
       fatigue: routine.fatigue,
       sweetPreference: sweetPreference.score,
     }, {
-      activities: (from, through, kind, limit) => this.store.chatActivities(from, through, kind, limit),
+      activities: (from, through, limit) => this.store.chatActivities(from, through, limit),
       mealMemories: (time, from, through, limit) =>
         this.store.recallMeals(time, from, through, limit).map(memory => ({
           id: memory.id, at: memory.occurredAt, source: "memory",

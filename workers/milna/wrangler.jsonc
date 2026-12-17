@@ -20,17 +20,5 @@
         "MilnaWorld"
       ]
     }
-  ],
-  "env": {
-    "ai-preview": {
-      "name": "rauna-milna-ai-preview",
-      "workers_dev": false,
-      "preview_urls": false,
-      "ai": { "binding": "AI", "remote": true },
-      "vars": { "MILNA_AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
-      "durable_objects": {
-        "bindings": [{ "name": "WORLDS", "class_name": "MilnaWorld" }]
-      }
-    }
-  }
+  ]
 }
