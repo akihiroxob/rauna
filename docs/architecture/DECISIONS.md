@@ -32,9 +32,9 @@
 
 ## Worker の構成
 
-開発計画に載せた統合案では、既存の配備名 `rauna-line` を第一候補とし、既存の Webhook URL と端末 API を維持したままミルナのルート・DO・Cron を載せる。Hono のルートとモジュールで役割を分け、LINE の D1 と生活世界の SQLite-backed Durable Object は用途ごとに使う。 [LINE の設定](../../workers/line/wrangler.jsonc) · [Milna の設定](../../workers/milna/wrangler.jsonc)
+2026-12-17 に、本番の LINE とミルナを別 Worker として配備する方針を確定した。LINE は既存の Webhook・端末向けメッセージ API・D1 を持つ。ミルナは生活世界の DO・Cron と会話 API を持ち、音声認識と会話モデルのアダプターを置く。ミルナ内部はモジュラーモノリスのままとする。 [LINE の設定](../../workers/line/wrangler.jsonc) · [Milna の設定](../../workers/milna/wrangler.jsonc)
 
-統合前に、デバイス認証と世界の対応、既存の DO データの移行要否を確認する。受入では既存の LINE 送受信・同期・デバイス認証を通し、追加した会話のルートも検証する。
+端末がミルナに直接接続するか、既存の LINE Worker から会話ルートを転送するかは、P0-6a で端末認証と世界の対応と合わせて決める。受入では既存の LINE 送受信・同期・端末認証を確認し、ミルナを変更したあとも LINE の API が使えることを確かめる。 [開発計画](../development-plan.md#開発順序と完了条件)
 
 ### 1つに統合する案と、2つの配備を続ける案
 
@@ -47,7 +47,7 @@
 | 設定・検証 | Wrangler と入口が共通。LINE の回帰も同じ配備で扱う。 | 配備・環境設定・ログが2組になる。Service Binding を使う場合は Worker 間の契約と配備順も管理する。 |
 | 保存先と導入 | LINE の D1 とミルナの SQLite は分けたまま。既に本番用のミルナ DO データがある場合は、既存の名前空間を引き継ぐ手順が必要。 | 現在の責務と配備名を活かせる。ミルナの配備のために既存の Webhook URL や LINE の D1 を移す必要がない。 |
 
-現状では別 Worker を推す。ミルナには生活シミュレーション・音声認識・会話モデルの実装が残り、LINE の送受信と直接共有する処理は少ない。端末認証の共有範囲は照合結果に限る。端末がミルナへ直接つなぐ方法と、既存の LINE Worker から転送する方法は、接続先の設定と、LINE 側に依存させてよい範囲を確認して決める。開発計画を切り替えるのは配備方針を選んだあととする。 [Cloudflare Service Bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/) · [Durable Object の移管](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)
+ミルナには生活シミュレーション・音声認識・会話モデルの実装が残り、LINE の送受信と直接共有する処理は少ない。別配備にすると、この範囲を LINE の再配備から切り離せる。端末認証を既存 Worker に照会する場合は、照合に必要な情報と結果だけを渡す。 [Cloudflare Service Bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/) · [Durable Object の移管](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)
 
 ## 水分補給
 
