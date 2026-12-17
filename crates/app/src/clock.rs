@@ -358,19 +358,51 @@ mod tests {
     }
 
     #[test]
-    fn end_of_year_uses_the_japan_year_length() {
-        let date = |year, day| rauna_date(NaiveDate::from_ymd_opt(year, 12, day).unwrap());
-        assert_eq!(
-            date(2026, 26),
-            (2460, RaunaDay::Month { month: 12, day: 30 })
-        );
-        assert_eq!(date(2026, 27), (2460, RaunaDay::YearEnd(1)));
-        assert_eq!(
-            date(2028, 25),
-            (2462, RaunaDay::Month { month: 12, day: 30 })
-        );
-        assert_eq!(date(2028, 26), (2462, RaunaDay::ExtraDay));
-        assert_eq!(date(2028, 27), (2462, RaunaDay::YearEnd(1)));
-        assert_eq!(date(2028, 31), (2462, RaunaDay::YearEnd(5)));
+    fn calendar_matches_the_worker_fixtures() {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Fixture {
+            utc: String,
+            world_seconds: i64,
+            year: i32,
+            weekday: u32,
+            day: serde_json::Value,
+        }
+
+        let fixtures: Vec<Fixture> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/rauna-calendar.json"))
+                .unwrap();
+        assert!(!fixtures.is_empty());
+
+        let epoch = NaiveDate::from_ymd_opt(JAPAN_ANCHOR_YEAR, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let wifi = Wifi::default();
+        for fixture in fixtures {
+            let utc = DateTime::parse_from_rfc3339(&fixture.utc).unwrap();
+            let instant = UNIX_EPOCH + Duration::from_secs(utc.timestamp() as u64);
+            let japan = Face::new(Some(instant), &wifi).japan_time().unwrap();
+            let (year, day) = rauna_date(japan.date_naive());
+            let day = match day {
+                RaunaDay::Month { month, day } => {
+                    serde_json::json!({ "kind": "month", "month": month, "day": day })
+                }
+                RaunaDay::YearEnd(day) => serde_json::json!({ "kind": "year-end", "day": day }),
+                RaunaDay::ExtraDay => serde_json::json!({ "kind": "extra" }),
+            };
+            // The display drops seconds, but the simulation clock keeps them.
+            let world_seconds =
+                (japan.naive_local() - epoch).num_seconds() + i64::from(utc.second());
+            assert_eq!(world_seconds, fixture.world_seconds, "{}", fixture.utc);
+            assert_eq!(year, fixture.year, "{}", fixture.utc);
+            assert_eq!(
+                japan.weekday().number_from_monday(),
+                fixture.weekday,
+                "{}",
+                fixture.utc
+            );
+            assert_eq!(day, fixture.day, "{}", fixture.utc);
+        }
     }
 }

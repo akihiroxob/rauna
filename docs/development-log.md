@@ -535,3 +535,7 @@ Workers AI の Gemma 4 26B A4B と OpenAI API の GPT-6 Luna を候補にした�
 ### 2026-12-17　LINE とミルナの別配備を確定
 
 本番では LINE とミルナを別 Worker として配備する。開発計画の P0-6a を、ミルナへの接続経路と端末認証を確認する作業に更新した。 [開発順序と完了条件](development-plan.md#開発順序と完了条件)
+
+### 2026-12-18　Rust と TypeScript の暦テストを共通化
+
+UTC の時刻と期待する世界時刻・共暦の日付・曜日を、両方のテストが読む JSON にまとめた。平年の年渡り、閏年の余白の日、日本時間0時での年越しなど11件を確認した。Worker の暦の返り値に曜日を加えた。Mac 上で Rust の43件と Worker の20件が成功した。次は既存 SQLite を保持する Migration を作る。 [共通の検証データ](../tests/fixtures/rauna-calendar.json) · [開発計画](development-plan.md#開発順序と完了条件)

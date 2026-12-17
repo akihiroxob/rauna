@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,16 +24,14 @@ function runtime(persist, enabled = true, outboundService) {
   }));
 }
 
-test("calendar preserves the firmware year boundary and extra day", () => {
+test("calendar matches the firmware fixtures around day and year boundaries", async () => {
+  const fixtures = JSON.parse(await readFile(new URL("../../../tests/fixtures/rauna-calendar.json", import.meta.url), "utf8"));
+  assert.ok(fixtures.length > 0);
   const epoch = realTime(WORLD_EPOCH_MS);
-  for (const [instant, expected] of [
-    ["2025-12-31T15:00:00Z", { year: 2460, day: { kind: "month", month: 1, day: 1 } }],
-    ["2026-12-31T14:59:59Z", { year: 2460, day: { kind: "year-end", day: 5 } }],
-    ["2026-12-31T15:00:00Z", { year: 2461, day: { kind: "month", month: 1, day: 1 } }],
-    ["2028-12-25T15:00:00Z", { year: 2462, day: { kind: "extra" } }],
-    ["2028-12-26T15:00:00Z", { year: 2462, day: { kind: "year-end", day: 1 } }],
-  ]) {
-    assert.deepEqual(raunaDate(toWorldTime(realTime(Date.parse(instant)), epoch)), expected);
+  for (const { utc, worldSeconds, ...expected } of fixtures) {
+    const actualWorldSeconds = toWorldTime(realTime(Date.parse(utc)), epoch);
+    assert.equal(actualWorldSeconds, worldSeconds, utc);
+    assert.deepEqual(raunaDate(actualWorldSeconds), expected, utc);
   }
 });
 

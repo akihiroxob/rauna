@@ -34,20 +34,23 @@ export type CalendarDay =
   | { kind: "extra" }
   | { kind: "year-end"; day: number };
 
-export function raunaDate(time: WorldTime): { year: number; day: CalendarDay } {
+export function raunaDate(time: WorldTime): { year: number; day: CalendarDay; weekday: number } {
   const date = new Date(Date.UTC(EPOCH_YEAR, 0, 1) + time * 1000);
   const year = date.getUTCFullYear();
   if (!Number.isFinite(year)) throw new RangeError("Date outside calendar range");
   const yearStart = Date.UTC(year, 0, 1);
   const ordinal = Math.floor((date.getTime() - yearStart) / 1000 / daySeconds);
   const raunaYear = RAUNA_EPOCH_YEAR + year - EPOCH_YEAR;
+  // The date above represents the JST calendar day as UTC. Use Monday=1, Sunday=7.
+  const weekday = date.getUTCDay() || 7;
   if (ordinal < 360) {
     return {
       year: raunaYear,
       day: { kind: "month", month: Math.floor(ordinal / 30) + 1, day: ordinal % 30 + 1 },
+      weekday,
     };
   }
   const leap = (Date.UTC(year + 1, 0, 1) - yearStart) / 1000 / daySeconds === 366;
-  if (leap && ordinal === 360) return { year: raunaYear, day: { kind: "extra" } };
-  return { year: raunaYear, day: { kind: "year-end", day: ordinal - 359 - Number(leap) } };
+  if (leap && ordinal === 360) return { year: raunaYear, day: { kind: "extra" }, weekday };
+  return { year: raunaYear, day: { kind: "year-end", day: ordinal - 359 - Number(leap) }, weekday };
 }
