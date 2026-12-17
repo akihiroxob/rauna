@@ -31,10 +31,11 @@ export class MilnaWorld extends DurableObject {
 
   completeChatTestimony(
     worldId: string, conversationId: string, requestId: string, token: string,
-    request: ConversationMemoryIntent, daysLater: number, retentionDays: number,
+    request: ConversationMemoryIntent, daysLater: number, retentionDays: number, conversationReply?: ChatReply,
   ) {
     const at = this.checkpoint(worldId).simulatedTo;
-    return this.chat.completeTestimony(conversationId, requestId, token, request, clock(), at, daysLater, retentionDays);
+    return this.chat.completeTestimony(conversationId, requestId, token, request, clock(), at, daysLater,
+      retentionDays, conversationReply);
   }
 
   releaseChat(conversationId: string, requestId: string, token: string) {

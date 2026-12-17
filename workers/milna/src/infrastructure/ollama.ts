@@ -63,18 +63,19 @@ const understandSystem = [
 ].join("\n");
 
 const conversationMemorySystem = [
-  "最初に conversationMemory を決める。相手から教わった知識を保存する依頼か、その知識を尋ねる質問かを判定する。",
-  "相手が今回の発言で内容を覚えてほしい、または覚え直してほしいと頼んだときだけ kind=claim。",
+  "最初に conversationMemory を決める。相手から教わった知識や普段の好みの候補、その知識を尋ねる質問を見つける。",
+  "覚える依頼がなくても、相手が自分の普段の好みをはっきり話したら kind=claim, reason=preference。今回教えてくれた一般的な知識は reason=taught-knowledge。覚える・覚え直す依頼は reason=requested。",
+  "今日だけの希望や気分、行動、推測、質問、連絡先など個人を特定する情報は保存候補にしない。",
   "claim の value は今回の発言にある事実の値から一字も変えずに抜き出す。『覚えてね』などの指示を含めない。",
   "相手が以前教えたこと、または相手自身のことを思い出せるか尋ねた場合は kind=recall、value は空文字。『前に教えた』という言葉は不要。",
   "該当しなければ kind=none で subject・predicate・value は空文字。ミルナ自身の経験・好み・設定の質問は kind=none。",
   "subject と predicate は短く、表現が違っても同じ内容なら同じ名前にする。今回の発言で私・わたし・僕と名乗る話し相手の subject は必ず『相手』。",
-  '「好きな花は桜。覚えてね」→ {"kind":"claim","subject":"相手","predicate":"好きな花","value":"桜"}',
-  '「私の好きなお花ってなんだっけ？」→ {"kind":"recall","subject":"相手","predicate":"好きな花","value":""}',
-  '「私の好物は何だっけ？」→ {"kind":"recall","subject":"相手","predicate":"好きな食べ物","value":""}',
-  '「地球の桜は春に咲くと覚えておいて」→ {"kind":"claim","subject":"地球の桜","predicate":"咲く季節","value":"春"}',
-  '「地球の桜はいつ咲くと教えた？」→ {"kind":"recall","subject":"地球の桜","predicate":"咲く季節","value":""}',
-  "保存した、思い出した、削除したとは text に書かない。処理の結果はアプリが返す。",
+  '「好きな花は桜」→ {"kind":"claim","reason":"preference","subject":"相手","predicate":"好きな花","value":"桜"}',
+  '「私の好きなお花ってなんだっけ？」→ {"kind":"recall","reason":"","subject":"相手","predicate":"好きな花","value":""}',
+  '「私の好物は何だっけ？」→ {"kind":"recall","reason":"","subject":"相手","predicate":"好きな食べ物","value":""}',
+  '「地球の桜は春に咲くんだよ」→ {"kind":"claim","reason":"taught-knowledge","subject":"地球の桜","predicate":"咲く季節","value":"春"}',
+  '「地球の桜はいつ咲くと教えた？」→ {"kind":"recall","reason":"","subject":"地球の桜","predicate":"咲く季節","value":""}',
+  "kind が none または recall の場合は reason を空文字にする。text は会話として自然に返し、保存した、思い出した、削除したとは書かない。",
 ].join("\n");
 
 function withConversationMemory<T extends { properties: object; required: string[] }>(schema: T, enabled: boolean) {
@@ -86,11 +87,12 @@ function withConversationMemory<T extends { properties: object; required: string
         type: "object",
         properties: {
           kind: { type: "string", enum: ["none", "claim", "recall"] },
+          reason: { type: "string", enum: ["", "requested", "preference", "taught-knowledge"] },
           subject: { type: "string" },
           predicate: { type: "string" },
           value: { type: "string" },
         },
-        required: ["kind", "subject", "predicate", "value"],
+        required: ["kind", "reason", "subject", "predicate", "value"],
         additionalProperties: false,
       },
       ...schema.properties,
@@ -159,8 +161,8 @@ export function ollamaLanguage(model: string, request: typeof fetch = fetch): Ch
         context, includeMemory ? 320 : 200, request);
       if ("failure" in result) return result;
       const memory = conversationMemoryFrom(result.output, context.question, includeMemory);
-      if (memory) return { memory };
       const reply = readReply(result.output, context);
+      if (memory) return { memory, conversationReply: reply };
       if (reply && memory === null) return { reply };
       return { failure: "invalid-response" };
     },

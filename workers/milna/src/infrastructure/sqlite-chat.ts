@@ -115,7 +115,7 @@ export class SqliteChat {
 
   completeTestimony(
     conversationId: string, requestId: string, token: string, request: ConversationMemoryIntent,
-    now: number, at: WorldTime, daysLater: number, retentionDays: number,
+    now: number, at: WorldTime, daysLater: number, retentionDays: number, conversationReply?: ChatReply,
   ) {
     return this.storage.transactionSync(() => {
       const { sql } = this.storage;
@@ -131,11 +131,12 @@ export class SqliteChat {
         return this.complete(conversationId, requestId, token, reply, now, true) ? reply : null;
       }
 
-      const reply: ChatReply = {
-        text: daysLater === 0 ? "教えてくれてありがとう。覚えておくね！" : "記憶を残すには「今日」を選んでね。",
-        usedFactIds: [],
-        source: "record",
-      };
+      const reply: ChatReply = request.requested
+        ? {
+          text: daysLater === 0 ? "教えてくれてありがとう。覚えておくね！" : "記憶を残すには「今日」を選んでね。",
+          usedFactIds: [], source: "record",
+        }
+        : conversationReply ?? { text: "そうなんだ。教えてくれてありがとう！", usedFactIds: [], source: "record" };
       // The reply and the memory commit together under the existing request lease.
       if (!this.complete(conversationId, requestId, token, reply, now, true)) return null;
       if (daysLater !== 0) return reply;

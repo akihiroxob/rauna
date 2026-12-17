@@ -534,10 +534,11 @@ test("conversation knowledge is grounded in the current message and expires inde
   const recall = "私の好きなお花、覚えてる？";
   const recallSeason = "地球の桜はいつ咲くって教えた？";
   const actions = new Map([
-    ["好きな花は桜。覚えてね", { kind: "claim", ...flower, value: "桜" }],
-    ["好きな花はミモザに訂正して", { kind: "claim", ...flower, value: "ミモザ" }],
-    ["地球の桜は春に咲くと覚えておいて", { kind: "claim", ...season, value: "春" }],
-    ["とくに何もないよ", { kind: "claim", ...flower, value: "発言にはないチューリップ" }],
+    ["好きな花は桜なんだ", { kind: "claim", reason: "preference", ...flower, value: "桜" }],
+    ["好きな花はミモザに訂正して", { kind: "claim", reason: "requested", ...flower, value: "ミモザ" }],
+    ["地球の桜は春に咲くんだよ", { kind: "claim", reason: "taught-knowledge", ...season, value: "春" }],
+    ["とくに何もないよ", { kind: "claim", reason: "preference", ...flower, value: "発言にはないチューリップ" }],
+    ["今はチューリップが見たいな", { kind: "claim", reason: "temporary", ...flower, value: "チューリップ" }],
     [recall, { kind: "recall", ...flower, value: "" }],
     [recallSeason, { kind: "recall", ...season, value: "" }],
   ]);
@@ -555,13 +556,12 @@ test("conversation knowledge is grounded in the current message and expires inde
     conversationId, requestId: crypto.randomUUID(), text, ...options,
   });
   try {
-    await send("好きな花はスミレ。");
+    await send("今日は花を眺めたい気分。");
     assert.match((await send(recall)).text, /思い出せない/);
-    const original = { text: "好きな花は桜。覚えてね", requestId: crypto.randomUUID() };
+    const original = { text: "好きな花は桜なんだ", requestId: crypto.randomUUID() };
     const acknowledgment = await send(original.text, original);
-    assert.equal(acknowledgment.source, "record");
-    assert.match(acknowledgment.text, /覚えておく/);
-    await send("地球の桜は春に咲くと覚えておいて");
+    assert.equal(acknowledgment.source, "ollama");
+    await send("地球の桜は春に咲くんだよ");
     await worker.dispose();
     worker = runtime(dir, true, ai);
     const recalled = await send(recall);
@@ -573,6 +573,10 @@ test("conversation knowledge is grounded in the current message and expires inde
     assert.equal((await worker.dispatchFetch(host + "/demo/chat", {
       method: "POST",
       body: JSON.stringify({ conversationId, requestId: crypto.randomUUID(), text: "とくに何もないよ" }),
+    })).status, 503);
+    assert.equal((await worker.dispatchFetch(host + "/demo/chat", {
+      method: "POST",
+      body: JSON.stringify({ conversationId, requestId: crypto.randomUUID(), text: "今はチューリップが見たいな" }),
     })).status, 503);
     assert.match((await send(recall)).text, /桜/);
     await send("好きな花はミモザに訂正して");

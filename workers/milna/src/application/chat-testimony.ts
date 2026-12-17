@@ -6,7 +6,7 @@ interface ClaimKey {
 }
 
 export type ConversationMemoryIntent = ClaimKey & (
-  | { kind: "claim"; value: string }
+  | { kind: "claim"; value: string; requested: boolean }
   | { kind: "recall" }
 );
 
@@ -28,9 +28,11 @@ export function readConversationMemory(value: unknown, question: string): Conver
   if (!subject || !predicate) return;
   if (value.kind === "recall") return { kind: "recall", subject, predicate };
   if (value.kind !== "claim" || !("value" in value) || typeof value.value !== "string") return;
+  if (!("reason" in value) ||
+      (value.reason !== "requested" && value.reason !== "preference" && value.reason !== "taught-knowledge")) return;
   const quote = value.value.trim();
   if (quote && quote.length <= 160 && question.includes(quote)) {
-    return { kind: "claim", subject, predicate, value: quote };
+    return { kind: "claim", subject, predicate, value: quote, requested: value.reason === "requested" };
   }
 }
 

@@ -1,6 +1,6 @@
 import { isPreviewDay, isSessionId, type ChatReply } from "./application/chat-session.js";
-import { defaultTestimonyRetentionDays, type ConversationMemoryIntent } from "./application/chat-testimony.js";
-import type { ChatLanguage, LanguageFailure } from "./application/chat-language.js";
+import { defaultTestimonyRetentionDays } from "./application/chat-testimony.js";
+import type { ChatLanguage, LanguageFailure, MemoryInterpretation } from "./application/chat-language.js";
 import type { ConversationMessage } from "./application/understanding.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
@@ -91,7 +91,7 @@ app.get("/demo/chat/history", async (context) => {
 app.post("/demo/ask", ask);
 app.post("/demo/chat", ask);
 
-type ChatResult = { reply: ChatReply } | { memory: ConversationMemoryIntent } | { status: 409 | 503; code: string };
+type ChatResult = { reply: ChatReply } | MemoryInterpretation | { status: 409 | 503; code: string };
 
 const languageErrorCode: Record<LanguageFailure["failure"], string> = {
   unavailable: "OLLAMA_UNAVAILABLE",
@@ -172,8 +172,9 @@ async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
       const configured = Number(context.env.DEMO_TESTIMONY_RETENTION_DAYS);
       const retentionDays = Number.isSafeInteger(configured) && configured > 0 && configured <= 365
         ? configured : defaultTestimonyRetentionDays;
+      const conversationReply = result.conversationReply && { ...result.conversationReply, source: "ollama" as const };
       const reply = await world.completeChatTestimony(worldId, conversationId, requestId, claim.token,
-        result.memory, daysLater, retentionDays);
+        result.memory, daysLater, retentionDays, conversationReply);
       if (!reply) return context.json({ code: "CHAT_CLAIM_EXPIRED" }, 409);
       saved = true;
       return context.json(reply);
