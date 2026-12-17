@@ -219,7 +219,7 @@ test("the local chat page reads the same facts as the terminal demo", async () =
   try {
     const page = await worker.dispatchFetch(host + "/demo/chat");
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /ミルナとの会話/);
+    assert.match(await page.text(), /定型文デモ/);
     const script = await worker.dispatchFetch(host + "/demo/chat.js");
     assert.match(script.headers.get("Content-Type"), /text\/javascript/);
     const sample = { text: "朝なに食べた？" };
@@ -263,6 +263,8 @@ test("the Ollama chat uses recent records and older unexpired memories, without 
     } });
   });
   try {
+    const page = await worker.dispatchFetch(host + "/demo/chat");
+    assert.match(await page.text(), /Ollama で会話/);
     await post(worker, "advance", { targetSeconds: 25_680 });
     const yesterday = await post(worker, "chat", { text: "昨日何食べた？", daysLater: 1 });
     assert.equal(yesterday.source, "ollama");

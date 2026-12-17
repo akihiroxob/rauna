@@ -67,7 +67,11 @@ app.post("/demo/catch-up", async (context) => {
   return context.json(await result);
 });
 
-app.get("/demo/chat", context => context.html(chatPage(Boolean(context.env.MILNA_OLLAMA_MODEL))));
+app.get("/demo/chat", context => {
+  const { AI, MILNA_AI_MODEL, MILNA_OLLAMA_MODEL } = context.env;
+  const mode = MILNA_OLLAMA_MODEL ? "ollama" : AI && MILNA_AI_MODEL ? "workers-ai" : "scripted";
+  return context.html(chatPage(mode));
+});
 app.get("/demo/chat.js", context => {
   context.header("Content-Type", "text/javascript; charset=utf-8");
   return context.body(chatScript);

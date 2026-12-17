@@ -1,9 +1,17 @@
-export const chatPage = (ollamaEnabled: boolean) => `<!doctype html>
+type ChatMode = "ollama" | "workers-ai" | "scripted";
+
+const modeNames: Record<ChatMode, string> = {
+  ollama: "Ollama で会話",
+  "workers-ai": "Workers AI で質問を分類",
+  scripted: "定型文デモ",
+};
+
+export const chatPage = (mode: ChatMode) => `<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ミルナとの会話</title>
+<title>ミルナとの会話 · ${modeNames[mode]}</title>
 <link rel="icon" href="data:,">
 <style>
 :root { color-scheme: dark; font: 16px/1.6 system-ui, sans-serif; background: #14182a; color: #fbf1dd; }
@@ -26,10 +34,11 @@ label { display: block; margin-bottom: .35rem; }
 <body>
 <main>
 <header><h1>ミルナとの会話</h1></header>
+<p>${modeNames[mode]}</p>
 <p id="world-clock" aria-live="polite"></p>
 <button type="button" id="advance">一日の終わりまで進める</button>
 <button type="button" id="morning">翌朝まで進める</button>
-${ollamaEnabled ? `<label for="recall-day">記憶を試す日</label>
+${mode === "ollama" ? `<label for="recall-day">記憶を試す日</label>
 <select id="recall-day">
 <option value="0">今日</option>
 <option value="1">翌日</option>
