@@ -1,5 +1,5 @@
 import type { ChatReply } from "../application/chat-session.js";
-import type { TestimonyRequest } from "../application/chat-testimony.js";
+import type { ConversationMemoryIntent } from "../application/chat-testimony.js";
 import { SqliteChat } from "./sqlite-chat.js";
 import type { ConversationMessage, Understanding } from "../application/understanding.js";
 import { buildChatContext, chatDates } from "../application/chat-context.js";
@@ -29,8 +29,12 @@ export class MilnaWorld extends DurableObject {
     return this.chat.complete(conversationId, requestId, token, reply, clock());
   }
 
-  completeChatTestimony(conversationId: string, requestId: string, token: string, request: TestimonyRequest) {
-    return this.chat.completeTestimony(conversationId, requestId, token, request, clock());
+  completeChatTestimony(
+    worldId: string, conversationId: string, requestId: string, token: string,
+    request: ConversationMemoryIntent, daysLater: number, retentionDays: number,
+  ) {
+    const at = this.checkpoint(worldId).simulatedTo;
+    return this.chat.completeTestimony(conversationId, requestId, token, request, clock(), at, daysLater, retentionDays);
   }
 
   releaseChat(conversationId: string, requestId: string, token: string) {

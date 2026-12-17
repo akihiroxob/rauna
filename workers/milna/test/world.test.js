@@ -524,49 +524,68 @@ test("saved dialogue supplies follow-up context after restart and replays each r
   }
 });
 
-test("an explicitly saved flower preference survives restart, supports correction and can be forgotten", async () => {
+test("conversation knowledge is grounded in the current message and expires independently", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rauna-chat-testimony-"));
   const conversationId = crypto.randomUUID();
   const prompts = [];
+  const flower = { subject: "相手", predicate: "好きな花" };
+  const season = { subject: "地球の桜", predicate: "咲く季節" };
+  const recall = "私の好きなお花、覚えてる？";
+  const recallSeason = "地球の桜はいつ咲くって教えた？";
+  const actions = new Map([
+    ["好きな花は桜。覚えてね", { kind: "claim", ...flower, value: "桜" }],
+    ["好きな花はミモザに訂正して", { kind: "claim", ...flower, value: "ミモザ" }],
+    ["地球の桜は春に咲くと覚えておいて", { kind: "claim", ...season, value: "春" }],
+    ["とくに何もないよ", { kind: "claim", ...flower, value: "発言にはないチューリップ" }],
+    [recall, { kind: "recall", ...flower, value: "" }],
+    [recallSeason, { kind: "recall", ...season, value: "" }],
+  ]);
   const ai = async request => {
     const body = await request.json();
-    prompts.push(JSON.parse(body.messages.at(-1).content));
-    return modelResponse({ text: "こんにちは！", usedFactIds: [] });
+    const prompt = JSON.parse(body.messages.at(-1).content);
+    prompts.push(prompt);
+    const conversationMemory = body.format.properties.conversationMemory ? actions.get(prompt.question) ?? null : null;
+    return modelResponse(body.format.properties.acts
+      ? { acts: ["ask"], topics: [], claims: [], questions: [prompt.question], memoryQueries: [], conversationMemory }
+      : { text: "こんにちは！", usedFactIds: [], conversationMemory });
   };
   let worker = runtime(dir, true, ai);
   const send = (text, options) => post(worker, "chat", {
     conversationId, requestId: crypto.randomUUID(), text, ...options,
   });
-  const recall = "わたしの好きな花、覚えてる？";
   try {
-    // An ordinary claim is dialogue, even when it names a supported preference.
     await send("好きな花はスミレ。");
     assert.match((await send(recall)).text, /思い出せない/);
     const original = { text: "好きな花は桜。覚えてね", requestId: crypto.randomUUID() };
     const acknowledgment = await send(original.text, original);
     assert.equal(acknowledgment.source, "record");
-    assert.match(acknowledgment.text, /桜/);
+    assert.match(acknowledgment.text, /覚えておく/);
+    await send("地球の桜は春に咲くと覚えておいて");
     await worker.dispose();
     worker = runtime(dir, true, ai);
-    assert.deepEqual(await send(recall), {
-      text: "「桜」が好きって教えてくれたよ。",
-      usedFactIds: ["testimony:favorite-flower"],
-      source: "record",
-    });
+    const recalled = await send(recall);
+    assert.match(recalled.text, /「桜」って教えてくれた/);
+    assert.match(recalled.usedFactIds[0], /^testimony:/);
     assert.match((await send(recall, { conversationId: crypto.randomUUID() })).text, /思い出せない/);
-
-    assert.match((await send("好きな花はスイレン。覚えてね", { daysLater: 2 })).text, /今日/);
-    assert.match((await post(worker, "chat", { text: "好きな花はチューリップ。覚えてね" })).text, /会話画面/);
+    assert.match((await send("好きな花はミモザに訂正して", { daysLater: 2 })).text, /今日/);
+    assert.equal((await post(worker, "chat", { text: original.text })).source, "ollama");
+    assert.equal((await worker.dispatchFetch(host + "/demo/chat", {
+      method: "POST",
+      body: JSON.stringify({ conversationId, requestId: crypto.randomUUID(), text: "とくに何もないよ" }),
+    })).status, 503);
     assert.match((await send(recall)).text, /桜/);
-    await send("好きな花はミモザ。覚えてね");
+    await send("好きな花はミモザに訂正して");
     assert.deepEqual(await send(original.text, original), acknowledgment);
+    assert.match((await send(recall, { daysLater: 2 })).text, /ミモザ/);
+    assert.match((await send(recallSeason)).text, /「春」/);
+    assert.equal((await send("好きな花のことは忘れて")).source, "ollama");
     assert.match((await send(recall)).text, /ミモザ/);
-    assert.match((await send("好きな花のことは忘れて")).text, /消したよ/);
-    assert.match((await send(recall)).text, /思い出せない/);
+    assert.match((await send(recall, { daysLater: 8 })).text, /思い出せない/);
+    assert.match((await send(recallSeason, { daysLater: 8 })).text, /思い出せない/);
+    assert.match((await send(recall)).text, /ミモザ/);
 
     await send("こんにちは");
-    assert.equal(prompts.length, 2);
-    assert.doesNotMatch(JSON.stringify(prompts[1].recent), /桜|ミモザ/);
+    assert.doesNotMatch(JSON.stringify(prompts.at(-1).recent), /桜|ミモザ/);
   } finally {
     await worker.dispose();
     await rm(dir, { recursive: true, force: true });

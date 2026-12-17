@@ -1,5 +1,6 @@
 import { isPreviewDay, isSessionId, type ChatReply } from "./application/chat-session.js";
-import { readTestimonyRequest } from "./application/chat-testimony.js";
+import { defaultTestimonyRetentionDays, type ConversationMemoryIntent } from "./application/chat-testimony.js";
+import type { ChatLanguage } from "./application/chat-language.js";
 import type { ConversationMessage } from "./application/understanding.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
@@ -7,7 +8,7 @@ import { knownQuestion } from "./application/language.js";
 import { requestsOlderMemory } from "./application/chat-context.js";
 import { readRecent } from "./application/understanding.js";
 import { chatPage, chatScript } from "./http/chat-page.js";
-import { replyWithOllama, understandWithOllama } from "./infrastructure/ollama.js";
+import { ollamaLanguage } from "./infrastructure/ollama.js";
 import { DEMO_END, DEMO_START } from "./application/world.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
@@ -18,6 +19,7 @@ type Bindings = {
   LOCAL_DEMO?: string;
   DEMO_REAL_START_MS?: string;
   MILNA_OLLAMA_MODEL?: string;
+  DEMO_TESTIMONY_RETENTION_DAYS?: string;
 };
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -89,31 +91,30 @@ app.get("/demo/chat/history", async (context) => {
 app.post("/demo/ask", ask);
 app.post("/demo/chat", ask);
 
-type ChatResult = { reply: ChatReply } | { status: 409 | 503; code: string };
-const testimonyRequiresSession: ChatReply = {
-  text: "会話画面で「今日」を選ぶと、好きな花を覚えたり思い出したりできるよ。",
-  usedFactIds: [],
-  source: "record",
-};
+type ChatResult = { reply: ChatReply } | { memory: ConversationMemoryIntent } | { status: 409 | 503; code: string };
 
 async function generateChat(
-  world: DurableObjectStub<MilnaWorld>, model: string, question: string,
-  daysLater: number, recent: ConversationMessage[],
+  world: DurableObjectStub<MilnaWorld>, language: ChatLanguage, question: string,
+  daysLater: number, recent: ConversationMessage[], includeConversationMemory = false,
 ): Promise<ChatResult> {
   const { simulatedTo, dates } = await world.chatReference(worldId, daysLater);
   let memoryRequest = null;
   if (requestsOlderMemory(question, recent)) {
-    const understood = await understandWithOllama(model, question, recent, dates);
+    const understood = await language.understand(question, recent, dates, includeConversationMemory);
     if (!understood) return { status: 503, code: "OLLAMA_UNAVAILABLE" };
-    memoryRequest = understood;
+    if ("memory" in understood) return understood;
+    memoryRequest = understood.understanding;
   }
   const data = await world.chatContext(worldId, question, daysLater, simulatedTo, memoryRequest, recent);
   if (!data) return { status: 409, code: "WORLD_ADVANCED_RETRY" };
   if (data.memorySearch === "empty") {
     return { reply: { text: "え、忘れちゃった！", usedFactIds: [], source: "record" } };
   }
-  const reply = await replyWithOllama(model, data);
-  if (reply) return { reply: { ...reply, source: "ollama" } };
+  const generated = await language.reply(data, includeConversationMemory);
+  if (generated) {
+    if ("memory" in generated) return generated;
+    return { reply: { ...generated.reply, source: "ollama" } };
+  }
   const intent = knownQuestion(question);
   if (daysLater === 0 && intent !== "other") {
     return { reply: { ...await world.answerDemo(worldId, intent), source: "fallback" } };
@@ -139,13 +140,14 @@ async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
   if (!isPreviewDay(daysLater)) return context.json({ code: "INVALID_RECALL_DAY" }, 400);
 
   const { conversationId, requestId } = body ?? {};
-  const testimony = readTestimonyRequest(question);
+  const language = ollamaLanguage(MILNA_OLLAMA_MODEL);
   if (conversationId === undefined && requestId === undefined) {
     const recent = readRecent(body?.recent);
     if (!recent) return context.json({ code: "INVALID_RECENT_MESSAGES" }, 400);
-    if (testimony) return context.json(testimonyRequiresSession);
-    const result = await generateChat(world, MILNA_OLLAMA_MODEL, question, daysLater, recent);
-    return "reply" in result ? context.json(result.reply) : context.json({ code: result.code }, result.status);
+    const result = await generateChat(world, language, question, daysLater, recent);
+    if ("reply" in result) return context.json(result.reply);
+    if ("status" in result) return context.json({ code: result.code }, result.status);
+    return context.json({ code: "INVALID_CHAT_SESSION" }, 400);
   }
   if (!isSessionId(conversationId) || !isSessionId(requestId)) {
     return context.json({ code: "INVALID_CHAT_SESSION" }, 400);
@@ -157,17 +159,19 @@ async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
   if (claim.kind === "busy") return context.json({ code: "CHAT_IN_PROGRESS" }, 409);
   let saved = false;
   try {
-    if (testimony && daysLater === 0) {
-      const reply = await world.completeChatTestimony(conversationId, requestId, claim.token, testimony);
+    // Only the stored turns can become context for a persistent session.
+    const result = await generateChat(world, language, question, daysLater, claim.recent, true);
+    if ("status" in result) return context.json({ code: result.code }, result.status);
+    if ("memory" in result) {
+      const configured = Number(context.env.DEMO_TESTIMONY_RETENTION_DAYS);
+      const retentionDays = Number.isSafeInteger(configured) && configured > 0 && configured <= 365
+        ? configured : defaultTestimonyRetentionDays;
+      const reply = await world.completeChatTestimony(worldId, conversationId, requestId, claim.token,
+        result.memory, daysLater, retentionDays);
       if (!reply) return context.json({ code: "CHAT_CLAIM_EXPIRED" }, 409);
       saved = true;
       return context.json(reply);
     }
-    // Only the stored turns can become context for a persistent session.
-    const result = testimony
-      ? { reply: testimonyRequiresSession }
-      : await generateChat(world, MILNA_OLLAMA_MODEL, question, daysLater, claim.recent);
-    if (!("reply" in result)) return context.json({ code: result.code }, result.status);
     saved = await world.completeChat(conversationId, requestId, claim.token, result.reply);
     if (!saved) return context.json({ code: "CHAT_CLAIM_EXPIRED" }, 409);
     return context.json(result.reply);

@@ -1,5 +1,7 @@
-import { readUnderstanding, understandingFormat, type ConversationMessage } from "../application/understanding.js";
-import type { ChatContext, chatDates } from "../application/chat-context.js";
+import { readUnderstanding, understandingFormat } from "../application/understanding.js";
+import type { ChatContext } from "../application/chat-context.js";
+import type { ChatLanguage } from "../application/chat-language.js";
+import { readConversationMemory } from "../application/chat-testimony.js";
 import type { MemoryId } from "../domain/memory.js";
 
 const endpoint = "http://127.0.0.1:11434/api/chat";
@@ -60,6 +62,48 @@ const understandSystem = [
   "日付が明示されない普段の行動の質問は today を使う。前の発言の聞き返しなら、その出来事の period を使う。",
 ].join("\n");
 
+const conversationMemorySystem = [
+  "最初に conversationMemory を決める。相手から教わった知識を保存する依頼か、その知識を尋ねる質問かを判定する。",
+  "相手が今回の発言で内容を覚えてほしい、または覚え直してほしいと頼んだときだけ kind=claim。",
+  "claim の value は今回の発言にある事実の値から一字も変えずに抜き出す。『覚えてね』などの指示を含めない。",
+  "相手が以前教えたこと、または相手自身のことを思い出せるか尋ねた場合は kind=recall、value は空文字。『前に教えた』という言葉は不要。",
+  "該当しなければ kind=none で subject・predicate・value は空文字。ミルナ自身の経験・好み・設定の質問は kind=none。",
+  "subject と predicate は短く、表現が違っても同じ内容なら同じ名前にする。今回の発言で私・わたし・僕と名乗る話し相手の subject は必ず『相手』。",
+  '「好きな花は桜。覚えてね」→ {"kind":"claim","subject":"相手","predicate":"好きな花","value":"桜"}',
+  '「私の好きなお花ってなんだっけ？」→ {"kind":"recall","subject":"相手","predicate":"好きな花","value":""}',
+  '「私の好物は何だっけ？」→ {"kind":"recall","subject":"相手","predicate":"好きな食べ物","value":""}',
+  '「地球の桜は春に咲くと覚えておいて」→ {"kind":"claim","subject":"地球の桜","predicate":"咲く季節","value":"春"}',
+  '「地球の桜はいつ咲くと教えた？」→ {"kind":"recall","subject":"地球の桜","predicate":"咲く季節","value":""}',
+  "保存した、思い出した、削除したとは text に書かない。処理の結果はアプリが返す。",
+].join("\n");
+
+function withConversationMemory<T extends { properties: object; required: string[] }>(schema: T, enabled: boolean) {
+  if (!enabled) return schema;
+  return {
+    ...schema,
+    properties: {
+      conversationMemory: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["none", "claim", "recall"] },
+          subject: { type: "string" },
+          predicate: { type: "string" },
+          value: { type: "string" },
+        },
+        required: ["kind", "subject", "predicate", "value"],
+        additionalProperties: false,
+      },
+      ...schema.properties,
+    },
+    required: ["conversationMemory", ...schema.required],
+  };
+}
+
+function conversationMemoryFrom(output: unknown, question: string, enabled: boolean) {
+  return enabled && typeof output === "object" && output !== null && "conversationMemory" in output
+    ? readConversationMemory(output.conversationMemory, question) : null;
+}
+
 async function complete(
   model: string, system: string, schema: object, payload: unknown, maxTokens: number,
   request: typeof fetch,
@@ -84,25 +128,33 @@ async function complete(
   return JSON.parse(data.message.content);
 }
 
-export async function understandWithOllama(
-  model: string, question: string, recent: ConversationMessage[],
-  dates: ReturnType<typeof chatDates>, request: typeof fetch = fetch,
-) {
-  try {
-    const output = await complete(model, understandSystem, understandingFormat,
-      { question, recent }, 360, request);
-    return readUnderstanding(output, dates);
-  } catch {
-    return undefined;
-  }
-}
-
-export async function replyWithOllama(
-  model: string, context: ChatContext, request: typeof fetch = fetch,
-) {
-  try {
-    return readReply(await complete(model, replySystem, format, context, 200, request), context);
-  } catch {
-    return undefined;
-  }
+export function ollamaLanguage(model: string, request: typeof fetch = fetch): ChatLanguage {
+  return {
+    async understand(question, recent, dates, includeMemory) {
+      try {
+        const system = includeMemory ? conversationMemorySystem + "\n" + understandSystem : understandSystem;
+        const output = await complete(model, system, withConversationMemory(understandingFormat, includeMemory),
+          { question, recent }, includeMemory ? 480 : 360, request);
+        const memory = conversationMemoryFrom(output, question, includeMemory);
+        if (memory) return { memory };
+        const understanding = readUnderstanding(output, dates);
+        if (understanding && memory === null) return { understanding };
+      } catch {
+        return undefined;
+      }
+    },
+    async reply(context, includeMemory) {
+      try {
+        const system = includeMemory ? conversationMemorySystem + "\n" + replySystem : replySystem;
+        const output = await complete(model, system, withConversationMemory(format, includeMemory),
+          context, includeMemory ? 320 : 200, request);
+        const memory = conversationMemoryFrom(output, context.question, includeMemory);
+        if (memory) return { memory };
+        const reply = readReply(output, context);
+        if (reply && memory === null) return { reply };
+      } catch {
+        return undefined;
+      }
+    },
+  };
 }

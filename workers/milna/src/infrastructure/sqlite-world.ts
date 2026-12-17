@@ -1,4 +1,4 @@
-import { createChatSchema, createTestimonySchema } from "./sqlite-chat.js";
+import { createChatSchema, createConversationMemorySchema } from "./sqlite-chat.js";
 import { firstMeetingWithFia, rememberApple, type Memory, type TaggedMemory } from "../domain/memory.js";
 import type { ChatActivity, ChatFact } from "../application/chat-context.js";
 import type { Checkpoint, InitialWorld, WorldStorage } from "../application/world.js";
@@ -41,7 +41,7 @@ export class SqliteWorld implements WorldStorage {
         )`);
         sql.exec("INSERT INTO schema_version VALUES (1)");
       }
-      if (versions.length > 1 || version < 0 || version > 8) {
+      if (versions.length > 1 || version < 0 || version > 9) {
         throw new Error("Unsupported world schema");
       }
       if (version < 2) {
@@ -148,9 +148,9 @@ export class SqliteWorld implements WorldStorage {
         createChatSchema(sql);
         sql.exec("UPDATE schema_version SET version = 7");
       }
-      if (version < 8) {
-        createTestimonySchema(sql);
-        sql.exec("UPDATE schema_version SET version = 8");
+      if (version < 9) {
+        createConversationMemorySchema(sql, version === 8);
+        sql.exec("UPDATE schema_version SET version = 9");
       }
     });
   }
@@ -280,6 +280,7 @@ export class SqliteWorld implements WorldStorage {
     }>(
       `SELECT id, activity_id, occurred_at, expires_at, summary FROM memories AS m
        WHERE (occurred_at IS NULL OR occurred_at <= ?) AND (expires_at IS NULL OR expires_at > ?)
+         AND NOT EXISTS (SELECT 1 FROM conversation_knowledge WHERE memory_id = m.id)
          AND ${range}${tagChecks ? " AND " + tagChecks : ""}
        ORDER BY occurred_at DESC, id LIMIT ?`,
       at, at, ...bounds, ...tags, limit,
