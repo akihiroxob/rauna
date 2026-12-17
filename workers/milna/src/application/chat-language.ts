@@ -3,12 +3,14 @@ import type { ChatReply } from "./chat-session.js";
 import type { ConversationMemoryIntent } from "./chat-testimony.js";
 import type { ConversationMessage, Understanding } from "./understanding.js";
 
+export type LanguageFailure = { failure: "unavailable" | "timeout" | "invalid-response" };
+
 export interface ChatLanguage {
   understand(
     question: string, recent: ConversationMessage[], dates: ReturnType<typeof chatDates>,
     includeConversationMemory: boolean,
-  ): Promise<{ understanding: Understanding } | { memory: ConversationMemoryIntent } | undefined>;
+  ): Promise<{ understanding: Understanding } | { memory: ConversationMemoryIntent } | LanguageFailure>;
   reply(
     context: ChatContext, includeConversationMemory: boolean,
-  ): Promise<{ reply: Omit<ChatReply, "source"> } | { memory: ConversationMemoryIntent } | undefined>;
+  ): Promise<{ reply: Omit<ChatReply, "source"> } | { memory: ConversationMemoryIntent } | LanguageFailure>;
 }

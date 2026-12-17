@@ -1,6 +1,6 @@
 import { isPreviewDay, isSessionId, type ChatReply } from "./application/chat-session.js";
 import { defaultTestimonyRetentionDays, type ConversationMemoryIntent } from "./application/chat-testimony.js";
-import type { ChatLanguage } from "./application/chat-language.js";
+import type { ChatLanguage, LanguageFailure } from "./application/chat-language.js";
 import type { ConversationMessage } from "./application/understanding.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
@@ -93,6 +93,12 @@ app.post("/demo/chat", ask);
 
 type ChatResult = { reply: ChatReply } | { memory: ConversationMemoryIntent } | { status: 409 | 503; code: string };
 
+const languageErrorCode: Record<LanguageFailure["failure"], string> = {
+  unavailable: "OLLAMA_UNAVAILABLE",
+  timeout: "CHAT_MODEL_TIMEOUT",
+  "invalid-response": "INVALID_CHAT_MODEL_RESPONSE",
+};
+
 async function generateChat(
   world: DurableObjectStub<MilnaWorld>, language: ChatLanguage, question: string,
   daysLater: number, recent: ConversationMessage[], includeConversationMemory = false,
@@ -101,7 +107,7 @@ async function generateChat(
   let memoryRequest = null;
   if (requestsOlderMemory(question, recent)) {
     const understood = await language.understand(question, recent, dates, includeConversationMemory);
-    if (!understood) return { status: 503, code: "OLLAMA_UNAVAILABLE" };
+    if ("failure" in understood) return { status: 503, code: languageErrorCode[understood.failure] };
     if ("memory" in understood) return understood;
     memoryRequest = understood.understanding;
   }
@@ -111,7 +117,7 @@ async function generateChat(
     return { reply: { text: "え、忘れちゃった！", usedFactIds: [], source: "record" } };
   }
   const generated = await language.reply(data, includeConversationMemory);
-  if (generated) {
+  if (!("failure" in generated)) {
     if ("memory" in generated) return generated;
     return { reply: { ...generated.reply, source: "ollama" } };
   }
@@ -119,7 +125,7 @@ async function generateChat(
   if (daysLater === 0 && intent !== "other") {
     return { reply: { ...await world.answerDemo(worldId, intent), source: "fallback" } };
   }
-  return { status: 503, code: "OLLAMA_UNAVAILABLE" };
+  return { status: 503, code: languageErrorCode[generated.failure] };
 }
 
 async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {

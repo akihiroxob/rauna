@@ -1,6 +1,6 @@
 import { readUnderstanding, understandingFormat } from "../application/understanding.js";
 import type { ChatContext } from "../application/chat-context.js";
-import type { ChatLanguage } from "../application/chat-language.js";
+import type { ChatLanguage, LanguageFailure } from "../application/chat-language.js";
 import { readConversationMemory } from "../application/chat-testimony.js";
 import type { MemoryId } from "../domain/memory.js";
 
@@ -107,54 +107,62 @@ function conversationMemoryFrom(output: unknown, question: string, enabled: bool
 async function complete(
   model: string, system: string, schema: object, payload: unknown, maxTokens: number,
   request: typeof fetch,
-): Promise<unknown> {
-  const response = await request(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    redirect: "manual",
-    signal: AbortSignal.timeout(30_000),
-    body: JSON.stringify({
-      model, stream: false, think: false, format: schema,
-      options: { temperature: 0.1, num_predict: maxTokens },
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: JSON.stringify(payload) },
-      ],
-    }),
-  });
-  if (!response.ok) return undefined;
-  const data = await response.json<{ message?: { content?: unknown } }>();
-  if (typeof data?.message?.content !== "string") return undefined;
-  return JSON.parse(data.message.content);
+): Promise<{ output: unknown } | LanguageFailure> {
+  const signal = AbortSignal.timeout(30_000);
+  let response: Response;
+  try {
+    response = await request(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      redirect: "manual",
+      signal,
+      body: JSON.stringify({
+        model, stream: false, think: false, format: schema,
+        options: { temperature: 0.1, num_predict: maxTokens },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: JSON.stringify(payload) },
+        ],
+      }),
+    });
+  } catch {
+    return { failure: signal.aborted ? "timeout" : "unavailable" };
+  }
+  if (!response.ok) return { failure: "unavailable" };
+  try {
+    const data = await response.json<{ message?: { content?: unknown } }>();
+    if (typeof data?.message?.content === "string") {
+      return { output: JSON.parse(data.message.content) };
+    }
+  } catch {
+    if (signal.aborted) return { failure: "timeout" };
+  }
+  return { failure: "invalid-response" };
 }
 
 export function ollamaLanguage(model: string, request: typeof fetch = fetch): ChatLanguage {
   return {
     async understand(question, recent, dates, includeMemory) {
-      try {
-        const system = includeMemory ? conversationMemorySystem + "\n" + understandSystem : understandSystem;
-        const output = await complete(model, system, withConversationMemory(understandingFormat, includeMemory),
-          { question, recent }, includeMemory ? 480 : 360, request);
-        const memory = conversationMemoryFrom(output, question, includeMemory);
-        if (memory) return { memory };
-        const understanding = readUnderstanding(output, dates);
-        if (understanding && memory === null) return { understanding };
-      } catch {
-        return undefined;
-      }
+      const system = includeMemory ? conversationMemorySystem + "\n" + understandSystem : understandSystem;
+      const result = await complete(model, system, withConversationMemory(understandingFormat, includeMemory),
+        { question, recent }, includeMemory ? 480 : 360, request);
+      if ("failure" in result) return result;
+      const memory = conversationMemoryFrom(result.output, question, includeMemory);
+      if (memory) return { memory };
+      const understanding = readUnderstanding(result.output, dates);
+      if (understanding && memory === null) return { understanding };
+      return { failure: "invalid-response" };
     },
     async reply(context, includeMemory) {
-      try {
-        const system = includeMemory ? conversationMemorySystem + "\n" + replySystem : replySystem;
-        const output = await complete(model, system, withConversationMemory(format, includeMemory),
-          context, includeMemory ? 320 : 200, request);
-        const memory = conversationMemoryFrom(output, context.question, includeMemory);
-        if (memory) return { memory };
-        const reply = readReply(output, context);
-        if (reply && memory === null) return { reply };
-      } catch {
-        return undefined;
-      }
+      const system = includeMemory ? conversationMemorySystem + "\n" + replySystem : replySystem;
+      const result = await complete(model, system, withConversationMemory(format, includeMemory),
+        context, includeMemory ? 320 : 200, request);
+      if ("failure" in result) return result;
+      const memory = conversationMemoryFrom(result.output, context.question, includeMemory);
+      if (memory) return { memory };
+      const reply = readReply(result.output, context);
+      if (reply && memory === null) return { reply };
+      return { failure: "invalid-response" };
     },
   };
 }

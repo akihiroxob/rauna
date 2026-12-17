@@ -425,6 +425,7 @@ test("invalid memory search conditions cannot reach the reply generator", async 
       method: "POST", body: JSON.stringify({ text: "一昨日の朝ごはんは？" }),
     });
     assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { code: "INVALID_CHAT_MODEL_RESPONSE" });
     assert.equal(calls, 1);
   } finally {
     await worker.dispose();
@@ -639,6 +640,7 @@ test("a failed generation can retry the same message ID", async () => {
       method: "POST", body: JSON.stringify(payload),
     });
     assert.equal(failed.status, 503);
+    assert.deepEqual(await failed.json(), { code: "OLLAMA_UNAVAILABLE" });
     assert.equal((await post(worker, "chat", payload)).text, "こんにちは！");
     assert.equal(calls, 2);
   } finally {

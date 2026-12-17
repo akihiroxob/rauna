@@ -77,7 +77,10 @@ async function request(path, data) {
   const response = await fetch("/demo/" + path, {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
   });
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(String(response.status)), { code: body?.code });
+  }
   return response.json();
 }
 
@@ -175,10 +178,14 @@ form.addEventListener("submit", async event => {
     input.value = "";
     status.textContent = reply.source === "fallback" ? "Ollama の代わりに記録を表示しました。" : "";
   } catch (error) {
-    status.textContent = error.message === "503"
-      ? "Ollama に接続できません。起動とモデルを確認してください。"
-      : error.message === "409" ? "会話を処理中です。少し待ってから、同じ文を送れます。"
-        : "返事を受け取れませんでした。もう一度送れます。";
+    const messages = {
+      OLLAMA_UNAVAILABLE: "Ollama が応答できませんでした。起動状態とモデルを確認してください。",
+      CHAT_MODEL_TIMEOUT: "返事に時間がかかりすぎました。同じ文をもう一度送れます。",
+      INVALID_CHAT_MODEL_RESPONSE: "ミルナの返事を処理できませんでした。同じ文をもう一度送れます。",
+    };
+    status.textContent = messages[error.code] ?? (error.message === "409"
+      ? "会話を処理中です。少し待ってから、同じ文を送れます。"
+      : "返事を受け取れませんでした。もう一度送れます。");
   } finally {
     pending(false);
     input.focus();
