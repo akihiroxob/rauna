@@ -1,4 +1,5 @@
-import { buildChatContext } from "../application/chat-context.js";
+import type { ConversationMessage, Understanding } from "../application/understanding.js";
+import { buildChatContext, chatDates } from "../application/chat-context.js";
 import type { QuestionIntent } from "../application/language.js";
 import { DurableObject } from "cloudflare:workers";
 import { answerDemoQuestion, answerMemoryQuestion } from "../application/conversation.js";
@@ -38,11 +39,20 @@ export class MilnaWorld extends DurableObject {
     );
   }
 
-  chatContext(worldId: string, question: string, daysLater: number) {
+  chatReference(worldId: string, daysLater: number) {
+    const { simulatedTo } = this.checkpoint(worldId);
+    return { simulatedTo, dates: chatDates(worldTime(simulatedTo + daysLater * daySeconds)) };
+  }
+
+  chatContext(
+    worldId: string, question: string, daysLater: number, expectedTime: number,
+    understanding: Understanding, recent: ConversationMessage[],
+  ) {
     const checkpoint = this.checkpoint(worldId);
+    if (checkpoint.simulatedTo !== expectedTime) return undefined;
     const { state, routine, sweetPreference } = this.store.advance(checkpoint, checkpoint.simulatedTo, clock(), rules);
     const at = worldTime(checkpoint.simulatedTo + daysLater * daySeconds);
-    return buildChatContext(question, at, daysLater > 0 ? null : {
+    return buildChatContext(question, recent, understanding, at, daysLater > 0 ? null : {
       occupied: routine.occupied,
       ...(routine.occupied === "home" ? { room: state.location } : {}),
       energy: state.energy,
@@ -50,13 +60,11 @@ export class MilnaWorld extends DurableObject {
       sweetPreference: sweetPreference.score,
     }, {
       activities: (from, through, kind, limit) => this.store.chatActivities(from, through, kind, limit),
-      mealMemory: (time, from, through) => {
-        const memory = this.store.recallApple(time, from, through);
-        return memory && {
+      mealMemories: (time, from, through, limit) =>
+        this.store.recallMeals(time, from, through, limit).map(memory => ({
           id: memory.id, at: memory.occurredAt, source: "memory",
           kind: "consume", text: "甘いリンゴを朝ごはんに食べたことを覚えている",
-        };
-      },
+        })),
     });
   }
 

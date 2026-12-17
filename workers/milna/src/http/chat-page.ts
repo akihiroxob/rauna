@@ -56,6 +56,9 @@ const worldClock = document.querySelector("#world-clock");
 const chat = document.querySelector("#chat");
 const status = document.querySelector("#status");
 const recallDay = document.querySelector("#recall-day");
+const recent = [];
+const recentLimit = 20;
+recallDay?.addEventListener("change", () => { recent.length = 0; });
 
 async function request(path, data) {
   const response = await fetch("/demo/" + path, {
@@ -106,9 +109,11 @@ form.addEventListener("submit", async event => {
   pending(true);
   status.textContent = "ミルナの返事を待っています…";
   try {
-    const reply = await request("chat", {text, daysLater: Number(recallDay?.value ?? 0)});
+    const reply = await request("chat", {text, daysLater: Number(recallDay?.value ?? 0), recent});
     line(text, true);
     line(reply.text);
+    recent.push({role: "user", text}, {role: "assistant", text: reply.text});
+    if (recent.length > recentLimit) recent.splice(0, recent.length - recentLimit);
     input.value = "";
     status.textContent = reply.source === "fallback" ? "Ollama の代わりに記録を表示しました。" : "";
   } catch (error) {
@@ -126,7 +131,10 @@ async function stepWorld(step) {
   try {
     const { simulatedTo } = await request("step", {step});
     showClock(simulatedTo);
-    if (recallDay) recallDay.value = "0";
+    if (recallDay && recallDay.value !== "0") {
+      recallDay.value = "0";
+      recent.length = 0;
+    }
     status.textContent = step === "morning" ? "翌朝まで進みました。" : "一日の終わりまで進みました。";
   } catch (error) {
     status.textContent = error.message === "409" ? "このデモは2日目までです。" : "時刻を進められませんでした。";

@@ -1,9 +1,10 @@
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
 import { knownQuestion } from "./application/language.js";
+import { readRecent } from "./application/understanding.js";
 import { chatPage, chatScript } from "./http/chat-page.js";
 import { classifyWithWorkersAi } from "./infrastructure/workers-ai.js";
-import { replyWithOllama } from "./infrastructure/ollama.js";
+import { replyWithOllama, understandWithOllama } from "./infrastructure/ollama.js";
 import { DEMO_END, DEMO_START } from "./application/world.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
@@ -36,7 +37,7 @@ function catchUp(env: Bindings, now: number) {
   return env.WORLDS.getByName(worldId).advanceDemo(worldId, target);
 }
 
-app.use("/demo/*", bodyLimit({ maxSize: 2048 }));
+app.use("/demo/*", bodyLimit({ maxSize: 28 * 1024 }));
 
 app.get("/demo/world", async (context) => {
   return context.json(await context.env.WORLDS.getByName(worldId).checkpoint(worldId));
@@ -76,7 +77,7 @@ app.post("/demo/ask", ask);
 app.post("/demo/chat", ask);
 
 async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
-  const body = await context.req.json<{ text?: unknown; daysLater?: unknown }>().catch(() => null);
+  const body = await context.req.json<{ text?: unknown; daysLater?: unknown; recent?: unknown }>().catch(() => null);
   const question = body?.text;
   if (typeof question !== "string" || !question.trim() || question.length > 240) {
     return context.json({ code: "INVALID_DEMO_QUESTION" }, 400);
@@ -89,7 +90,13 @@ async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
     if (typeof daysLater !== "number" || ![0, 1, 2, 8].includes(daysLater)) {
       return context.json({ code: "INVALID_RECALL_DAY" }, 400);
     }
-    const data = await world.chatContext(worldId, question, daysLater);
+    const recent = readRecent(body?.recent);
+    if (!recent) return context.json({ code: "INVALID_RECENT_MESSAGES" }, 400);
+    const { simulatedTo, dates } = await world.chatReference(worldId, daysLater);
+    const understood = await understandWithOllama(MILNA_OLLAMA_MODEL, question, recent, dates);
+    if (!understood) return context.json({ code: "OLLAMA_UNAVAILABLE" }, 503);
+    const data = await world.chatContext(worldId, question, daysLater, simulatedTo, understood, recent);
+    if (!data) return context.json({ code: "WORLD_ADVANCED_RETRY" }, 409);
     if (data.evidence === "no-breakfast-yet") {
       return context.json({ text: "今朝はまだ朝ごはんを食べていないよ。", usedFactIds: [], source: "record" });
     }

@@ -221,16 +221,19 @@ export class SqliteWorld implements WorldStorage {
     sql.exec("INSERT INTO memories VALUES (?, ?, ?, ?)", memory.id, memory.kind, memory.occurredAt, memory.expiresAt);
   }
 
-  recallApple(at: WorldTime, from: number = 0, through: number = at): MealMemory | undefined {
-    const row = this.storage.sql.exec<{
+  recallApple(at: WorldTime): MealMemory | undefined {
+    return this.recallMeals(at, 0, at, 1)[0];
+  }
+
+  recallMeals(at: WorldTime, from: number, through: number, limit: number): MealMemory[] {
+    return this.storage.sql.exec<{
       id: number; kind: MealMemory["kind"]; occurred_at: number; expires_at: number;
     }>(
-      "SELECT id, kind, occurred_at, expires_at FROM memories WHERE occurred_at BETWEEN ? AND ? AND expires_at > ? ORDER BY occurred_at DESC LIMIT 1",
-      from, Math.min(through, at), at,
-    ).toArray()[0];
-    return row && {
+      "SELECT id, kind, occurred_at, expires_at FROM memories WHERE occurred_at BETWEEN ? AND ? AND expires_at > ? ORDER BY occurred_at DESC LIMIT ?",
+      from, Math.min(through, at), at, limit,
+    ).toArray().map(row => ({
       id: row.id, kind: row.kind, occurredAt: worldTime(row.occurred_at), expiresAt: worldTime(row.expires_at),
-    };
+    }));
   }
 
   chatActivities(from: number, through: number, kind: ChatActivity | undefined, limit: number): ChatFact[] {
@@ -240,14 +243,18 @@ export class SqliteWorld implements WorldStorage {
       rest: "家でひと休みした",
       sleep: "夜、眠りについた",
     };
-    return this.storage.sql.exec<{ id: number; occurred_at: number; kind: ChatActivity }>(
-      `SELECT id, occurred_at, kind FROM agent_activities
-       WHERE occurred_at BETWEEN ? AND ? AND kind IN ('consume', 'school', 'rest', 'sleep')
-         AND (? IS NULL OR kind = ?)
-       ORDER BY occurred_at, id LIMIT ?`,
+    return this.storage.sql.exec<{
+      id: number; occurred_at: number; kind: ChatActivity; reward: number | null;
+    }>(
+      `SELECT a.id, a.occurred_at, a.kind, e.reward FROM agent_activities AS a
+       LEFT JOIN learned_experiences AS e ON e.activity_id = a.id
+       WHERE a.occurred_at BETWEEN ? AND ? AND a.kind IN ('consume', 'school', 'rest', 'sleep')
+         AND (? IS NULL OR a.kind = ?)
+       ORDER BY a.occurred_at, a.id LIMIT ?`,
       from, through, kind ?? null, kind ?? null, limit,
     ).toArray().map(row => ({
       id: row.id, source: "activity", kind: row.kind, at: worldTime(row.occurred_at), text: descriptions[row.kind],
+      ...(row.reward === null ? {} : { tasteReward: row.reward }),
     }));
   }
 
