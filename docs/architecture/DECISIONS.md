@@ -32,9 +32,22 @@
 
 ## Worker の構成
 
-本番は LINE とミルナの機能を1つの Worker に載せ、Hono のルートとモジュールで責務を分ける。LINE の D1 と生活世界の SQLite-backed Durable Object はそれぞれの用途で使う。統合先の第一候補は既存の配備名 `rauna-line`。既存の Webhook URL と端末 API を維持し、ミルナのルート・DO・Cron を同じ Worker に載せる案とする。統合前に、デバイス認証と世界の対応、既存の DO データを引き継ぐ必要があるかを確認する。ソースの配置は配備名とは別に決める。 [LINE の設定](../../workers/line/wrangler.jsonc) · [Milna の設定](../../workers/milna/wrangler.jsonc)
+開発計画に載せた統合案では、既存の配備名 `rauna-line` を第一候補とし、既存の Webhook URL と端末 API を維持したままミルナのルート・DO・Cron を載せる。Hono のルートとモジュールで役割を分け、LINE の D1 と生活世界の SQLite-backed Durable Object は用途ごとに使う。 [LINE の設定](../../workers/line/wrangler.jsonc) · [Milna の設定](../../workers/milna/wrangler.jsonc)
 
-受入では既存の LINE 送受信・同期・デバイス認証を通し、追加した会話のルートを別に検証する。世界へのアクセスは同じ Worker 内の DO binding を使う。
+統合前に、デバイス認証と世界の対応、既存の DO データの移行要否を確認する。受入では既存の LINE 送受信・同期・デバイス認証を通し、追加した会話のルートも検証する。
+
+### 1つに統合する案と、2つの配備を続ける案
+
+現行の LINE は署名検証・D1・端末の同期を担当し、ミルナは生活の Cron・Durable Object と会話を担当する。家族間の LINE 送受信とミルナとの会話は、通常の処理で互いのデータを使わない。分ける案の主な依存は、既存の端末認証を共有する場合の認証照合。
+
+| 観点 | 1 Worker に統合 | LINE とミルナを別 Worker にする |
+| --- | --- | --- |
+| 変更と障害の範囲 | 配備と構成は1つ。共通コードや配備の不具合は、LINE とミルナの両方に影響し得る。 | ミルナの Runtime・音声・モデルを変えるとき、LINE を巻き込まず配備・切り戻しできる。共通の認証や Cloudflare の障害は両方に影響し得る。 |
+| 端末と認証 | 現在の接続先で既存の認証を再利用しやすい。 | 直結ならミルナ用の接続先が必要。同じ接続先を優先する場合は既存 Worker から会話ルートだけを Service Binding で渡す案がある。その場合、ミルナへの入口は LINE 側の配備に依存する。 |
+| 設定・検証 | Wrangler と入口が共通。LINE の回帰も同じ配備で扱う。 | 配備・環境設定・ログが2組になる。Service Binding を使う場合は Worker 間の契約と配備順も管理する。 |
+| 保存先と導入 | LINE の D1 とミルナの SQLite は分けたまま。既に本番用のミルナ DO データがある場合は、既存の名前空間を引き継ぐ手順が必要。 | 現在の責務と配備名を活かせる。ミルナの配備のために既存の Webhook URL や LINE の D1 を移す必要がない。 |
+
+現状では別 Worker を推す。ミルナには生活シミュレーション・音声認識・会話モデルの実装が残り、LINE の送受信と直接共有する処理は少ない。端末認証の共有範囲は照合結果に限る。端末がミルナへ直接つなぐ方法と、既存の LINE Worker から転送する方法は、接続先の設定と、LINE 側に依存させてよい範囲を確認して決める。開発計画を切り替えるのは配備方針を選んだあととする。 [Cloudflare Service Bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/) · [Durable Object の移管](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)
 
 ## 水分補給
 
