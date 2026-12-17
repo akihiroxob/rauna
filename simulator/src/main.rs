@@ -225,8 +225,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if navigation.screen() == Screen::Talk {
             let online = navigation.wifi().enabled();
             let talk = talk.get_or_insert_with(|| talk::Talk::open(demo, online, now));
-            if talk.update(release, online, now) {
-                navigation.show(Screen::Main);
+            if let Some(next) = talk.update(release, online, now) {
+                navigation.show(next);
             }
         }
         if navigation.screen() != Screen::Talk {
@@ -305,7 +305,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 messages::envelope(&mut screen);
             }
             if matches!(scene, MainScene::Room(_)) {
-                ui::draw_mic(&mut screen, wifi.enabled());
+                ui::draw_mic(&mut screen);
             }
         } else if current == Screen::Connecting {
             if let Some(frame) = connecting.draw() {

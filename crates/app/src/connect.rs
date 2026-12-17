@@ -3,15 +3,12 @@
 use std::time::{Duration, Instant};
 
 use crate::{
-    talk::{
-        art::{self, INK, LEFT_BUTTON, MUTED, RIGHT_BUTTON},
-        text,
-    },
+    talk::art::{self, Backdrop},
     ui::Release,
 };
 
 const STEP_LIMIT: Duration = Duration::from_secs(15);
-const FRAME: Duration = Duration::from_millis(250);
+const FRAME: Duration = Duration::from_millis(125);
 
 /// 接続の進み具合。Wi-Fi と時計は TLS で通信する前提になる。
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -47,7 +44,7 @@ pub enum Action {
 }
 
 pub struct View {
-    backdrop: Vec<u8>,
+    backdrop: Backdrop,
     state: State,
     since: Instant,
     frame: usize,
@@ -57,7 +54,7 @@ pub struct View {
 impl View {
     pub fn new(now: Instant) -> Self {
         Self {
-            backdrop: art::backdrop(),
+            backdrop: Backdrop::default(),
             state: State::Wifi,
             since: now,
             frame: 0,
@@ -70,16 +67,16 @@ impl View {
         if link.connected && link.clock_synced {
             return Some(Action::Enter);
         }
-        if let State::Failed(problem) = self.state {
+        if matches!(self.state, State::Failed(_)) {
             let release = release?;
-            if LEFT_BUTTON.button_tap(release) {
+            if art::back_tapped(release) {
                 return Some(Action::Enter);
             }
-            if !RIGHT_BUTTON.button_tap(release) {
-                return None;
-            }
-            if matches!(problem, Problem::WifiOff | Problem::NoNetwork) {
+            if art::WIFI_SETTINGS.button_tap(release) {
                 return Some(Action::WifiSettings);
+            }
+            if !art::RECONNECT.button_tap(release) {
+                return None;
             }
             *self = Self::new(now);
             return Some(Action::Retry);
@@ -118,25 +115,17 @@ impl View {
         if !std::mem::take(&mut self.dirty) {
             return None;
         }
-        let mut frame = self.backdrop.clone();
-        let detail = match self.state {
-            State::Wifi => "通信を準備しています",
-            State::Clock => "時計を合わせています",
-            State::Failed(problem) => {
-                let (lines, action) = match problem {
-                    Problem::WifiOff => (["Wi-Fiがオフです", "設定でオンにできます"], "設定"),
-                    Problem::NoNetwork => (["Wi-Fiが未設定です", "接続先を選んでください"], "設定"),
-                    Problem::Wifi => (["接続できません", "Wi-Fiを確かめてください"], "もう一度"),
-                    Problem::Clock => (["接続できません", "時計が合わせられません"], "もう一度"),
-                };
-                art::notice(&mut frame, "ラウナ", lines, ["部屋へ", action]);
-                return Some(frame);
-            }
-        };
-        art::title(&mut frame, "ラウナ");
-        text::centered(&mut frame, 188, "接続中…", INK);
-        art::dots(&mut frame, 233, 248, self.frame);
-        text::centered(&mut frame, 284, detail, MUTED);
+        if let State::Failed(problem) = self.state {
+            let lines = match problem {
+                Problem::WifiOff => ["Wi-Fiがオフです。", "設定でオンにできるよ。"],
+                Problem::NoNetwork => ["Wi-Fiが未設定です。", "設定で接続先を選んでね。"],
+                Problem::Wifi => ["通信がつながりません。", "もう一度つないでみてね。"],
+                Problem::Clock => ["時計を合わせられません。", "もう一度つないでみてね。"],
+            };
+            return Some(art::draw_offline(&mut self.backdrop, lines));
+        }
+        let mut frame = self.backdrop.frame(art::CONNECTING);
+        art::ring(&mut frame, 363, 15, self.frame);
         Some(frame)
     }
 }
@@ -144,7 +133,10 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{inbox::compose::Rect, ui::Point};
+    use crate::{
+        inbox::compose::{BACK, Rect},
+        ui::Point,
+    };
 
     const CONNECTING: Link = Link {
         enabled: true,
@@ -201,20 +193,17 @@ mod tests {
         view.update(off, None, start);
         assert_eq!(view.state, State::Failed(Problem::WifiOff));
         assert_eq!(
-            view.update(off, tap(RIGHT_BUTTON), start),
+            view.update(off, tap(art::WIFI_SETTINGS), start),
             Some(Action::WifiSettings)
         );
-        assert_eq!(
-            view.update(off, tap(LEFT_BUTTON), start),
-            Some(Action::Enter)
-        );
+        assert_eq!(view.update(off, tap(BACK), start), Some(Action::Enter));
 
         let mut view = View::new(start);
         let late = start + STEP_LIMIT;
         view.update(CONNECTING, None, late);
         assert_eq!(view.state, State::Failed(Problem::Wifi));
         assert_eq!(
-            view.update(CONNECTING, tap(RIGHT_BUTTON), late),
+            view.update(CONNECTING, tap(art::RECONNECT), late),
             Some(Action::Retry)
         );
         assert_eq!(view.update(CONNECTING, None, late), None);

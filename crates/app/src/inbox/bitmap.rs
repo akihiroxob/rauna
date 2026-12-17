@@ -493,7 +493,7 @@ fn pager(frame: &mut [u8], y: usize, left: bool, right: bool) {
     }
 }
 
-fn centered(frame: &mut [u8], y: usize, text: &str, color: u16) {
+pub(crate) fn centered(frame: &mut [u8], y: usize, text: &str, color: u16) {
     let x = SIZE.saturating_sub(text.chars().count() * CELL) / 2;
     draw_line(frame, x, y, text.chars(), color);
 }

@@ -1,11 +1,14 @@
-//! ミルナとの会話に使う26 pxの文字と、日本語の折り返し。
+//! ミルナとの会話に使う21 pxの文字と、日本語の折り返し。
 
 use crate::{inbox::bitmap::rectangle, ui::DISPLAY_SIZE};
 
 const FONT: &[u8] = include_bytes!("../../../../assets/ui/fonts/talk-jp.bin");
 const SIZE: usize = DISPLAY_SIZE as usize;
-pub const CELL: usize = 26;
-const ASCII_WIDTH: usize = 15;
+/// 全角1文字の送り幅。字形は1 px 広いセルに入っている。
+pub const EM: usize = 21;
+const CELL: usize = 22;
+const BASELINE: usize = 19;
+const ASCII_WIDTH: usize = 13;
 const GLYPH_BYTES: usize = (CELL * CELL).div_ceil(8);
 
 const NOT_AT_START: &str =
@@ -14,9 +17,10 @@ const NOT_AT_END: &str = "（「『【〔([{";
 
 fn advance(character: char) -> usize {
     match character {
-        'M' | 'W' | 'm' | 'w' | '@' | '%' => 24,
+        'M' | 'W' | 'm' | 'w' | '@' | '%' => 20,
+        'i' | 'j' | 'l' | 'I' | '!' | '.' | ',' | ':' | ';' | '-' | '\'' | '|' => 8,
         _ if character.is_ascii() => ASCII_WIDTH,
-        _ => CELL,
+        _ => EM,
     }
 }
 
@@ -72,11 +76,13 @@ pub fn wrap(text: &str, limit: usize) -> Vec<String> {
     lines
 }
 
+/// `y` はベースライン。
 pub fn centered(frame: &mut [u8], y: usize, text: &str, color: u16) {
-    draw(frame, SIZE.saturating_sub(width(text)) / 2, y, text, color);
+    let x = SIZE.saturating_sub(width(text)) / 2;
+    draw(frame, x, y - BASELINE, text, color);
 }
 
-pub fn draw(frame: &mut [u8], mut x: usize, y: usize, text: &str, color: u16) {
+fn draw(frame: &mut [u8], mut x: usize, y: usize, text: &str, color: u16) {
     let count = usize::from(u16::from_le_bytes([FONT[0], FONT[1]]));
     let (codes, masks) = FONT[2..].split_at(count * 2);
     let codes = codes.as_chunks::<2>().0;
@@ -117,10 +123,10 @@ mod tests {
         let text =
             "朝はリンゴを食べたよ！すごく甘かったの。「また食べたいな」って思っちゃった、えへへ。";
         for columns in 4..13 {
-            let lines = wrap(text, CELL * columns);
+            let lines = wrap(text, EM * columns);
             assert_eq!(lines.concat(), text);
             for line in &lines {
-                assert!(width(line) <= CELL * columns);
+                assert!(width(line) <= EM * columns);
                 assert!(
                     !NOT_AT_START.contains(line.chars().next().unwrap()),
                     "{line}"
@@ -132,10 +138,10 @@ mod tests {
 
     #[test]
     fn wrapping_handles_newlines_emoji_and_punctuation_runs() {
-        assert_eq!(wrap("朝\n\n夜\r\n", CELL * 5), ["朝", "夜"]);
-        assert_eq!(wrap("！！！！！！", CELL * 2), ["！！", "！！", "！！"]);
-        assert_eq!(wrap("❤\u{fe0f}", CELL * 2), ["❤"]);
-        assert!(wrap("", CELL).is_empty());
+        assert_eq!(wrap("朝\n\n夜\r\n", EM * 5), ["朝", "夜"]);
+        assert_eq!(wrap("！！！！！！", EM * 2), ["！！", "！！", "！！"]);
+        assert_eq!(wrap("❤\u{fe0f}", EM * 2), ["❤"]);
+        assert!(wrap("", EM).is_empty());
         // 収録していない文字は代わりの記号で描く。
         let mut frame = vec![0; SIZE * SIZE * 2];
         draw(&mut frame, 200, 200, "😀", 0xffff);

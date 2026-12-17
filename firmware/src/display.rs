@@ -17,7 +17,7 @@ pub struct Display;
 #[derive(Clone, Copy)]
 pub enum Overlay<'a> {
     None,
-    Room { unread: bool, online: bool },
+    Room { unread: bool },
     Talk(&'a [u8]),
 }
 
@@ -59,11 +59,11 @@ impl Display {
             };
             match overlay {
                 Overlay::None => {}
-                Overlay::Room { unread, online } => {
+                Overlay::Room { unread } => {
                     if unread {
                         put(ENVELOPE_COLUMNS, ENVELOPE_ROWS, &envelope_pixel);
                     }
-                    put(MIC_COLUMNS, MIC_ROWS, &|x, y| mic_pixel(x, y, online));
+                    put(MIC_COLUMNS, MIC_ROWS, &mic_pixel);
                 }
                 Overlay::Talk(frame) => put(0..WIDTH, 0..HEIGHT, &|x, y| {
                     rauna_app::talk::overlay_pixel(frame, x, y)

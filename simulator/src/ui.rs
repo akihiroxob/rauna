@@ -78,10 +78,10 @@ pub fn draw_clock(face: Face, pixels: &mut [u32]) -> Result<(), &'static str> {
     copy_preview(&rauna_app::preview::decode_clock(face)?, pixels)
 }
 
-pub fn draw_mic(pixels: &mut [u32], online: bool) {
+pub fn draw_mic(pixels: &mut [u32]) {
     for y in MIC_ROWS {
         for x in MIC_COLUMNS {
-            if let Some(color) = mic_pixel(x, y, online) {
+            if let Some(color) = mic_pixel(x, y) {
                 pixels[y * WIDTH + x] = rgb565_to_rgb888(color);
             }
         }

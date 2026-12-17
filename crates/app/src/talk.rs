@@ -6,34 +6,41 @@ pub mod art;
 pub mod text;
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crate::{
-    audio::{LEVEL_SAMPLES, MAX_SAMPLES, MAX_SECONDS, SAMPLE_RATE},
+    audio::{LEVEL_SAMPLES, MAX_SAMPLES, SAMPLE_RATE},
     inbox::{
         bitmap::{rectangle, rounded},
-        compose::{BACK, Rect},
+        compose::Rect,
     },
-    ui::{DISPLAY_SIZE, Release},
+    preview::draw_tinted_mask,
+    ui::{DISPLAY_SIZE, Release, Screen, Setting},
 };
-use art::{CARD, CORAL, Circle, DIM, GOLD, INK, LEFT_BUTTON, MIC, MUTED, RIGHT_BUTTON, button};
+use art::{Backdrop, CORAL, Circle, DIM, GOLD, INK, MIC, MUTED};
 
 const SIZE: usize = DISPLAY_SIZE as usize;
-const FRAME: Duration = Duration::from_millis(250);
+const FRAME: Duration = Duration::from_millis(125);
 /// 返答を待つ上限。過ぎても処理は取り消さず、もう一度確かめられる。
 const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const MIN_SAMPLES: usize = SAMPLE_RATE * 3 / 10;
-const BARS: usize = 27;
+const BARS: usize = 35;
 
-/// この色の画素には会話の表示を重ねず、部屋を見せる。
-const TRANSPARENT: u16 = 0xf81f;
-
-// 部屋にいるミルナの頭上に置く。
-const BUBBLE: Rect = Rect(57, 90, 352, 122);
-const BUBBLE_TEXT_X: usize = 77;
-const BUBBLE_COLUMNS: usize = 12;
-const LINE_HEIGHT: usize = 34;
+const CANCEL: Rect = Rect(91, 334, 132, 44);
+const SEND: Rect = Rect(243, 334, 132, 44);
+const LINE_WIDTH: usize = 274;
+const LINE_HEIGHT: usize = 28;
 const LINES_PER_PAGE: usize = 3;
+
+/// ページ送りの矢印を押せる範囲。見た目は直径42 px。
+const fn arrow(x: i32, y: i32) -> Circle {
+    Circle { x, y, radius: 34 }
+}
+const NEXT: Circle = arrow(347, 386);
+const PREVIOUS: Circle = arrow(119, 386);
+/// 最後のページではマイクを避けて上に置く。
+const LAST_PREVIOUS: Circle = arrow(119, 353);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -45,8 +52,8 @@ pub enum Command {
     Send,
     /// 送信済みの発言の結果を、同じ ID で確かめる。
     Check,
-    /// 部屋に戻る。
-    Close,
+    /// 会話を離れて、ほかの画面を開く。
+    Leave(Screen),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,6 +65,46 @@ pub enum Failure {
     Network,
     Timeout,
     Unavailable,
+}
+
+/// 会話エラーで選べる操作。できないことは表示しない。
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Recovery {
+    Check,
+    Rerecord,
+    Return,
+}
+
+impl Recovery {
+    fn rerecord(self) -> Option<Rect> {
+        match self {
+            Self::Check => Some(Rect(112, 309, 242, 44)),
+            Self::Rerecord => Some(Rect(112, 274, 242, 44)),
+            Self::Return => None,
+        }
+    }
+
+    fn leave(self) -> Rect {
+        let y = match self {
+            Self::Check => 365,
+            Self::Rerecord => 330,
+            Self::Return => 295,
+        };
+        Rect(145, y, 176, 44)
+    }
+}
+
+const CHECK: Rect = Rect(112, 254, 242, 44);
+
+impl Failure {
+    fn recovery(self) -> Recovery {
+        match self {
+            // 送信は済んでいるので、声を送り直さずに結果だけを確かめる。
+            Self::Timeout => Recovery::Check,
+            Self::Unavailable => Recovery::Return,
+            _ => Recovery::Rerecord,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,7 +128,7 @@ enum Phase {
 }
 
 pub struct View {
-    backdrop: Vec<u8>,
+    backdrop: Backdrop,
     phase: Phase,
     commands: VecDeque<Command>,
     samples: usize,
@@ -95,7 +142,7 @@ impl View {
     /// マイクボタンを押したときに開く。つながっていれば録音を始める。
     pub fn open(online: bool, now: Instant) -> Self {
         let mut view = Self {
-            backdrop: art::backdrop(),
+            backdrop: Backdrop::default(),
             phase: Phase::Failed(Failure::Offline),
             commands: VecDeque::new(),
             samples: 0,
@@ -128,7 +175,7 @@ impl View {
         self.commands.pop_front()
     }
 
-    /// 部屋に重ねて表示する画面かどうか。ミルナは手前に来て話す。
+    /// 部屋に重ねて表示する画面かどうか。
     pub fn shows_room(&self) -> bool {
         matches!(self.phase, Phase::Thinking { .. } | Phase::Reply { .. })
     }
@@ -161,7 +208,7 @@ impl View {
             (_, Update::Received) => Phase::Transcribing,
             (_, Update::Heard(heard)) => Phase::Thinking { heard },
             (_, Update::Reply(reply)) => {
-                let lines = text::wrap(&reply, BUBBLE_COLUMNS * text::CELL);
+                let lines = text::wrap(&reply, LINE_WIDTH);
                 if lines.is_empty() {
                     Phase::Failed(Failure::Network)
                 } else {
@@ -184,7 +231,9 @@ impl View {
                     self.enter(Phase::Failed(Failure::Timeout), now);
                     return;
                 }
-                let frame = (elapsed.as_millis() / FRAME.as_millis()) as usize;
+                // 部屋に重ねる間は画面全体を描き直すので、動きを少なくする。
+                let interval = if self.shows_room() { FRAME * 4 } else { FRAME };
+                let frame = (elapsed.as_millis() / interval.as_millis()) as usize;
                 self.dirty |= frame != self.frame;
                 self.frame = frame;
             }
@@ -201,15 +250,27 @@ impl View {
 
     fn cancel(&mut self) {
         self.commands.push_back(Command::Discard);
-        self.commands.push_back(Command::Close);
+        self.leave(Screen::Main);
+    }
+
+    fn leave(&mut self, screen: Screen) {
+        self.commands.push_back(Command::Leave(screen));
+    }
+
+    fn record_if(&mut self, online: bool, now: Instant) {
+        if online {
+            self.record(now);
+        } else {
+            self.enter(Phase::Failed(Failure::Offline), now);
+        }
     }
 
     pub fn release(&mut self, release: Release, online: bool, now: Instant) {
         match &mut self.phase {
             Phase::Recording { .. } => {
-                if LEFT_BUTTON.button_tap(release) {
+                if CANCEL.button_tap(release) {
                     self.cancel();
-                } else if RIGHT_BUTTON.button_tap(release) {
+                } else if SEND.button_tap(release) {
                     let failure = if self.samples < MIN_SAMPLES {
                         Failure::TooShort
                     } else if !online {
@@ -223,37 +284,52 @@ impl View {
                     self.enter(Phase::Failed(failure), now);
                 }
             }
-            Phase::Sending | Phase::Transcribing | Phase::Thinking { .. } => {}
+            Phase::Sending | Phase::Transcribing | Phase::Thinking { .. } => {
+                if art::back_tapped(release) {
+                    self.leave(Screen::Main);
+                }
+            }
             Phase::Reply { lines, page } => {
                 let last = (lines.len() - 1) / LINES_PER_PAGE;
-                let dx = release.end.x - release.start.x;
-                let dy = release.end.y - release.start.y;
-                if release.tap && BACK.contains(release.start) && BACK.contains(release.end) {
-                    self.commands.push_back(Command::Close);
+                let previous = if *page == last {
+                    LAST_PREVIOUS
+                } else {
+                    PREVIOUS
+                };
+                if art::back_tapped(release) {
+                    self.leave(Screen::Main);
                 } else if *page == last && MIC.tapped(release) {
-                    if online {
-                        self.record(now);
-                    } else {
-                        self.enter(Phase::Failed(Failure::Offline), now);
-                    }
-                } else if dx >= 60 && dx > 2 * dy.abs() && *page > 0 {
+                    self.record_if(online, now);
+                } else if *page > 0 && previous.tapped(release) {
                     *page -= 1;
                     self.dirty = true;
-                } else if (release.near_tap || -dx >= 60 && -dx > 2 * dy.abs()) && *page < last {
+                } else if *page < last && NEXT.tapped(release) {
                     *page += 1;
                     self.dirty = true;
                 }
             }
+            Phase::Failed(Failure::Offline) => {
+                if art::back_tapped(release) {
+                    self.leave(Screen::Main);
+                } else if art::RECONNECT.button_tap(release) {
+                    self.leave(Screen::Connecting);
+                } else if art::WIFI_SETTINGS.button_tap(release) {
+                    self.leave(Screen::Setting(Setting::Wifi));
+                }
+            }
             Phase::Failed(failure) => {
-                if LEFT_BUTTON.button_tap(release) {
-                    self.commands.push_back(Command::Close);
-                } else if RIGHT_BUTTON.button_tap(release) {
-                    if *failure == Failure::Timeout {
-                        self.commands.push_back(Command::Check);
-                        self.enter(Phase::Transcribing, now);
-                    } else if online {
-                        self.record(now);
-                    }
+                let recovery = failure.recovery();
+                // ボタンの間が狭いので、余白を広げずに判定する。
+                let hit = |rect: Rect| {
+                    release.near_tap && rect.contains(release.start) && rect.contains(release.end)
+                };
+                if hit(recovery.leave()) {
+                    self.leave(Screen::Main);
+                } else if recovery.rerecord().is_some_and(hit) {
+                    self.record_if(online, now);
+                } else if recovery == Recovery::Check && hit(CHECK) {
+                    self.commands.push_back(Command::Check);
+                    self.enter(Phase::Transcribing, now);
                 }
             }
         }
@@ -265,144 +341,181 @@ impl View {
         if !std::mem::take(&mut self.dirty) {
             return None;
         }
-        let mut frame = if self.shows_room() {
-            TRANSPARENT.to_le_bytes().repeat(SIZE * SIZE)
-        } else {
-            self.backdrop.clone()
-        };
-        match &self.phase {
-            Phase::Recording { full } => self.draw_recording(&mut frame, *full),
-            Phase::Sending | Phase::Transcribing => {
-                let (state, detail) = if self.phase == Phase::Sending {
-                    ("送信中…", "声を送っています")
-                } else {
-                    ("聞き取り中…", "少し待ってください")
-                };
-                art::title(&mut frame, "お話し");
-                text::centered(&mut frame, 188, state, INK);
-                art::dots(&mut frame, 233, 248, self.frame);
-                text::centered(&mut frame, 284, detail, MUTED);
+        let backdrop = &mut self.backdrop;
+        Some(match &self.phase {
+            Phase::Recording { full } => {
+                let mut frame = backdrop.frame(if *full { art::RECORDED } else { art::RECORDING });
+                draw_recording(&mut frame, &self.levels, self.samples, *full);
+                frame
             }
-            Phase::Thinking { heard } => draw_thinking(&mut frame, heard, self.frame),
-            Phase::Reply { lines, page } => draw_reply(&mut frame, lines, *page),
-            Phase::Failed(failure) => draw_failure(&mut frame, *failure),
-        }
-        Some(frame)
-    }
-
-    fn draw_recording(&self, frame: &mut [u8], full: bool) {
-        if full {
-            art::title(frame, "録音できました");
-        } else {
-            art::title(frame, "録音中");
-            let dot = Circle {
-                x: 174,
-                y: 69,
-                radius: 8,
-            };
-            art::disc(frame, dot, CORAL);
-        }
-        // 新しい音を右端に加える。まだ音がない部分は細い線にする。
-        for bar in 0..BARS {
-            let level = (bar + self.levels.len())
-                .checked_sub(BARS)
-                .map_or(0, |index| usize::from(self.levels[index]));
-            let height = 4 + level * 76 / 100;
-            let color = if level == 0 { DIM } else { GOLD };
-            rectangle(frame, 100 + bar * 10, 170 - height / 2, 5, height, color);
-        }
-        let seconds = self.samples / SAMPLE_RATE;
-        let timer = format!("00:{seconds:02} / 00:{MAX_SECONDS:02}");
-        text::centered(frame, 240, &timer, MUTED);
-        button(frame, LEFT_BUTTON, "やめる", false);
-        button(frame, RIGHT_BUTTON, "送る", true);
+            Phase::Sending => {
+                let mut frame = backdrop.frame(art::SENDING);
+                // 転送量を測れるまでは、割合を示さずに動きだけを見せる。
+                let step = self.frame % 24;
+                let offset = step.min(24 - step) * 14;
+                let bar = Rect(112 + offset, 294, 74, 6);
+                rounded(&mut frame, bar, 3, GOLD, 0, 0..SIZE);
+                frame
+            }
+            Phase::Transcribing => {
+                let mut frame = backdrop.frame(art::RECOGNIZING);
+                art::ring(&mut frame, 326, 17, self.frame);
+                frame
+            }
+            Phase::Thinking { heard } => draw_thinking(backdrop, heard, self.frame),
+            Phase::Reply { lines, page } => draw_reply(backdrop, lines, *page),
+            Phase::Failed(failure) => draw_failure(backdrop, *failure),
+        })
     }
 }
 
 /// 部屋の画素に重ねる会話の表示。部屋を見せる位置では `None`。
 pub fn overlay_pixel(overlay: &[u8], x: usize, y: usize) -> Option<u16> {
     let at = (y * SIZE + x) * 2;
-    let color = u16::from_le_bytes([overlay[at], overlay[at + 1]]);
-    (color != TRANSPARENT).then_some(color)
+    art::opaque(u16::from_le_bytes([overlay[at], overlay[at + 1]]))
 }
 
-/// 部屋の上でも読めるように、緑の地と金の線を付けた枠。
-fn panel(frame: &mut [u8], rect: Rect, radius: usize) {
-    let Rect(x, y, width, height) = rect;
-    rounded(frame, rect, radius, GOLD, 0, 0..SIZE);
-    let inner = Rect(x + 2, y + 2, width - 4, height - 4);
-    rounded(frame, inner, radius - 2, CARD, 0, 0..SIZE);
-}
-
-fn label(frame: &mut [u8], y: usize, value: &str) {
-    let width = text::width(value) + 32;
-    panel(frame, Rect((SIZE - width) / 2, y, width, 42), 13);
-    text::centered(frame, y + 8, value, INK);
-}
-
-/// 吹き出しから、いつもの位置にいるミルナへ向けた尾。
-fn tail(frame: &mut [u8], bottom: usize) {
-    for row in 0..22 {
-        let half = (22 - row) / 2;
-        rectangle(frame, 246 - half, bottom - 2 + row, half * 2 + 1, 1, GOLD);
-        if half > 2 {
-            rectangle(frame, 248 - half, bottom - 2 + row, half * 2 - 3, 1, CARD);
+/// 決まった文字だけの字形を並べる。
+fn draw_digits<const WIDTH: usize>(
+    frame: &mut [u8],
+    (mut x, y): (usize, usize),
+    masks: &[u8],
+    value: &str,
+    color: u16,
+    advance: impl Fn(u8) -> usize,
+) {
+    let cell = masks.len() / 11;
+    for character in value.bytes() {
+        let step = advance(character);
+        if character != b' ' {
+            // `/` と `:` は数字の次の、最後のセルにある。
+            let index = if character.is_ascii_digit() {
+                usize::from(character - b'0')
+            } else {
+                10
+            };
+            let left = x + step / 2 - WIDTH / 2;
+            draw_tinted_mask::<WIDTH>(frame, left, y, &masks[index * cell..][..cell], color);
         }
+        x += step;
     }
 }
 
-fn draw_thinking(frame: &mut [u8], heard: &str, step: usize) {
-    let mut lines = text::wrap(heard, 10 * text::CELL);
-    let more = lines.len() > 1;
-    lines.truncate(1);
-    if let Some(mut line) = lines.pop() {
-        if more {
-            line.push('…');
+fn draw_recording(frame: &mut [u8], levels: &VecDeque<u8>, samples: usize, full: bool) {
+    const TIMER: &[u8; 11 * 28 * 44] = include_bytes!("../../../assets/ui/voice-timer.bin");
+    // マイクから音が届くまでは、録音中と示さない。
+    if samples > 0 && !full {
+        let dot = Circle {
+            x: 233,
+            y: 126,
+            radius: 5,
+        };
+        art::disc(frame, dot, CORAL);
+    }
+    // 新しい音を右端に加える。上の案内と重ならない高さに収める。
+    for bar in 0..BARS {
+        let level = (bar + levels.len())
+            .checked_sub(BARS)
+            .map_or(0, |index| usize::from(levels[index]));
+        let height = 4 + level * 58 / 100;
+        let color = if level == 0 { DIM } else { GOLD };
+        let y = 194 - height / 2;
+        rectangle(frame, 97 + bar * 8, y + 1, 4, height - 2, color);
+        rectangle(frame, 98 + bar * 8, y, 2, height, color);
+    }
+    let timer = format!("00:{:02}", samples / SAMPLE_RATE);
+    let advance = |c| if c == b':' { 14 } else { 24 };
+    draw_digits::<28>(frame, (178, 234), TIMER, &timer, INK, advance);
+}
+
+fn draw_lines(frame: &mut [u8], y: usize, lines: &[String]) {
+    for (row, line) in lines.iter().enumerate() {
+        text::centered(frame, y + row * LINE_HEIGHT, line, INK);
+    }
+}
+
+fn draw_thinking(backdrop: &mut Backdrop, heard: &str, step: usize) -> Vec<u8> {
+    let mut lines = text::wrap(heard, LINE_WIDTH);
+    if lines.len() > LINES_PER_PAGE {
+        // 全文ではないことが分かるように、末尾に「…」を付ける。
+        lines.truncate(LINES_PER_PAGE);
+        let line = &mut lines[LINES_PER_PAGE - 1];
+        while text::width(line) + text::EM > LINE_WIDTH {
+            line.pop();
         }
-        label(frame, 84, &line);
+        line.push('…');
     }
-    let Rect(x, y, width, height) = Rect(196, 160, 100, 52);
-    panel(frame, Rect(x, y, width, height), 22);
-    tail(frame, y + height);
-    art::dots(frame, (x + width / 2) as i32, (y + height / 2) as i32, step);
-    label(frame, 396, "考え中…");
+    let (source, y) = if lines.len() < LINES_PER_PAGE {
+        (art::WAITING, 192)
+    } else {
+        (art::WAITING_LONG, 210)
+    };
+    let mut frame = backdrop.frame(source);
+    draw_lines(&mut frame, 113, &lines);
+    for dot in 0..3 {
+        let (radius, color) = if step % 3 == dot {
+            (2, INK)
+        } else {
+            (1, MUTED)
+        };
+        let x = 324 + dot as i32 * 7;
+        art::disc(&mut frame, Circle { x, y, radius }, color);
+    }
+    frame
 }
 
-fn draw_reply(frame: &mut [u8], lines: &[String], page: usize) {
-    let Rect(_, y, _, height) = BUBBLE;
-    panel(frame, BUBBLE, 24);
-    tail(frame, y + height);
-    let shown = &lines[page * LINES_PER_PAGE..lines.len().min((page + 1) * LINES_PER_PAGE)];
-    let top = y + (height - shown.len() * LINE_HEIGHT) / 2 + (LINE_HEIGHT - text::CELL) / 2;
-    for (row, line) in shown.iter().enumerate() {
-        text::draw(frame, BUBBLE_TEXT_X, top + row * LINE_HEIGHT, line, INK);
-    }
+fn page_lines(lines: &[String], page: usize) -> Range<usize> {
+    page * LINES_PER_PAGE..lines.len().min((page + 1) * LINES_PER_PAGE)
+}
+
+fn draw_reply(backdrop: &mut Backdrop, lines: &[String], page: usize) -> Vec<u8> {
+    const PAGE: &[u8; 11 * 10 * 18] = include_bytes!("../../../assets/ui/voice-page.bin");
     let pages = lines.len().div_ceil(LINES_PER_PAGE);
-    if page + 1 < pages {
-        label(frame, 396, &format!("次へ {}/{pages}", page + 1));
-    } else {
-        // 最後のページでは、部屋と同じ位置のマイクから続けて話せる。
-        art::draw_mic(frame);
+    // 3行のページは2行用の枠に入らない。
+    let (source, center) = match (page, pages) {
+        (_, 1) if lines.len() < LINES_PER_PAGE => (art::REPLY, 129),
+        (_, 1) => (art::REPLY_TALL, 132),
+        (0, _) => (art::REPLY_FIRST, 132),
+        _ if page + 1 == pages => (art::REPLY_LAST, 132),
+        _ => (art::REPLY_MIDDLE, 132),
+    };
+    let mut frame = backdrop.frame(source);
+    let shown = &lines[page_lines(lines, page)];
+    let top = center - (shown.len() - 1) * LINE_HEIGHT / 2;
+    draw_lines(&mut frame, top, shown);
+    if pages > 1 {
+        let number = format!("{} / {pages}", page + 1);
+        let width = number.len() * 9;
+        let x = (SIZE - width) / 2;
+        let y = if page + 1 == pages { 344 } else { 377 };
+        // 部屋の明るさによらず読めるように、濃い地を敷く。
+        let plate = Rect(x - 8, y - 2, width + 16, 20);
+        rounded(&mut frame, plate, 10, 0x1963, 0, 0..SIZE);
+        draw_digits::<10>(&mut frame, (x, y), PAGE, &number, MUTED, |_| 9);
     }
-    art::back(frame);
+    frame
 }
 
-fn draw_failure(frame: &mut [u8], failure: Failure) {
+fn draw_failure(backdrop: &mut Backdrop, failure: Failure) -> Vec<u8> {
     let lines = match failure {
-        Failure::Offline => ["通信できません", "Wi-Fiを確かめてください"],
-        Failure::Microphone => ["マイクが使えません", "少し待って試してください"],
-        Failure::TooShort => ["録音が短すぎます", "もう一度話してください"],
-        Failure::NoSpeech => ["聞き取れませんでした", "もう一度話してください"],
-        Failure::Network => ["送信できませんでした", "もう一度話してください"],
-        Failure::Timeout => ["時間がかかっています", "返事を確かめられます"],
-        Failure::Unavailable => ["まだお話しできません", "準備中です"],
+        Failure::Offline => {
+            let lines = ["通信がつながりません。", "もう一度つないでみてね。"];
+            return art::draw_offline(backdrop, lines);
+        }
+        Failure::Microphone => ["声を録音できませんでした。", "もう一度試してみてね。"],
+        Failure::TooShort => ["声が短すぎたみたいです。", "もう一度話しかけてね。"],
+        Failure::NoSpeech => ["ことばを聞き取れませんでした。", "もう一度話しかけてね。"],
+        Failure::Network => ["声を届けられませんでした。", "もう一度話しかけてね。"],
+        Failure::Timeout => ["返事を受け取れませんでした。", "もう一度試してみてね。"],
+        Failure::Unavailable => ["まだお話しできません。", "もう少し待っていてね。"],
     };
-    let retry = if failure == Failure::Timeout {
-        "確かめる"
-    } else {
-        "もう一度"
-    };
-    art::notice(frame, "お話し", lines, ["部屋へ", retry]);
+    let mut frame = backdrop.frame(match failure.recovery() {
+        Recovery::Check => art::ERROR,
+        Recovery::Rerecord => art::ERROR_RERECORD,
+        Recovery::Return => art::ERROR_RETURN,
+    });
+    art::message(&mut frame, 203, 27, lines);
+    frame
 }
 
 /// Worker につながる前に画面の流れを試すための、決まった応答。

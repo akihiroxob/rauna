@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::Point;
+use crate::{inbox::compose::BACK, ui::Point};
 
 fn at(x: i32, y: i32) -> Release {
     let point = Point { x, y };
@@ -22,7 +22,7 @@ fn commands(view: &mut View) -> Vec<Command> {
 fn sent(now: Instant) -> View {
     let mut view = View::open(true, now);
     view.capture(SAMPLE_RATE, 50);
-    view.release(press(RIGHT_BUTTON), true, now);
+    view.release(press(SEND), true, now);
     assert_eq!(commands(&mut view), [Command::Record, Command::Send]);
     view
 }
@@ -36,11 +36,15 @@ fn cancel_and_closing_the_lid_discard_the_recording() {
         if lid {
             view.lid_closed();
         } else {
-            view.release(press(LEFT_BUTTON), true, now);
+            view.release(press(CANCEL), true, now);
         }
         assert_eq!(
             commands(&mut view),
-            [Command::Record, Command::Discard, Command::Close]
+            [
+                Command::Record,
+                Command::Discard,
+                Command::Leave(Screen::Main)
+            ]
         );
     }
     // 送信したあとは、蓋を閉じても処理を取り消さない。
@@ -56,31 +60,54 @@ fn the_limit_stops_without_sending_and_short_or_offline_audio_is_discarded() {
     view.capture(MAX_SAMPLES + 10, 50);
     assert_eq!(view.phase, Phase::Recording { full: true });
     assert_eq!(commands(&mut view), [Command::Record]);
-    view.release(press(RIGHT_BUTTON), false, now);
+    view.release(press(SEND), false, now);
     assert_eq!(view.phase, Phase::Failed(Failure::Offline));
     assert_eq!(commands(&mut view), [Command::Discard]);
 
     let mut view = View::open(true, now);
-    view.release(press(RIGHT_BUTTON), true, now);
+    view.release(press(SEND), true, now);
     assert_eq!(view.phase, Phase::Failed(Failure::TooShort));
     assert_eq!(commands(&mut view), [Command::Record, Command::Discard]);
 
     let mut view = View::open(false, now);
     assert_eq!(view.phase, Phase::Failed(Failure::Offline));
-    view.release(press(RIGHT_BUTTON), false, now);
-    assert!(commands(&mut view).is_empty());
+    for (button, screen) in [
+        (art::RECONNECT, Screen::Connecting),
+        (art::WIFI_SETTINGS, Screen::Setting(Setting::Wifi)),
+        (BACK, Screen::Main),
+    ] {
+        view.release(press(button), false, now);
+        assert_eq!(commands(&mut view), [Command::Leave(screen)]);
+    }
 }
 
 #[test]
 fn send_is_accepted_once_and_waiting_times_out_into_a_check() {
     let now = Instant::now();
     let mut view = sent(now);
-    view.release(press(RIGHT_BUTTON), true, now);
+    view.release(press(SEND), true, now);
     assert!(commands(&mut view).is_empty());
     view.tick(now + WAIT_LIMIT);
     assert_eq!(view.phase, Phase::Failed(Failure::Timeout));
-    view.release(press(RIGHT_BUTTON), true, now);
+    view.release(press(CHECK), true, now);
     assert_eq!(commands(&mut view), [Command::Check]);
+    // 待っている間も部屋へ戻れる。
+    view.release(press(BACK), true, now);
+    assert_eq!(commands(&mut view), [Command::Leave(Screen::Main)]);
+}
+
+#[test]
+fn errors_offer_only_the_actions_that_can_work() {
+    let now = Instant::now();
+    let mut view = sent(now);
+    view.update(Update::Failed(Failure::NoSpeech), now);
+    view.release(press(Recovery::Rerecord.rerecord().unwrap()), true, now);
+    assert_eq!(commands(&mut view), [Command::Record]);
+
+    let mut view = sent(now);
+    view.update(Update::Failed(Failure::Unavailable), now);
+    view.release(press(Recovery::Return.leave()), true, now);
+    assert_eq!(commands(&mut view), [Command::Leave(Screen::Main)]);
 }
 
 #[test]
@@ -100,14 +127,21 @@ fn every_reply_line_is_reachable_before_the_next_microphone() {
             panic!("Reply was replaced");
         };
         let (page, pages) = (*page, lines.len().div_ceil(LINES_PER_PAGE));
-        read +=
-            &lines[page * LINES_PER_PAGE..lines.len().min((page + 1) * LINES_PER_PAGE)].concat();
+        read += &lines[page_lines(lines, page)].concat();
         if page + 1 == pages {
             break;
         }
-        view.release(press(BUBBLE), true, now);
+        view.release(at(NEXT.x, NEXT.y), true, now);
     }
     assert_eq!(read, reply);
+    let page = |view: &View| match view.phase {
+        Phase::Reply { page, .. } => page,
+        _ => panic!("Reply was replaced"),
+    };
+    let last = page(&view);
+    view.release(at(LAST_PREVIOUS.x, LAST_PREVIOUS.y), true, now);
+    assert_eq!(page(&view), last - 1);
+    view.release(at(NEXT.x, NEXT.y), true, now);
     view.release(at(MIC.x, MIC.y), true, now);
     assert_eq!(commands(&mut view), [Command::Record]);
 }

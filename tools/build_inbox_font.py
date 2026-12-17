@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 # Output name, square cell size, font size, baseline.
-TABLES = [("inbox-jp.bin", 20, 17, 16), ("talk-jp.bin", 26, 24, 22)]
+TABLES = [("inbox-jp.bin", 20, 17, 16), ("talk-jp.bin", 22, 21, 19)]
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("font", type=Path)

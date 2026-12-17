@@ -78,6 +78,8 @@ pub struct Navigation {
     release: Option<Release>,
     unread_envelope: bool,
     message_detail: bool,
+    /// 接続できない画面から開いた Wi-Fi 設定は、戻るときに接続を確かめ直す。
+    wifi_for_connection: bool,
 }
 
 struct Gesture {
@@ -142,6 +144,7 @@ impl Navigation {
     pub fn show(&mut self, screen: Screen) {
         self.cancel_pointer();
         self.release = None;
+        self.wifi_for_connection = screen == Screen::Setting(Setting::Wifi);
         self.screen = screen;
     }
 
@@ -235,7 +238,12 @@ impl Navigation {
                         })
                     };
                     if let Some(next) = next {
-                        self.screen = next;
+                        let checks_connection = std::mem::take(&mut self.wifi_for_connection);
+                        self.screen = if checks_connection {
+                            Screen::Connecting
+                        } else {
+                            next
+                        };
                         self.release = None;
                     } else if matches!(
                         self.screen,
@@ -702,5 +710,21 @@ mod tests {
         let automatic = nav.wifi().attempt().unwrap();
         assert!(!automatic.manual);
         assert!(automatic.credentials == saved);
+    }
+
+    #[test]
+    fn wifi_settings_opened_from_a_connection_error_return_to_the_connection() {
+        let mut nav = Navigation::default();
+        for expected in [Screen::Connecting, Screen::Settings] {
+            if expected == Screen::Connecting {
+                nav.show(Screen::Setting(Setting::Wifi));
+            } else {
+                nav.screen = Screen::Setting(Setting::Wifi);
+            }
+            let back = Point { x: 33, y: 233 };
+            nav.handle(PointerEvent::Down(back));
+            nav.handle(PointerEvent::Up(back));
+            assert_eq!(nav.screen(), expected);
+        }
     }
 }

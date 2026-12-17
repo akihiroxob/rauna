@@ -262,8 +262,12 @@ fn main() {
         }
         if screen == Screen::Talk {
             let talk = talk.get_or_insert_with(|| talk::Talk::open(demo, can_talk, now));
-            if talk.update(release, can_talk, now) {
-                navigation.lock().unwrap().show(Screen::Main);
+            if let Some(next) = talk.update(release, can_talk, now) {
+                let mut nav = navigation.lock().unwrap();
+                if next == Screen::Connecting {
+                    nav.wifi_mut().reconnect();
+                }
+                nav.show(next);
             }
         } else {
             talk = None;
@@ -337,7 +341,7 @@ fn main() {
             );
             let updated = room.draw(state, dt_ms).expect("Room rendering failed");
             // 重ねる表示が変わったら、その下の部屋も含めて描き直す。
-            let next_overlay = Some((talk.is_some(), inbox.has_unread(), can_talk));
+            let next_overlay = Some((talk.is_some(), inbox.has_unread()));
             let rows = if room_overlay != next_overlay || talk_changed {
                 0..HEIGHT
             } else {
@@ -354,7 +358,6 @@ fn main() {
                 let overlay = talk.as_ref().map_or(
                     Overlay::Room {
                         unread: inbox.has_unread(),
-                        online: can_talk,
                     },
                     |talk| Overlay::Talk(&talk.overlay),
                 );

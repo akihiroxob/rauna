@@ -1,27 +1,67 @@
-//! 接続画面と会話画面で共用する部品。枠と配色はほかの画面に揃える。
+//! 接続画面と会話画面の絵。変わらない部分は `tools/build_ui_previews.swift` で作る。
 
 use super::text;
 use crate::{
     inbox::{
-        bitmap::{rectangle, rounded},
-        compose::Rect,
+        bitmap::{self, rectangle},
+        compose::{BACK, Rect},
     },
     preview::decode_background,
     ui::{DISPLAY_SIZE, Point, Release},
 };
 
-const SIZE: usize = DISPLAY_SIZE as usize;
-const BACKDROP: &[u8] = include_bytes!("../../../../assets/ui/plain.rgb565.zlib");
+macro_rules! asset {
+    ($name:literal) => {
+        include_bytes!(concat!("../../../../assets/ui/", $name, ".rgb565.zlib")).as_slice()
+    };
+}
 
-// 受信箱と同じ色。
-pub const INK: u16 = 0xf71a;
-pub const MUTED: u16 = 0xb657;
-pub const GOLD: u16 = 0xf652;
-pub const CARD: u16 = 0x3288;
-pub const BUTTON: u16 = 0xc5b1;
-pub const BUTTON_INK: u16 = 0x1964;
-pub const DIM: u16 = 0x51c3;
-pub const CORAL: u16 = 0xdc2f;
+pub const CONNECTING: &[u8] = asset!("voice_connecting");
+pub const OFFLINE: &[u8] = asset!("voice_offline");
+pub const RECORDING: &[u8] = asset!("voice_recording");
+pub const RECORDED: &[u8] = asset!("voice_recorded");
+pub const SENDING: &[u8] = asset!("voice_sending");
+pub const RECOGNIZING: &[u8] = asset!("voice_recognizing");
+pub const ERROR: &[u8] = asset!("voice_error");
+pub const ERROR_RERECORD: &[u8] = asset!("voice_error_rerecord");
+pub const ERROR_RETURN: &[u8] = asset!("voice_error_return");
+// ここから下は部屋に重ねる。
+pub const WAITING: &[u8] = asset!("voice_waiting");
+pub const WAITING_LONG: &[u8] = asset!("voice_waiting_long");
+pub const REPLY: &[u8] = asset!("voice_reply");
+pub const REPLY_TALL: &[u8] = asset!("voice_reply_tall");
+pub const REPLY_FIRST: &[u8] = asset!("voice_reply_first");
+pub const REPLY_MIDDLE: &[u8] = asset!("voice_reply_middle");
+pub const REPLY_LAST: &[u8] = asset!("voice_reply_last");
+
+pub const INK: u16 = 0xeef7;
+pub const MUTED: u16 = 0xa636;
+pub const GOLD: u16 = 0xd5f2;
+pub const DIM: u16 = 0x534b;
+pub const CORAL: u16 = 0xcbed;
+
+/// この色の画素には会話の表示を重ねず、部屋を見せる。
+pub const TRANSPARENT: u16 = 0xf81f;
+
+pub const RECONNECT: Rect = Rect(112, 286, 242, 44);
+pub const WIFI_SETTINGS: Rect = Rect(112, 343, 242, 44);
+
+/// 直前に使った絵を展開したまま持ち、動きを描くたびの展開を避ける。
+#[derive(Default)]
+pub struct Backdrop {
+    source: &'static [u8],
+    pixels: Vec<u8>,
+}
+
+impl Backdrop {
+    pub fn frame(&mut self, source: &'static [u8]) -> Vec<u8> {
+        if !std::ptr::eq(self.source, source) {
+            self.pixels = decode_background(source).expect("Decoding a voice screen failed");
+            self.source = source;
+        }
+        self.pixels.clone()
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Circle {
@@ -40,51 +80,27 @@ impl Circle {
     }
 }
 
-/// メイン画面のマイクボタン。ミルナに重ならないよう足元より下に置く。
-/// 見た目は直径68 px、押せる範囲は直径80 px。
+/// マイクを押せる範囲。見た目は直径58 px で、部屋と返答で共用する。
 pub const MIC: Circle = Circle {
     x: 233,
-    y: 422,
-    radius: 40,
+    y: 400,
+    radius: 36,
 };
-const MIC_FACE: i32 = 34;
-pub const MIC_ROWS: std::ops::Range<usize> = 388..458;
-pub const MIC_COLUMNS: std::ops::Range<usize> = 198..268;
+pub const MIC_ROWS: std::ops::Range<usize> = 366..450;
+pub const MIC_COLUMNS: std::ops::Range<usize> = 192..274;
+const MIC_PIXELS: &[u8; 82 * 84 * 2] = include_bytes!("../../../../assets/ui/voice-mic.bin");
 
 /// 部屋の描画に重ねるマイクボタンの画素。ボタンの外は `None`。
-pub fn mic_pixel(x: usize, y: usize, online: bool) -> Option<u16> {
-    let (dx, dy) = (x as i32 - MIC.x, y as i32 - MIC.y);
-    let distance = dx * dx + dy * dy;
-    if distance > MIC_FACE * MIC_FACE {
+pub fn mic_pixel(x: usize, y: usize) -> Option<u16> {
+    if !MIC_ROWS.contains(&y) || !MIC_COLUMNS.contains(&x) {
         return None;
     }
-    let (rim, ink) = if online { (GOLD, INK) } else { (DIM, MUTED) };
-    if distance >= (MIC_FACE - 3).pow(2) {
-        return Some(rim);
-    }
-    // 使えないときは色に加えて斜線でも示す。
-    if !online && (dx + dy).abs() <= 1 && dx.abs() <= 17 {
-        return Some(CORAL);
-    }
-    let capsule = dx * dx + (dy - dy.clamp(-12, -2)).pow(2) <= 49;
-    let cup = dx * dx + (dy + 2).pow(2);
-    let holder = dy >= -2 && (12 * 12..=15 * 15).contains(&cup);
-    let stand = dx.abs() <= 1 && (12..20).contains(&dy) || dx.abs() <= 8 && (19..22).contains(&dy);
-    Some(if capsule || holder || stand {
-        ink
-    } else {
-        BUTTON_INK
-    })
+    let at = ((y - MIC_ROWS.start) * MIC_COLUMNS.len() + x - MIC_COLUMNS.start) * 2;
+    opaque(u16::from_le_bytes([MIC_PIXELS[at], MIC_PIXELS[at + 1]]))
 }
 
-pub fn draw_mic(frame: &mut [u8]) {
-    for y in MIC_ROWS {
-        for x in MIC_COLUMNS {
-            if let Some(color) = mic_pixel(x, y, true) {
-                rectangle(frame, x, y, 1, 1, color);
-            }
-        }
-    }
+pub fn opaque(color: u16) -> Option<u16> {
+    (color != TRANSPARENT).then_some(color)
 }
 
 pub fn disc(frame: &mut [u8], Circle { x, y, radius }: Circle, color: u16) {
@@ -96,70 +112,34 @@ pub fn disc(frame: &mut [u8], Circle { x, y, radius }: Circle, color: u16) {
     }
 }
 
-pub fn backdrop() -> Vec<u8> {
-    decode_background(BACKDROP).expect("Decoding the embedded backdrop failed")
-}
-
-/// ほかの画面と同じ位置の見出し。下の罫線は背景に含まれる。
-pub fn title(frame: &mut [u8], value: &str) {
-    text::centered(frame, 56, value, INK);
-}
-
-/// 待機中の点。進み具合は分からないので割合を示さない。
-pub fn dots(frame: &mut [u8], x: i32, y: i32, step: usize) {
-    for dot in 0..3 {
-        let (radius, color) = if step % 3 == dot {
-            (6, GOLD)
-        } else {
-            (4, MUTED)
+/// 待っている間だけ回る、輪の4分の1の弧。
+pub fn ring(frame: &mut [u8], y: i32, radius: i32, step: usize) {
+    use std::f32::consts::FRAC_PI_4;
+    for part in 0..=24 {
+        let angle = (step % 8) as f32 * FRAC_PI_4 + part as f32 * FRAC_PI_4 / 12.0;
+        let dot = Circle {
+            x: 233 + (angle.sin() * radius as f32).round() as i32,
+            y: y - (angle.cos() * radius as f32).round() as i32,
+            radius: 1,
         };
-        let x = x + (dot as i32 - 1) * 24;
-        disc(frame, Circle { x, y, radius }, color);
+        disc(frame, dot, GOLD);
     }
 }
 
-pub const LEFT_BUTTON: Rect = Rect(92, 312, 134, 60);
-pub const RIGHT_BUTTON: Rect = Rect(240, 312, 134, 60);
-
-pub fn button(frame: &mut [u8], rect: Rect, label: &str, primary: bool) {
-    let Rect(x, y, width, height) = rect;
-    let (fill, ink) = if primary {
-        (BUTTON, BUTTON_INK)
-    } else {
-        (CARD, INK)
-    };
-    rounded(frame, rect, 13, fill, 0, 0..SIZE);
-    text::draw(
-        frame,
-        x + (width - text::width(label)) / 2,
-        y + (height - text::CELL) / 2,
-        label,
-        ink,
-    );
+/// 戻るの矢印。絵より広い範囲で受け付ける。
+pub fn back_tapped(release: Release) -> bool {
+    release.tap && BACK.contains(release.start) && BACK.contains(release.end)
 }
 
-/// 2つのボタンで次の操作を選ぶ、つながらないときなどの画面。
-pub fn notice(frame: &mut [u8], heading: &str, lines: [&str; 2], buttons: [&str; 2]) {
-    title(frame, heading);
-    text::centered(frame, 166, lines[0], INK);
-    text::centered(frame, 218, lines[1], MUTED);
-    button(frame, LEFT_BUTTON, buttons[0], false);
-    button(frame, RIGHT_BUTTON, buttons[1], true);
+/// 本文と補助の2行。`y` はベースライン。
+pub fn message(frame: &mut [u8], y: usize, gap: usize, lines: [&str; 2]) {
+    text::centered(frame, y, lines[0], INK);
+    bitmap::centered(frame, y + gap - 16, lines[1], MUTED);
 }
 
-/// 部屋の上でも見える、左端中央の戻る矢印。
-pub fn back(frame: &mut [u8]) {
-    disc(
-        frame,
-        Circle {
-            x: 40,
-            y: 233,
-            radius: 22,
-        },
-        BUTTON_INK,
-    );
-    for i in 0..10 {
-        rectangle(frame, 34 + i, 233 - i, 3, 2, INK);
-        rectangle(frame, 34 + i, 232 + i, 3, 2, INK);
-    }
+/// 接続できないときの画面。起動時と会話で共用する。
+pub fn draw_offline(backdrop: &mut Backdrop, lines: [&str; 2]) -> Vec<u8> {
+    let mut frame = backdrop.frame(OFFLINE);
+    message(&mut frame, 225, 28, lines);
+    frame
 }

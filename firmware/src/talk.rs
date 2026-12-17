@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use rauna_app::audio::{MAX_SAMPLES, Recording, SAMPLE_RATE};
 use rauna_app::talk::{Command, DemoReply, Failure, Update, View};
-use rauna_app::ui::Release;
+use rauna_app::ui::{Release, Screen};
 
 use crate::mic::Mic;
 
@@ -30,8 +30,13 @@ impl Talk {
         }
     }
 
-    /// 部屋へ戻るときに `true` を返す。
-    pub fn update(&mut self, release: Option<Release>, online: bool, now: Instant) -> bool {
+    /// 会話を離れるときに、次の画面を返す。
+    pub fn update(
+        &mut self,
+        release: Option<Release>,
+        online: bool,
+        now: Instant,
+    ) -> Option<Screen> {
         if let Some(mic) = &mut self.mic {
             self.view.capture(mic.samples(), mic.level());
             if let Some(result) = mic.poll() {
@@ -77,9 +82,9 @@ impl Talk {
                     self.sending = true;
                 }
                 Command::Check => self.answer(now),
-                Command::Close => {
+                Command::Leave(screen) => {
                     self.discard();
-                    return true;
+                    return Some(screen);
                 }
             }
         }
@@ -89,7 +94,7 @@ impl Talk {
             self.sending = false;
             self.deliver(recording, now);
         }
-        false
+        None
     }
 
     fn discard(&mut self) {
