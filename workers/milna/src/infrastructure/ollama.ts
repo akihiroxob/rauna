@@ -32,13 +32,19 @@ function readReply(reply: unknown, context: ChatContext) {
     return undefined;
   }
   const text = reply.text.trim();
-  const ids = reply.usedFactIds as unknown[];
-  const allowed = new Set(context.facts.map(fact => fact.id));
-  if (!text || text.length > 300 || /\b(?:facts|usedFactIds|tasteReward|breakfastToday|relativeDay)\b/i.test(text) ||
-      !ids.every(id => (typeof id === "number" || typeof id === "string") && allowed.has(id))) {
+  if (!text || text.length > 300 || /\b(?:facts|usedFactIds|tasteReward|breakfastToday|relativeDay)\b/i.test(text)) {
     return undefined;
   }
-  return { text, usedFactIds: [...new Set(ids as MemoryId[])] };
+  const allowed = new Map(context.facts.map(fact => [String(fact.id), fact.id]));
+  const ids = new Set<MemoryId>();
+  for (const id of reply.usedFactIds as unknown[]) {
+    if (typeof id !== "number" && typeof id !== "string") return undefined;
+    // Models sometimes quote a numeric ID. Resolve it to the actual supplied fact.
+    const supplied = allowed.get(String(id));
+    if (supplied === undefined) return undefined;
+    ids.add(supplied);
+  }
+  return { text, usedFactIds: [...ids] };
 }
 
 const understandSystem = [

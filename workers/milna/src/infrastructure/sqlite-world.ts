@@ -1,3 +1,4 @@
+import { createChatSchema } from "./sqlite-chat.js";
 import { firstMeetingWithFia, rememberApple, type Memory, type TaggedMemory } from "../domain/memory.js";
 import type { ChatActivity, ChatFact } from "../application/chat-context.js";
 import type { Checkpoint, InitialWorld, WorldStorage } from "../application/world.js";
@@ -40,7 +41,7 @@ export class SqliteWorld implements WorldStorage {
         )`);
         sql.exec("INSERT INTO schema_version VALUES (1)");
       }
-      if (versions.length > 1 || version < 0 || version > 6) {
+      if (versions.length > 1 || version < 0 || version > 7) {
         throw new Error("Unsupported world schema");
       }
       if (version < 2) {
@@ -142,6 +143,10 @@ export class SqliteWorld implements WorldStorage {
         sql.exec("DROP TABLE meal_memories_v5");
         this.saveMemory(firstMeetingWithFia);
         sql.exec("UPDATE schema_version SET version = 6");
+      }
+      if (version < 7) {
+        createChatSchema(sql);
+        sql.exec("UPDATE schema_version SET version = 7");
       }
     });
   }

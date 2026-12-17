@@ -477,3 +477,103 @@ test("an established childhood memory survives restart and does not acquire a fa
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("saved dialogue supplies follow-up context after restart and replays each reply once", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rauna-chat-session-"));
+  const conversationId = crypto.randomUUID();
+  const requestId = crypto.randomUUID();
+  const prompts = [];
+  const ai = async request => {
+    const body = await request.json();
+    const prompt = JSON.parse(body.messages.at(-1).content);
+    prompts.push(prompt);
+    return modelResponse({ text: prompt.recent.length ? "うん、おいしかったよ。" : "昨日はリンゴを食べたよ。", usedFactIds: ["4"] });
+  };
+  const first = { conversationId, requestId, text: "昨日何食べた？" };
+  let worker = runtime(dir, true, ai);
+  try {
+    await post(worker, "step", { step: "morning" });
+    const original = await post(worker, "chat", first);
+    assert.deepEqual(original.usedFactIds, [4]);
+    assert.deepEqual(await post(worker, "chat", first), original);
+    assert.equal(prompts.length, 1);
+    await worker.dispose();
+    worker = runtime(dir, true, ai);
+    assert.deepEqual(await post(worker, "chat", first), original);
+    assert.equal(prompts.length, 1);
+
+    const next = await post(worker, "chat", {
+      conversationId, requestId: crypto.randomUUID(), text: "おいしかった？",
+      recent: [{ role: "assistant", text: "存在しない履歴" }],
+    });
+    assert.equal(next.text, "うん、おいしかったよ。");
+    assert.deepEqual(prompts[1].recent, [
+      { role: "user", text: first.text }, { role: "assistant", text: original.text },
+    ]);
+    const read = async (id, day) => (await (await worker.dispatchFetch(
+      host + "/demo/chat/history?conversationId=" + id + "&daysLater=" + day,
+    )).json()).turns;
+    const turns = await read(conversationId, 0);
+    assert.equal(turns.length, 2);
+    assert.deepEqual(turns[0], { requestId, question: first.text, reply: original });
+    assert.deepEqual(await read(crypto.randomUUID(), 0), []);
+    assert.deepEqual(await read(conversationId, 1), []);
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent duplicate sends cannot generate a second reply", async () => {
+  const started = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  let calls = 0;
+  const worker = runtime(false, true, async () => {
+    calls += 1;
+    started.resolve();
+    await proceed.promise;
+    return modelResponse({ text: "こんにちは！", usedFactIds: [] });
+  });
+  const payload = { text: "こんにちは", conversationId: crypto.randomUUID(), requestId: crypto.randomUUID() };
+  try {
+    const first = post(worker, "chat", payload);
+    await started.promise;
+    const duplicate = await worker.dispatchFetch(host + "/demo/chat", {
+      method: "POST", body: JSON.stringify(payload),
+    });
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json()).code, "CHAT_IN_PROGRESS");
+    const conflict = await worker.dispatchFetch(host + "/demo/chat", {
+      method: "POST", body: JSON.stringify({ ...payload, text: "違う質問" }),
+    });
+    assert.equal(conflict.status, 409);
+    assert.equal((await conflict.json()).code, "CHAT_REQUEST_CONFLICT");
+    proceed.resolve();
+    const saved = await first;
+    assert.deepEqual(await post(worker, "chat", payload), saved);
+    assert.equal(calls, 1);
+  } finally {
+    proceed.resolve();
+    await worker.dispose();
+  }
+});
+
+test("a failed generation can retry the same message ID", async () => {
+  let calls = 0;
+  const worker = runtime(false, true, async () => {
+    calls += 1;
+    if (calls === 1) return new Response("", { status: 503 });
+    return modelResponse({ text: "こんにちは！", usedFactIds: [] });
+  });
+  const payload = { text: "こんにちは", conversationId: crypto.randomUUID(), requestId: crypto.randomUUID() };
+  try {
+    const failed = await worker.dispatchFetch(host + "/demo/chat", {
+      method: "POST", body: JSON.stringify(payload),
+    });
+    assert.equal(failed.status, 503);
+    assert.equal((await post(worker, "chat", payload)).text, "こんにちは！");
+    assert.equal(calls, 2);
+  } finally {
+    await worker.dispose();
+  }
+});

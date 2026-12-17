@@ -1,3 +1,5 @@
+import { isPreviewDay, isSessionId, type ChatReply } from "./application/chat-session.js";
+import type { ConversationMessage } from "./application/understanding.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
 import { knownQuestion } from "./application/language.js";
@@ -73,45 +75,89 @@ app.get("/demo/chat.js", context => {
   return context.body(chatScript);
 });
 
+app.get("/demo/chat/history", async (context) => {
+  const conversationId = context.req.query("conversationId");
+  const daysLater = Number(context.req.query("daysLater") ?? "0");
+  if (!isSessionId(conversationId) || !isPreviewDay(daysLater)) {
+    return context.json({ code: "INVALID_CHAT_SESSION" }, 400);
+  }
+  const world = context.env.WORLDS.getByName(worldId);
+  return context.json({ turns: await world.chatHistory(conversationId, daysLater) });
+});
+
 app.post("/demo/ask", ask);
 app.post("/demo/chat", ask);
 
+type ChatResult = { reply: ChatReply } | { status: 409 | 503; code: string };
+
+async function generateChat(
+  world: DurableObjectStub<MilnaWorld>, model: string, question: string,
+  daysLater: number, recent: ConversationMessage[],
+): Promise<ChatResult> {
+  const { simulatedTo, dates } = await world.chatReference(worldId, daysLater);
+  let memoryRequest = null;
+  if (requestsOlderMemory(question, recent)) {
+    const understood = await understandWithOllama(model, question, recent, dates);
+    if (!understood) return { status: 503, code: "OLLAMA_UNAVAILABLE" };
+    memoryRequest = understood;
+  }
+  const data = await world.chatContext(worldId, question, daysLater, simulatedTo, memoryRequest, recent);
+  if (!data) return { status: 409, code: "WORLD_ADVANCED_RETRY" };
+  if (data.memorySearch === "empty") {
+    return { reply: { text: "え、忘れちゃった！", usedFactIds: [], source: "record" } };
+  }
+  const reply = await replyWithOllama(model, data);
+  if (reply) return { reply: { ...reply, source: "ollama" } };
+  const intent = knownQuestion(question);
+  if (daysLater === 0 && intent !== "other") {
+    return { reply: { ...await world.answerDemo(worldId, intent), source: "fallback" } };
+  }
+  return { status: 503, code: "OLLAMA_UNAVAILABLE" };
+}
+
 async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
-  const body = await context.req.json<{ text?: unknown; daysLater?: unknown; recent?: unknown }>().catch(() => null);
+  const body = await context.req.json<{
+    text?: unknown; daysLater?: unknown; recent?: unknown; conversationId?: unknown; requestId?: unknown;
+  }>().catch(() => null);
   const question = body?.text;
   if (typeof question !== "string" || !question.trim() || question.length > 240) {
     return context.json({ code: "INVALID_DEMO_QUESTION" }, 400);
   }
-  const intent = knownQuestion(question);
   const { MILNA_OLLAMA_MODEL, WORLDS } = context.env;
   const world = WORLDS.getByName(worldId);
-  if (context.req.path === "/demo/chat" && MILNA_OLLAMA_MODEL) {
-    const daysLater = body?.daysLater ?? 0;
-    if (typeof daysLater !== "number" || ![0, 1, 2, 8].includes(daysLater)) {
-      return context.json({ code: "INVALID_RECALL_DAY" }, 400);
-    }
+  if (context.req.path !== "/demo/chat" || !MILNA_OLLAMA_MODEL) {
+    return context.json(await world.answerDemo(worldId, knownQuestion(question)));
+  }
+
+  const daysLater = body?.daysLater ?? 0;
+  if (!isPreviewDay(daysLater)) return context.json({ code: "INVALID_RECALL_DAY" }, 400);
+
+  const { conversationId, requestId } = body ?? {};
+  if (conversationId === undefined && requestId === undefined) {
     const recent = readRecent(body?.recent);
     if (!recent) return context.json({ code: "INVALID_RECENT_MESSAGES" }, 400);
-    const { simulatedTo, dates } = await world.chatReference(worldId, daysLater);
-    let memoryRequest = null;
-    if (requestsOlderMemory(question, recent)) {
-      const understood = await understandWithOllama(MILNA_OLLAMA_MODEL, question, recent, dates);
-      if (!understood) return context.json({ code: "OLLAMA_UNAVAILABLE" }, 503);
-      memoryRequest = understood;
-    }
-    const data = await world.chatContext(worldId, question, daysLater, simulatedTo, memoryRequest, recent);
-    if (!data) return context.json({ code: "WORLD_ADVANCED_RETRY" }, 409);
-    if (data.memorySearch === "empty") {
-      return context.json({ text: "え、忘れちゃった！", usedFactIds: [], source: "record" });
-    }
-    const reply = await replyWithOllama(MILNA_OLLAMA_MODEL, data);
-    if (reply) return context.json({ ...reply, source: "ollama" });
-    if (daysLater === 0 && intent !== "other") {
-      return context.json({ ...await world.answerDemo(worldId, intent), source: "fallback" });
-    }
-    return context.json({ code: "OLLAMA_UNAVAILABLE" }, 503);
+    const result = await generateChat(world, MILNA_OLLAMA_MODEL, question, daysLater, recent);
+    return "reply" in result ? context.json(result.reply) : context.json({ code: result.code }, result.status);
   }
-  return context.json(await world.answerDemo(worldId, intent));
+  if (!isSessionId(conversationId) || !isSessionId(requestId)) {
+    return context.json({ code: "INVALID_CHAT_SESSION" }, 400);
+  }
+
+  const claim = await world.claimChat(conversationId, requestId, daysLater, question);
+  if (claim.kind === "saved") return context.json(claim.reply);
+  if (claim.kind === "conflict") return context.json({ code: "CHAT_REQUEST_CONFLICT" }, 409);
+  if (claim.kind === "busy") return context.json({ code: "CHAT_IN_PROGRESS" }, 409);
+  let saved = false;
+  try {
+    // Only the stored turns can become context for a persistent session.
+    const result = await generateChat(world, MILNA_OLLAMA_MODEL, question, daysLater, claim.recent);
+    if (!("reply" in result)) return context.json({ code: result.code }, result.status);
+    saved = await world.completeChat(conversationId, requestId, claim.token, result.reply);
+    if (!saved) return context.json({ code: "CHAT_CLAIM_EXPIRED" }, 409);
+    return context.json(result.reply);
+  } finally {
+    if (!saved) await world.releaseChat(conversationId, requestId, claim.token);
+  }
 }
 
 app.post("/demo/recall", async (context) => {

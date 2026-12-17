@@ -1,3 +1,5 @@
+import type { ChatReply } from "../application/chat-session.js";
+import { SqliteChat } from "./sqlite-chat.js";
 import type { ConversationMessage, Understanding } from "../application/understanding.js";
 import { buildChatContext, chatDates } from "../application/chat-context.js";
 import type { QuestionIntent } from "../application/language.js";
@@ -12,6 +14,23 @@ const rules = { start: DEMO_START, secondsPerOperation: 120, appleEnergy: 0.25, 
 
 export class MilnaWorld extends DurableObject {
   private readonly store = new SqliteWorld(this.ctx.storage);
+  private readonly chat = new SqliteChat(this.ctx.storage);
+
+  chatHistory(conversationId: string, daysLater: number) {
+    return this.chat.history(conversationId, daysLater);
+  }
+
+  claimChat(conversationId: string, requestId: string, daysLater: number, question: string) {
+    return this.chat.claim(conversationId, requestId, daysLater, question, clock());
+  }
+
+  completeChat(conversationId: string, requestId: string, token: string, reply: ChatReply) {
+    return this.chat.complete(conversationId, requestId, token, reply, clock());
+  }
+
+  releaseChat(conversationId: string, requestId: string, token: string) {
+    this.chat.release(conversationId, requestId, token);
+  }
 
   checkpoint(worldId: string) {
     return openWorld(this.store, worldId, { clock, seed: DEMO_SEED, startsAt: DEMO_START });

@@ -30,7 +30,7 @@ label { display: block; margin-bottom: .35rem; }
 </style>
 <script defer src="/demo/chat.js"></script>
 </head>
-<body>
+<body data-remember-conversation="${mode === "ollama"}">
 <main>
 <header><h1>ミルナとの会話</h1></header>
 <p>${modeNames[mode]}</p>
@@ -64,9 +64,14 @@ const worldClock = document.querySelector("#world-clock");
 const chat = document.querySelector("#chat");
 const status = document.querySelector("#status");
 const recallDay = document.querySelector("#recall-day");
-const recent = [];
-const recentLimit = 20;
-recallDay?.addEventListener("change", () => { recent.length = 0; });
+const persistent = document.body.dataset.rememberConversation === "true";
+const sessionKey = "rauna-milna-conversation";
+const conversationId = persistent ? localStorage.getItem(sessionKey) ?? crypto.randomUUID() : null;
+if (persistent) localStorage.setItem(sessionKey, conversationId);
+const hint = chat.firstElementChild;
+const displayed = new Set();
+const day = () => Number(recallDay?.value ?? 0);
+const draftKey = () => sessionKey + ":" + conversationId + ":" + day() + ":draft";
 
 async function request(path, data) {
   const response = await fetch("/demo/" + path, {
@@ -81,6 +86,35 @@ function line(text, mine = false) {
   node.textContent = text;
   if (mine) node.className = "mine";
   chat.append(node);
+}
+
+function displayTurn(turn) {
+  if (displayed.has(turn.requestId)) return;
+  displayed.add(turn.requestId);
+  line(turn.question, true);
+  line(turn.reply.text);
+}
+
+function readDraft() {
+  try {
+    return JSON.parse(localStorage.getItem(draftKey()));
+  } catch {
+    return null;
+  }
+}
+
+async function loadHistory() {
+  if (!persistent) return;
+  const query = new URLSearchParams({conversationId, daysLater: String(day())});
+  const response = await fetch("/demo/chat/history?" + query);
+  if (!response.ok) throw new Error("Could not read history");
+  const { turns } = await response.json();
+  displayed.clear();
+  chat.replaceChildren(hint);
+  turns.forEach(displayTurn);
+  const draft = readDraft();
+  if (draft && displayed.has(draft.requestId)) localStorage.removeItem(draftKey());
+  input.value = readDraft()?.question ?? "";
 }
 
 function pending(value) {
@@ -109,6 +143,19 @@ async function loadClock() {
 }
 
 loadClock();
+async function showHistory() {
+  pending(true);
+  try {
+    await loadHistory();
+    status.textContent = "";
+  } catch {
+    status.textContent = "会話履歴を読み込めませんでした。";
+  } finally {
+    pending(false);
+  }
+}
+showHistory();
+recallDay?.addEventListener("change", showHistory);
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
@@ -117,17 +164,21 @@ form.addEventListener("submit", async event => {
   pending(true);
   status.textContent = "ミルナの返事を待っています…";
   try {
-    const reply = await request("chat", {text, daysLater: Number(recallDay?.value ?? 0), recent});
-    line(text, true);
-    line(reply.text);
-    recent.push({role: "user", text}, {role: "assistant", text: reply.text});
-    if (recent.length > recentLimit) recent.splice(0, recent.length - recentLimit);
+    const previous = persistent ? readDraft() : null;
+    const requestId = previous?.question === text ? previous.requestId : crypto.randomUUID();
+    if (persistent) localStorage.setItem(draftKey(), JSON.stringify({requestId, question:text}));
+    const reply = await request("chat", {
+      text, daysLater: day(), ...(persistent ? {conversationId, requestId} : {}),
+    });
+    displayTurn({requestId, question:text, reply});
+    if (persistent) localStorage.removeItem(draftKey());
     input.value = "";
     status.textContent = reply.source === "fallback" ? "Ollama の代わりに記録を表示しました。" : "";
   } catch (error) {
     status.textContent = error.message === "503"
       ? "Ollama に接続できません。起動とモデルを確認してください。"
-      : "返事を受け取れませんでした。もう一度送れます。";
+      : error.message === "409" ? "会話を処理中です。少し待ってから、同じ文を送れます。"
+        : "返事を受け取れませんでした。もう一度送れます。";
   } finally {
     pending(false);
     input.focus();
@@ -141,7 +192,7 @@ async function stepWorld(step) {
     showClock(simulatedTo);
     if (recallDay && recallDay.value !== "0") {
       recallDay.value = "0";
-      recent.length = 0;
+      await loadHistory();
     }
     status.textContent = step === "morning" ? "翌朝まで進みました。" : "一日の終わりまで進みました。";
   } catch (error) {
