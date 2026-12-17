@@ -1,5 +1,6 @@
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
+import { DEMO_START } from "./application/world.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
 export { MilnaWorld };
@@ -7,6 +8,7 @@ export { MilnaWorld };
 type Bindings = {
   WORLDS: DurableObjectNamespace<MilnaWorld>;
   LOCAL_DEMO?: string;
+  DEMO_REAL_START_MS?: string;
 };
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -18,6 +20,15 @@ app.use("/demo/*", async (context, next) => {
 });
 
 const worldId = "milna-demo";
+const dayEnd = 86_399;
+
+function catchUp(env: Bindings, now: number) {
+  const configured = env.DEMO_REAL_START_MS;
+  if (!configured || !/^\d+$/.test(configured) || !Number.isSafeInteger(Number(configured))) return;
+  const elapsed = Math.max(0, Math.floor((now - Number(configured)) / 1000));
+  const target = Math.min(DEMO_START + elapsed, dayEnd);
+  return env.WORLDS.getByName(worldId).advanceDemo(worldId, target);
+}
 
 app.use("/demo/*", bodyLimit({ maxSize: 2048 }));
 
@@ -28,10 +39,16 @@ app.get("/demo/world", async (context) => {
 app.post("/demo/advance", async (context) => {
   const body = await context.req.json<{ targetSeconds?: unknown }>().catch(() => null);
   const target = body?.targetSeconds;
-  if (typeof target !== "number" || !Number.isSafeInteger(target) || target < 0 || target >= 86400) {
+  if (typeof target !== "number" || !Number.isSafeInteger(target) || target < 0 || target > dayEnd) {
     return context.json({ code: "INVALID_DEMO_TIME" }, 400);
   }
   return context.json(await context.env.WORLDS.getByName(worldId).advanceDemo(worldId, target));
+});
+
+app.post("/demo/catch-up", async (context) => {
+  const result = catchUp(context.env, Date.now());
+  if (!result) return context.json({ code: "DEMO_CLOCK_NOT_CONFIGURED" }, 409);
+  return context.json(await result);
 });
 
 app.post("/demo/ask", async (context) => {
@@ -43,4 +60,9 @@ app.post("/demo/ask", async (context) => {
   return context.json(await context.env.WORLDS.getByName(worldId).answerDemo(worldId, question));
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(event: ScheduledController, env: Bindings) {
+    if (env.LOCAL_DEMO === "1") await catchUp(env, event.scheduledTime);
+  },
+};

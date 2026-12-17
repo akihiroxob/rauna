@@ -129,3 +129,52 @@ test("splitting the demo advance at an operation boundary keeps the same result"
     await Promise.all([split.dispose(), whole.dispose()]);
   }
 });
+
+test("a school day gives the same state and conversation in one jump or in half-hour steps", async () => {
+  const split = runtime(false);
+  const whole = runtime(false);
+  try {
+    const result = await post(whole, "advance", { targetSeconds: 86_399 });
+    let stepped;
+    for (let target = 27_000; target <= 84_600; target += 1800) {
+      stepped = await post(split, "advance", { targetSeconds: target });
+      if (target === 28_800) {
+        assert.equal(stepped.routine.weather, "rain");
+        assert.equal(stepped.routine.wetness, 1800);
+      }
+    }
+    stepped = await post(split, "advance", { targetSeconds: 86_399 });
+    assert.deepEqual(stepped.state, result.state);
+    assert.deepEqual(stepped.routine, result.routine);
+    assert.equal(result.routine.occupied, "sleep");
+    assert.equal(result.routine.wetness, 0);
+    const question = { text: "今日は何してた？" };
+    const answer = await post(whole, "ask", question);
+    assert.equal(answer.text, "朝はリンゴを食べたよ。学校に行ったよ。家でひと休みしたよ。夜は眠りについたよ。");
+    assert.deepEqual(answer.usedFactIds, [4, 5, 6, 7]);
+    assert.deepEqual(await post(split, "ask", question), answer);
+  } finally {
+    await Promise.all([split.dispose(), whole.dispose()]);
+  }
+});
+
+test("restarting during school preserves its end time and records attendance once", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rauna-school-"));
+  let worker = runtime(dir);
+  try {
+    const during = await post(worker, "advance", { targetSeconds: 9 * 3600 });
+    assert.equal(during.routine.occupied, "school");
+    assert.equal(during.routine.until, 15 * 3600 + 14 * 60);
+    assert.deepEqual((await post(worker, "ask", { text: "今日は何してた？" })).usedFactIds, [4]);
+    await worker.dispose();
+    worker = runtime(dir);
+    assert.deepEqual(await post(worker, "advance", { targetSeconds: 9 * 3600 }), during);
+    const after = await post(worker, "advance", { targetSeconds: during.routine.until });
+    assert.equal(after.routine.occupied, "home");
+    assert.deepEqual(await post(worker, "advance", { targetSeconds: during.simulatedTo }), after);
+    assert.deepEqual((await post(worker, "ask", { text: "今日は何してた？" })).usedFactIds, [4, 5]);
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

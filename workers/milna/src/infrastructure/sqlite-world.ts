@@ -2,6 +2,7 @@ import type { Checkpoint, InitialWorld, WorldStorage } from "../application/worl
 import {
   advanceBreakfast, initialBreakfast, type BreakfastRules, type BreakfastState,
 } from "../domain/breakfast.js";
+import { advanceRoutine, type RoutineActivity, type RoutineState } from "../domain/routine.js";
 import type { Fact } from "../application/conversation.js";
 import { realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 
@@ -35,7 +36,7 @@ export class SqliteWorld implements WorldStorage {
         )`);
         sql.exec("INSERT INTO schema_version VALUES (1)");
       }
-      if (versions.length > 1 || version < 0 || version > 2) {
+      if (versions.length > 1 || version < 0 || version > 3) {
         throw new Error("Unsupported world schema");
       }
       if (version < 2) {
@@ -60,6 +61,28 @@ export class SqliteWorld implements WorldStorage {
           Number(initialBreakfast.noticedApple), initialBreakfast.energy,
         );
         sql.exec("UPDATE schema_version SET version = 2");
+      }
+      if (version < 3) {
+        sql.exec(`CREATE TABLE routine_state (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          occupied TEXT NOT NULL CHECK (occupied IN ('home', 'school', 'rest', 'sleep')),
+          until_time INTEGER,
+          wetness INTEGER NOT NULL CHECK (wetness BETWEEN 0 AND 3600),
+          fatigue INTEGER NOT NULL CHECK (fatigue BETWEEN 0 AND 43200),
+          CHECK ((occupied = 'home') = (until_time IS NULL))
+        )`);
+        sql.exec("INSERT INTO routine_state VALUES (1, 'home', NULL, 0, 0)");
+        sql.exec("ALTER TABLE agent_activities RENAME TO breakfast_activities_v2");
+        sql.exec(`CREATE TABLE agent_activities (
+          id INTEGER PRIMARY KEY,
+          occurred_at INTEGER NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('move', 'observe', 'grasp', 'consume', 'school', 'rest', 'sleep')),
+          commit_id INTEGER NOT NULL REFERENCES simulation_commits(id),
+          UNIQUE (occurred_at, kind)
+        )`);
+        sql.exec("INSERT INTO agent_activities SELECT id, occurred_at, kind, commit_id FROM breakfast_activities_v2");
+        sql.exec("DROP TABLE breakfast_activities_v2");
+        sql.exec("UPDATE schema_version SET version = 3");
       }
     });
   }
@@ -99,19 +122,37 @@ export class SqliteWorld implements WorldStorage {
         energy: number;
       }>("SELECT location, apple_position, noticed_apple, energy FROM breakfast_state WHERE id = 1").one();
       const current = { location, applePosition: apple_position, noticedApple: noticed_apple === 1, energy };
-      if (target <= checkpoint.simulatedTo) return { ...checkpoint, state: current };
+      const { occupied, until_time, wetness, fatigue } = sql.exec<{
+        occupied: RoutineState["occupied"];
+        until_time: number | null;
+        wetness: number;
+        fatigue: number;
+      }>("SELECT occupied, until_time, wetness, fatigue FROM routine_state WHERE id = 1").one();
+      const { weather } = sql.exec<{ weather: RoutineState["weather"] }>(
+        "SELECT weather FROM world_region_states ORDER BY occurred_at DESC LIMIT 1",
+      ).one();
+      const routine = {
+        occupied, until: until_time === null ? null : worldTime(until_time), wetness, weather, fatigue,
+      };
+      if (target <= checkpoint.simulatedTo) return { ...checkpoint, state: current, routine };
 
       const { state, activities } = advanceBreakfast(current, checkpoint.simulatedTo, target, rules);
+      const day = advanceRoutine(routine, checkpoint.simulatedTo, target);
       sql.exec("INSERT INTO simulation_commits (world_id, simulated_from, simulated_to, committed_at, rng_state) VALUES (?, ?, ?, ?, ?)",
         checkpoint.worldId, checkpoint.simulatedTo, target, now, checkpoint.rngState);
       const { id: commitId } = sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one();
       sql.exec("UPDATE breakfast_state SET location = ?, apple_position = ?, noticed_apple = ?, energy = ? WHERE id = 1",
         state.location, state.applePosition, Number(state.noticedApple), state.energy);
-      for (const event of activities) {
+      sql.exec("UPDATE routine_state SET occupied = ?, until_time = ?, wetness = ?, fatigue = ? WHERE id = 1",
+        day.state.occupied, day.state.until, day.state.wetness, day.state.fatigue);
+      for (const change of day.weather) {
+        sql.exec("INSERT INTO world_region_states VALUES (?, ?)", change.occurredAt, change.weather);
+      }
+      for (const event of [...activities, ...day.activities]) {
         sql.exec("INSERT INTO agent_activities (occurred_at, kind, commit_id) VALUES (?, ?, ?)",
           event.occurredAt, event.kind, commitId);
       }
-      return { ...checkpoint, commitId, committedAt: now, simulatedTo: target, state };
+      return { ...checkpoint, commitId, committedAt: now, simulatedTo: target, state, routine: day.state };
     });
   }
 
@@ -123,4 +164,9 @@ export class SqliteWorld implements WorldStorage {
     return row && { id: row.id, occurredAt: worldTime(row.occurred_at), kind: "consume" };
   }
 
+  routineActivities(): { id: number; kind: RoutineActivity }[] {
+    return this.storage.sql.exec<{ id: number; kind: RoutineActivity }>(
+      "SELECT id, kind FROM agent_activities WHERE kind IN ('school', 'rest', 'sleep') ORDER BY occurred_at, id",
+    ).toArray();
+  }
 }

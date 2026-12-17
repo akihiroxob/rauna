@@ -20,6 +20,6 @@ export class MilnaWorld extends DurableObject {
 
   answerDemo(worldId: string, text: string) {
     this.checkpoint(worldId);
-    return answerDemoQuestion(text, this.store.completedBreakfast());
+    return answerDemoQuestion(text, this.store.completedBreakfast(), this.store.routineActivities());
   }
 }
