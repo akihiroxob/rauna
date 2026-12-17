@@ -1,3 +1,4 @@
+import { buildChatContext, daySeconds } from "../application/chat-context.js";
 import type { QuestionIntent } from "../application/language.js";
 import { DurableObject } from "cloudflare:workers";
 import { answerDemoQuestion, answerMemoryQuestion } from "../application/conversation.js";
@@ -22,6 +23,28 @@ export class MilnaWorld extends DurableObject {
   answerDemo(worldId: string, intent: QuestionIntent) {
     this.checkpoint(worldId);
     return answerDemoQuestion(intent, this.store.completedBreakfast(), this.store.routineActivities());
+  }
+
+  chatContext(worldId: string, question: string, daysLater: number) {
+    const checkpoint = this.checkpoint(worldId);
+    const { state, routine, sweetPreference } = this.store.advance(checkpoint, checkpoint.simulatedTo, clock(), rules);
+    const at = worldTime(checkpoint.simulatedTo + daysLater * daySeconds);
+    return buildChatContext(question, at, daysLater > 0 ? null : {
+      occupied: routine.occupied,
+      ...(routine.occupied === "home" ? { room: state.location } : {}),
+      energy: state.energy,
+      fatigue: routine.fatigue,
+      sweetPreference: sweetPreference.score,
+    }, {
+      activities: (from, through, kind, limit) => this.store.chatActivities(from, through, kind, limit),
+      mealMemory: (time, from, through) => {
+        const memory = this.store.recallApple(time, from, through);
+        return memory && {
+          id: memory.id, at: memory.occurredAt, source: "memory",
+          kind: "consume", text: "甘いリンゴを朝ごはんに食べたことを覚えている",
+        };
+      },
+    });
   }
 
   recallDemo(worldId: string, atSeconds: number) {

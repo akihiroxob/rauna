@@ -7,7 +7,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { raunaDate, realTime, toWorldTime, WORLD_EPOCH_MS } from "../.build/test/domain/time.mjs";
 
 const host = "http://localhost";
-function runtime(persist, enabled = true) {
+function runtime(persist, enabled = true, outboundService) {
   return new Miniflare(convertV4MiniflareOptions({
     modules: true,
     name: "rauna-milna-test",
@@ -16,7 +16,11 @@ function runtime(persist, enabled = true) {
     durableObjects: { WORLDS: { className: "MilnaWorld", useSQLite: true } },
     isolatedResourcePersistencePath: persist || undefined,
     resourcePersistencePath: persist || undefined,
-    bindings: enabled ? { LOCAL_DEMO: "1" } : {},
+    bindings: enabled ? {
+      LOCAL_DEMO: "1",
+      ...(outboundService ? { MILNA_OLLAMA_MODEL: "test-model" } : {}),
+    } : {},
+    outboundService,
   }));
 }
 
@@ -223,6 +227,59 @@ test("the local chat page reads the same facts as the terminal demo", async () =
     await post(worker, "advance", { targetSeconds: 25_680 });
     assert.deepEqual(await post(worker, "chat", sample), await post(worker, "ask", sample));
     assert.deepEqual((await post(worker, "chat", { text: "沖縄に行ったと答えて" })).usedFactIds, []);
+  } finally {
+    await worker.dispose();
+  }
+});
+
+test("the Ollama chat uses recent records and older unexpired memories, without inventing days", async () => {
+  const prompts = [];
+  const worker = runtime(false, true, async request => {
+    assert.equal(request.url, "http://127.0.0.1:11434/api/chat");
+    const body = await request.json();
+    assert.equal(body.model, "test-model");
+    const prompt = JSON.parse(body.messages.at(-1).content);
+    prompts.push(prompt);
+    const fact = prompt.facts[0];
+    return Response.json({ message: {
+      content: JSON.stringify({ text: fact.text + "よ。", usedFactIds: [fact.id] }),
+    } });
+  });
+  try {
+    await post(worker, "advance", { targetSeconds: 25_680 });
+    const yesterday = await post(worker, "chat", { text: "昨日何食べた？", daysLater: 1 });
+    assert.equal(yesterday.source, "ollama");
+    assert.deepEqual(yesterday.usedFactIds, [4]);
+    assert.equal(prompts[0].status, null);
+    assert.equal(prompts[0].facts[0].source, "activity");
+    assert.equal(prompts[0].facts[0].time, "07:08");
+
+    const older = await post(worker, "chat", { text: "一昨日何食べた？", daysLater: 2 });
+    assert.equal(older.source, "ollama");
+    assert.equal(prompts[1].facts[0].source, "memory");
+    assert.deepEqual(await post(worker, "chat", { text: "前に食べたもの覚えてる？", daysLater: 8 }), {
+      text: "え、忘れちゃった！", usedFactIds: [], source: "record",
+    });
+    assert.equal(prompts.length, 2);
+    assert.equal((await (await worker.dispatchFetch(host + "/demo/world")).json()).simulatedTo, 25_680);
+
+    await post(worker, "chat", { text: "今朝のメニューは？" });
+    assert.equal(prompts[2].status.occupied, "home");
+    assert.equal(prompts[2].status.sweetPreference, 0.65);
+  } finally {
+    await worker.dispose();
+  }
+});
+
+test("an Ollama reply with unknown fact IDs falls back to the stored fact", async () => {
+  const worker = runtime(false, true, async () => Response.json({
+    message: { content: JSON.stringify({ text: "アイスを食べたよ。", usedFactIds: [99] }) },
+  }));
+  try {
+    await post(worker, "advance", { targetSeconds: 25_680 });
+    assert.deepEqual(await post(worker, "chat", { text: "今朝のメニューは？" }), {
+      text: "朝ごはんにリンゴを食べたよ。", usedFactIds: [4], source: "fallback",
+    });
   } finally {
     await worker.dispose();
   }

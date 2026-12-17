@@ -1,3 +1,4 @@
+import type { ChatActivity, ChatFact } from "../application/chat-context.js";
 import type { Checkpoint, InitialWorld, WorldStorage } from "../application/world.js";
 import {
   advanceBreakfast, initialBreakfast, type BreakfastRules, type BreakfastState,
@@ -212,16 +213,34 @@ export class SqliteWorld implements WorldStorage {
     sql.exec("INSERT INTO memories VALUES (?, ?, ?, ?)", memory.id, memory.kind, memory.occurredAt, memory.expiresAt);
   }
 
-  recallApple(at: WorldTime): MealMemory | undefined {
+  recallApple(at: WorldTime, from: number = 0, through: number = at): MealMemory | undefined {
     const row = this.storage.sql.exec<{
       id: number; kind: MealMemory["kind"]; occurred_at: number; expires_at: number;
     }>(
-      "SELECT id, kind, occurred_at, expires_at FROM memories WHERE occurred_at <= ? AND expires_at > ? ORDER BY occurred_at DESC LIMIT 1",
-      at, at,
+      "SELECT id, kind, occurred_at, expires_at FROM memories WHERE occurred_at BETWEEN ? AND ? AND expires_at > ? ORDER BY occurred_at DESC LIMIT 1",
+      from, Math.min(through, at), at,
     ).toArray()[0];
     return row && {
       id: row.id, kind: row.kind, occurredAt: worldTime(row.occurred_at), expiresAt: worldTime(row.expires_at),
     };
+  }
+
+  chatActivities(from: number, through: number, kind: ChatActivity | undefined, limit: number): ChatFact[] {
+    const descriptions: Record<ChatActivity, string> = {
+      consume: "朝ごはんにリンゴを食べた",
+      school: "学校へ行った",
+      rest: "家でひと休みした",
+      sleep: "夜、眠りについた",
+    };
+    return this.storage.sql.exec<{ id: number; occurred_at: number; kind: ChatActivity }>(
+      `SELECT id, occurred_at, kind FROM agent_activities
+       WHERE occurred_at BETWEEN ? AND ? AND kind IN ('consume', 'school', 'rest', 'sleep')
+         AND (? IS NULL OR kind = ?)
+       ORDER BY occurred_at, id LIMIT ?`,
+      from, through, kind ?? null, kind ?? null, limit,
+    ).toArray().map(row => ({
+      id: row.id, source: "activity", kind: row.kind, at: worldTime(row.occurred_at), text: descriptions[row.kind],
+    }));
   }
 
   completedBreakfast(): Fact | undefined {

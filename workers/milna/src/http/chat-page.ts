@@ -1,4 +1,4 @@
-export const chatPage = `<!doctype html>
+export const chatPage = (ollamaEnabled: boolean) => `<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -10,7 +10,7 @@ export const chatPage = `<!doctype html>
 main { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; }
 h1 { margin: 0; font-size: 1.6rem; }
-button, input { font: inherit; padding: .6rem .85rem; border-radius: .65rem; }
+button, input, select { font: inherit; padding: .6rem .85rem; border-radius: .65rem; }
 button { border: 1px solid #e8b979; background: #e8b979; color: #191726; cursor: pointer; }
 button:disabled { opacity: .6; cursor: wait; }
 input { background: #1e243a; color: inherit; border: 1px solid #888da7; min-width: 0; }
@@ -26,6 +26,13 @@ label { display: block; margin-bottom: .35rem; }
 <body>
 <main>
 <header><h1>ミルナとの会話</h1><button type="button" id="advance">一日の終わりまで進める</button></header>
+${ollamaEnabled ? `<label for="recall-day">記憶を試す日</label>
+<select id="recall-day">
+<option value="0">今日</option>
+<option value="1">翌日</option>
+<option value="2">2日後</option>
+<option value="8">8日後</option>
+</select>` : ""}
 <section id="chat" role="log" aria-live="polite" aria-label="会話">
 <p>朝なに食べた？　今日は何してた？</p>
 </section>
@@ -43,12 +50,13 @@ const send = document.querySelector("#send");
 const advance = document.querySelector("#advance");
 const chat = document.querySelector("#chat");
 const status = document.querySelector("#status");
+const recallDay = document.querySelector("#recall-day");
 
 async function request(path, data) {
   const response = await fetch("/demo/" + path, {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
   });
-  if (!response.ok) throw new Error("Request failed");
+  if (!response.ok) throw new Error(String(response.status));
   return response.json();
 }
 
@@ -63,6 +71,7 @@ function pending(value) {
   send.disabled = value;
   advance.disabled = value;
   input.readOnly = value;
+  if (recallDay) recallDay.disabled = value;
 }
 
 form.addEventListener("submit", async event => {
@@ -72,13 +81,15 @@ form.addEventListener("submit", async event => {
   pending(true);
   status.textContent = "ミルナの返事を待っています…";
   try {
-    const reply = await request("chat", {text});
+    const reply = await request("chat", {text, daysLater: Number(recallDay?.value ?? 0)});
     line(text, true);
     line(reply.text);
     input.value = "";
-    status.textContent = "";
-  } catch {
-    status.textContent = "返事を受け取れませんでした。もう一度送れます。";
+    status.textContent = reply.source === "fallback" ? "Ollama の代わりに記録を表示しました。" : "";
+  } catch (error) {
+    status.textContent = error.message === "503"
+      ? "Ollama に接続できません。起動とモデルを確認してください。"
+      : "返事を受け取れませんでした。もう一度送れます。";
   } finally {
     pending(false);
     input.focus();

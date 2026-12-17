@@ -6,7 +6,8 @@
     "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=browser --external:cloudflare:workers --format=esm --outfile=.build/worker.mjs",
     "test": "npm run build && esbuild src/domain/time.ts src/infrastructure/workers-ai.ts --format=esm --outdir=.build/test --out-extension:.js=.mjs && node --test",
     "dev": "wrangler dev --local --var LOCAL_DEMO:1",
-    "dev:ai": "wrangler dev --local --env ai-preview --var LOCAL_DEMO:1"
+    "dev:ai": "wrangler dev --local --env ai-preview --var LOCAL_DEMO:1",
+    "dev:ollama": "wrangler dev --local --ip 127.0.0.1 --var LOCAL_DEMO:1 --var MILNA_OLLAMA_MODEL:qwen3:4b"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261210.1",

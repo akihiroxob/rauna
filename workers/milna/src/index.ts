@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { knownQuestion } from "./application/language.js";
 import { chatPage, chatScript } from "./http/chat-page.js";
 import { classifyWithWorkersAi } from "./infrastructure/workers-ai.js";
+import { replyWithOllama } from "./infrastructure/ollama.js";
 import { DEMO_START } from "./application/world.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
@@ -14,6 +15,7 @@ type Bindings = {
   DEMO_REAL_START_MS?: string;
   AI?: Ai;
   MILNA_AI_MODEL?: string;
+  MILNA_OLLAMA_MODEL?: string;
 };
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -56,7 +58,7 @@ app.post("/demo/catch-up", async (context) => {
   return context.json(await result);
 });
 
-app.get("/demo/chat", context => context.html(chatPage));
+app.get("/demo/chat", context => context.html(chatPage(Boolean(context.env.MILNA_OLLAMA_MODEL))));
 app.get("/demo/chat.js", context => {
   context.header("Content-Type", "text/javascript; charset=utf-8");
   return context.body(chatScript);
@@ -66,19 +68,43 @@ app.post("/demo/ask", ask);
 app.post("/demo/chat", ask);
 
 async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
-  const body = await context.req.json<{ text?: unknown }>().catch(() => null);
+  const body = await context.req.json<{ text?: unknown; daysLater?: unknown }>().catch(() => null);
   const question = body?.text;
   if (typeof question !== "string" || !question.trim() || question.length > 240) {
     return context.json({ code: "INVALID_DEMO_QUESTION" }, 400);
   }
   let intent = knownQuestion(question);
-  const { AI, MILNA_AI_MODEL, WORLDS } = context.env;
+  const { AI, MILNA_AI_MODEL, MILNA_OLLAMA_MODEL, WORLDS } = context.env;
+  const world = WORLDS.getByName(worldId);
+  if (context.req.path === "/demo/chat" && MILNA_OLLAMA_MODEL) {
+    const daysLater = body?.daysLater ?? 0;
+    if (typeof daysLater !== "number" || ![0, 1, 2, 8].includes(daysLater)) {
+      return context.json({ code: "INVALID_RECALL_DAY" }, 400);
+    }
+    const data = await world.chatContext(worldId, question, daysLater);
+    if (data.evidence === "forgotten") {
+      if (intent === "breakfast" && daysLater === 0) {
+        return context.json({ ...await world.answerDemo(worldId, intent), source: "record" });
+      }
+      return context.json({ text: "え、忘れちゃった！", usedFactIds: [], source: "record" });
+    }
+    const reply = await replyWithOllama(MILNA_OLLAMA_MODEL, data);
+    if (reply) return context.json({ ...reply, source: "ollama" });
+    if (data.facts.length) {
+      return context.json({
+        text: data.facts.map(fact => fact.text + "よ。").join(""),
+        usedFactIds: data.facts.map(fact => fact.id),
+        source: "fallback",
+      });
+    }
+    return context.json({ code: "OLLAMA_UNAVAILABLE" }, 503);
+  }
   // The terminal demo retains its deterministic vocabulary. Only the chat
   // preview may ask Workers AI to classify a question it cannot recognize.
   if (intent === "other" && context.req.path === "/demo/chat" && AI && MILNA_AI_MODEL) {
     intent = await classifyWithWorkersAi(AI, MILNA_AI_MODEL, question);
   }
-  return context.json(await WORLDS.getByName(worldId).answerDemo(worldId, intent));
+  return context.json(await world.answerDemo(worldId, intent));
 }
 
 app.post("/demo/recall", async (context) => {
