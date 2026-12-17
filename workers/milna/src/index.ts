@@ -1,4 +1,5 @@
 import { isPreviewDay, isSessionId, type ChatReply } from "./application/chat-session.js";
+import { readTestimonyRequest } from "./application/chat-testimony.js";
 import type { ConversationMessage } from "./application/understanding.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
@@ -89,6 +90,11 @@ app.post("/demo/ask", ask);
 app.post("/demo/chat", ask);
 
 type ChatResult = { reply: ChatReply } | { status: 409 | 503; code: string };
+const testimonyRequiresSession: ChatReply = {
+  text: "会話画面で「今日」を選ぶと、好きな花を覚えたり思い出したりできるよ。",
+  usedFactIds: [],
+  source: "record",
+};
 
 async function generateChat(
   world: DurableObjectStub<MilnaWorld>, model: string, question: string,
@@ -133,9 +139,11 @@ async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
   if (!isPreviewDay(daysLater)) return context.json({ code: "INVALID_RECALL_DAY" }, 400);
 
   const { conversationId, requestId } = body ?? {};
+  const testimony = readTestimonyRequest(question);
   if (conversationId === undefined && requestId === undefined) {
     const recent = readRecent(body?.recent);
     if (!recent) return context.json({ code: "INVALID_RECENT_MESSAGES" }, 400);
+    if (testimony) return context.json(testimonyRequiresSession);
     const result = await generateChat(world, MILNA_OLLAMA_MODEL, question, daysLater, recent);
     return "reply" in result ? context.json(result.reply) : context.json({ code: result.code }, result.status);
   }
@@ -149,8 +157,16 @@ async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
   if (claim.kind === "busy") return context.json({ code: "CHAT_IN_PROGRESS" }, 409);
   let saved = false;
   try {
+    if (testimony && daysLater === 0) {
+      const reply = await world.completeChatTestimony(conversationId, requestId, claim.token, testimony);
+      if (!reply) return context.json({ code: "CHAT_CLAIM_EXPIRED" }, 409);
+      saved = true;
+      return context.json(reply);
+    }
     // Only the stored turns can become context for a persistent session.
-    const result = await generateChat(world, MILNA_OLLAMA_MODEL, question, daysLater, claim.recent);
+    const result = testimony
+      ? { reply: testimonyRequiresSession }
+      : await generateChat(world, MILNA_OLLAMA_MODEL, question, daysLater, claim.recent);
     if (!("reply" in result)) return context.json({ code: result.code }, result.status);
     saved = await world.completeChat(conversationId, requestId, claim.token, result.reply);
     if (!saved) return context.json({ code: "CHAT_CLAIM_EXPIRED" }, 409);

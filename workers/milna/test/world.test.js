@@ -524,6 +524,55 @@ test("saved dialogue supplies follow-up context after restart and replays each r
   }
 });
 
+test("an explicitly saved flower preference survives restart, supports correction and can be forgotten", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rauna-chat-testimony-"));
+  const conversationId = crypto.randomUUID();
+  const prompts = [];
+  const ai = async request => {
+    const body = await request.json();
+    prompts.push(JSON.parse(body.messages.at(-1).content));
+    return modelResponse({ text: "こんにちは！", usedFactIds: [] });
+  };
+  let worker = runtime(dir, true, ai);
+  const send = (text, options) => post(worker, "chat", {
+    conversationId, requestId: crypto.randomUUID(), text, ...options,
+  });
+  const recall = "わたしの好きな花、覚えてる？";
+  try {
+    // An ordinary claim is dialogue, even when it names a supported preference.
+    await send("好きな花はスミレ。");
+    assert.match((await send(recall)).text, /思い出せない/);
+    const original = { text: "好きな花は桜。覚えてね", requestId: crypto.randomUUID() };
+    const acknowledgment = await send(original.text, original);
+    assert.equal(acknowledgment.source, "record");
+    assert.match(acknowledgment.text, /桜/);
+    await worker.dispose();
+    worker = runtime(dir, true, ai);
+    assert.deepEqual(await send(recall), {
+      text: "「桜」が好きって教えてくれたよ。",
+      usedFactIds: ["testimony:favorite-flower"],
+      source: "record",
+    });
+    assert.match((await send(recall, { conversationId: crypto.randomUUID() })).text, /思い出せない/);
+
+    assert.match((await send("好きな花はスイレン。覚えてね", { daysLater: 2 })).text, /今日/);
+    assert.match((await post(worker, "chat", { text: "好きな花はチューリップ。覚えてね" })).text, /会話画面/);
+    assert.match((await send(recall)).text, /桜/);
+    await send("好きな花はミモザ。覚えてね");
+    assert.deepEqual(await send(original.text, original), acknowledgment);
+    assert.match((await send(recall)).text, /ミモザ/);
+    assert.match((await send("好きな花のことは忘れて")).text, /消したよ/);
+    assert.match((await send(recall)).text, /思い出せない/);
+
+    await send("こんにちは");
+    assert.equal(prompts.length, 2);
+    assert.doesNotMatch(JSON.stringify(prompts[1].recent), /桜|ミモザ/);
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("concurrent duplicate sends cannot generate a second reply", async () => {
   const started = Promise.withResolvers();
   const proceed = Promise.withResolvers();
