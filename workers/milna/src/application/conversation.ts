@@ -1,3 +1,4 @@
+import type { QuestionIntent } from "./language.js";
 import type { Activity } from "../domain/breakfast.js";
 import type { MealMemory } from "../domain/experience.js";
 import type { RoutineActivity } from "../domain/routine.js";
@@ -13,11 +14,11 @@ const routineLines: Record<RoutineActivity, string> = {
 };
 
 export function answerDemoQuestion(
-  text: string,
+  intent: QuestionIntent,
   breakfast: Fact | undefined,
   routine: readonly { id: number; kind: RoutineActivity }[],
 ) {
-  if (/^今日[、は]?(?:なに|何)(?:を)?してた[？?]?$/.test(text.trim())) {
+  if (intent === "today") {
     const lines = [
       ...(breakfast ? ["朝はリンゴを食べたよ。"] : []),
       ...routine.map(activity => routineLines[activity.kind]),
@@ -27,7 +28,7 @@ export function answerDemoQuestion(
       usedFactIds: [...(breakfast ? [breakfast.id] : []), ...routine.map(activity => activity.id)],
     };
   }
-  if (!/^朝[、には]?(?:なに|何)を?食べた[？?]?$/.test(text.trim())) {
+  if (intent === "other") {
     return { text: "「朝なに食べた？」か「今日は何してた？」と聞いてみてね。", usedFactIds: [] };
   }
   if (!breakfast) {

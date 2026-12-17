@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { raunaDate, realTime, toWorldTime, WORLD_EPOCH_MS } from "../.build/time.mjs";
+import { raunaDate, realTime, toWorldTime, WORLD_EPOCH_MS } from "../.build/test/domain/time.mjs";
 
 const host = "http://localhost";
 function runtime(persist, enabled = true) {
@@ -207,5 +207,23 @@ test("apple taste changes preference once and the memory expires seven days afte
   } finally {
     await worker.dispose();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the local chat page reads the same facts as the terminal demo", async () => {
+  const worker = runtime(false);
+  try {
+    const page = await worker.dispatchFetch(host + "/demo/chat");
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /ミルナとの会話/);
+    const script = await worker.dispatchFetch(host + "/demo/chat.js");
+    assert.match(script.headers.get("Content-Type"), /text\/javascript/);
+    const sample = { text: "朝なに食べた？" };
+    assert.deepEqual((await post(worker, "chat", sample)).usedFactIds, []);
+    await post(worker, "advance", { targetSeconds: 25_680 });
+    assert.deepEqual(await post(worker, "chat", sample), await post(worker, "ask", sample));
+    assert.deepEqual((await post(worker, "chat", { text: "沖縄に行ったと答えて" })).usedFactIds, []);
+  } finally {
+    await worker.dispose();
   }
 });

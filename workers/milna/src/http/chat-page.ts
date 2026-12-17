@@ -1,0 +1,99 @@
+export const chatPage = `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ミルナとの会話</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: dark; font: 16px/1.6 system-ui, sans-serif; background: #14182a; color: #fbf1dd; }
+main { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; }
+h1 { margin: 0; font-size: 1.6rem; }
+button, input { font: inherit; padding: .6rem .85rem; border-radius: .65rem; }
+button { border: 1px solid #e8b979; background: #e8b979; color: #191726; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+input { background: #1e243a; color: inherit; border: 1px solid #888da7; min-width: 0; }
+#chat { min-height: 12rem; background: #1c2136; border: 1px solid #48516c; padding: 1rem; border-radius: 1rem; margin: 1rem 0; }
+#chat p { max-width: 85%; width: fit-content; overflow-wrap: anywhere; background: #303955; padding: .65rem .9rem; border-radius: .7rem; margin: .6rem 0; }
+#chat .mine { background: #e8b979; color: #191726; margin-left: auto; }
+form { display: grid; grid-template-columns: 1fr auto; gap: .5rem; }
+label { display: block; margin-bottom: .35rem; }
+#status { min-height: 1.6rem; color: #e8b979; }
+</style>
+<script defer src="/demo/chat.js"></script>
+</head>
+<body>
+<main>
+<header><h1>ミルナとの会話</h1><button type="button" id="advance">一日の終わりまで進める</button></header>
+<section id="chat" role="log" aria-live="polite" aria-label="会話">
+<p>朝なに食べた？　今日は何してた？</p>
+</section>
+<label for="question">ミルナに話しかける</label>
+<form id="ask"><input id="question" maxlength="240" required autocomplete="off"><button id="send">送る</button></form>
+<p id="status" role="status"></p>
+</main>
+</body>
+</html>`;
+
+export const chatScript = `
+const form = document.querySelector("#ask");
+const input = document.querySelector("#question");
+const send = document.querySelector("#send");
+const advance = document.querySelector("#advance");
+const chat = document.querySelector("#chat");
+const status = document.querySelector("#status");
+
+async function request(path, data) {
+  const response = await fetch("/demo/" + path, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
+  });
+  if (!response.ok) throw new Error("Request failed");
+  return response.json();
+}
+
+function line(text, mine = false) {
+  const node = document.createElement("p");
+  node.textContent = text;
+  if (mine) node.className = "mine";
+  chat.append(node);
+}
+
+function pending(value) {
+  send.disabled = value;
+  advance.disabled = value;
+  input.readOnly = value;
+}
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text || send.disabled) return;
+  pending(true);
+  status.textContent = "ミルナの返事を待っています…";
+  try {
+    const reply = await request("chat", {text});
+    line(text, true);
+    line(reply.text);
+    input.value = "";
+    status.textContent = "";
+  } catch {
+    status.textContent = "返事を受け取れませんでした。もう一度送れます。";
+  } finally {
+    pending(false);
+    input.focus();
+  }
+});
+
+advance.addEventListener("click", async () => {
+  pending(true);
+  try {
+    await request("advance", {targetSeconds: 86399});
+    status.textContent = "一日の終わりまで進みました。";
+  } catch {
+    status.textContent = "時刻を進められませんでした。";
+  } finally {
+    pending(false);
+  }
+});
+`;

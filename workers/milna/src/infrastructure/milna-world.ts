@@ -1,3 +1,4 @@
+import type { QuestionIntent } from "../application/language.js";
 import { DurableObject } from "cloudflare:workers";
 import { answerDemoQuestion, answerMemoryQuestion } from "../application/conversation.js";
 import { DEMO_SEED, DEMO_START, openWorld } from "../application/world.js";
@@ -18,9 +19,9 @@ export class MilnaWorld extends DurableObject {
     return this.store.advance(this.checkpoint(worldId), worldTime(targetSeconds), clock(), rules);
   }
 
-  answerDemo(worldId: string, text: string) {
+  answerDemo(worldId: string, intent: QuestionIntent) {
     this.checkpoint(worldId);
-    return answerDemoQuestion(text, this.store.completedBreakfast(), this.store.routineActivities());
+    return answerDemoQuestion(intent, this.store.completedBreakfast(), this.store.routineActivities());
   }
 
   recallDemo(worldId: string, atSeconds: number) {

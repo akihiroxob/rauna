@@ -1,5 +1,8 @@
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
+import { knownQuestion } from "./application/language.js";
+import { chatPage, chatScript } from "./http/chat-page.js";
+import { classifyWithWorkersAi } from "./infrastructure/workers-ai.js";
 import { DEMO_START } from "./application/world.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
@@ -9,6 +12,8 @@ type Bindings = {
   WORLDS: DurableObjectNamespace<MilnaWorld>;
   LOCAL_DEMO?: string;
   DEMO_REAL_START_MS?: string;
+  AI?: Ai;
+  MILNA_AI_MODEL?: string;
 };
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -51,14 +56,30 @@ app.post("/demo/catch-up", async (context) => {
   return context.json(await result);
 });
 
-app.post("/demo/ask", async (context) => {
+app.get("/demo/chat", context => context.html(chatPage));
+app.get("/demo/chat.js", context => {
+  context.header("Content-Type", "text/javascript; charset=utf-8");
+  return context.body(chatScript);
+});
+
+app.post("/demo/ask", ask);
+app.post("/demo/chat", ask);
+
+async function ask(context: import("hono").Context<{ Bindings: Bindings }>) {
   const body = await context.req.json<{ text?: unknown }>().catch(() => null);
   const question = body?.text;
   if (typeof question !== "string" || !question.trim() || question.length > 240) {
     return context.json({ code: "INVALID_DEMO_QUESTION" }, 400);
   }
-  return context.json(await context.env.WORLDS.getByName(worldId).answerDemo(worldId, question));
-});
+  let intent = knownQuestion(question);
+  const { AI, MILNA_AI_MODEL, WORLDS } = context.env;
+  // The terminal demo retains its deterministic vocabulary. Only the chat
+  // preview may ask Workers AI to classify a question it cannot recognize.
+  if (intent === "other" && context.req.path === "/demo/chat" && AI && MILNA_AI_MODEL) {
+    intent = await classifyWithWorkersAi(AI, MILNA_AI_MODEL, question);
+  }
+  return context.json(await WORLDS.getByName(worldId).answerDemo(worldId, intent));
+}
 
 app.post("/demo/recall", async (context) => {
   const body = await context.req.json<{ atSeconds?: unknown }>().catch(() => null);
