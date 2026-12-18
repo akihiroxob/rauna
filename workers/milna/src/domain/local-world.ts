@@ -9,6 +9,7 @@ export interface Entity {
   id: string;
   kind: string;
   exists: boolean;
+  label?: string;
 }
 
 export interface Body {
@@ -74,6 +75,7 @@ export interface LocalWorld {
   }>>;
   components: {
     physical: Readonly<Record<string, { massG: number; volumeCm3: number; movable: boolean }>>;
+    appearance: Readonly<Record<string, { color: string; shape: string; pattern: string | null }>>;
     surface: Readonly<Record<string, { areaCm2: number; maxLoadG: number }>>;
     mobility: Readonly<Record<string, { speedMps: number }>>;
     manipulator: Readonly<Record<string, { capacityCount: number; maxLoadG: number }>>;
@@ -117,6 +119,27 @@ export function spaceOf(world: LocalWorld, entityId: string): string {
 export function parentOf(world: LocalWorld, entityId: string): SpatialRelation | undefined {
   return world.relations.find((relation): relation is SpatialRelation =>
     relation.group === "spatial" && relation.subject === entityId);
+}
+
+export function spatialPath(world: LocalWorld, entityId: string): SpatialRelation[] {
+  const result: SpatialRelation[] = [];
+  let parent = parentOf(world, entityId);
+  while (parent) {
+    result.push(parent);
+    if (parent.predicate === "locatedIn") break;
+    parent = parentOf(world, parent.object);
+  }
+  return result;
+}
+
+// Shared visibility rule for observation and operation validation. Never grants
+// visibility through a closed container or into an adjacent space.
+export function canSeeEntity(world: LocalWorld, actorId: string, targetId: string): boolean {
+  if (!entityExists(world, actorId) || !entityExists(world, targetId)) return false;
+  if (actorId === targetId) return true;
+  if (spaceOf(world, actorId) !== spaceOf(world, targetId)) return false;
+  return spatialPath(world, targetId).every(relation =>
+    relation.predicate !== "inside" || world.components.container[relation.object]?.isOpen === true);
 }
 
 export function spatialChildren(world: LocalWorld, entityId: string): SpatialRelation[] {

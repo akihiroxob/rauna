@@ -46,6 +46,18 @@ curl 'http://localhost:8796/demo/world/physics?scenario=water&at=25391'
 
 `running` に実行中の操作、`operationHistory` に開始・完了・失敗の記録が入る。食べ終えたリンゴは `local.entities.apple_001.exists` が false になる。水を飲み終えると `local.components.nutrition.water_001.servings` は3から2に減る。
 
+### ミルナの認識を見る
+
+`view=subjective` を指定すると、同じ朝食の試験からミルナが観測した事実、覚えていた情報、身体感覚、知覚の履歴を取得できる。
+
+```sh
+curl 'http://localhost:8796/demo/world/physics?view=subjective&at=25200'
+curl 'http://localhost:8796/demo/world/physics?view=subjective&at=25390'
+curl 'http://localhost:8796/demo/world/physics?view=subjective&at=25391'
+```
+
+`subjective.facts` にある `nutrition.taste` は食べ終えると現れる。それまでは `subjective.knownKinds` にある種別ごとの味の期待を参照できる。`freshness` が `last_known` の事実は最後に知っていた内容で、`activities` には知覚したときの値と情報源を残す。
+
 ## テストする
 
 ```sh

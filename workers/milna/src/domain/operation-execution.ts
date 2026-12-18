@@ -14,7 +14,7 @@ export interface RunningOperation {
   endsAt: WorldTime;
 }
 
-type OperationEvent = { id: string; operation: Operation; at: WorldTime } & (
+export type OperationEvent = { id: string; operation: Operation; at: WorldTime } & (
   | { status: "started" }
   | { status: "completed"; changes: readonly WorldChange[]; fact?: CompletionFact }
   | { status: "failed"; reason: FailureReason }

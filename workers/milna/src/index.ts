@@ -10,7 +10,7 @@ import { readRecent } from "./application/understanding.js";
 import { chatPage, chatScript } from "./http/chat-page.js";
 import { ollamaLanguage } from "./infrastructure/ollama.js";
 import { DEMO_END, DEMO_START } from "./application/world.js";
-import { previewBreakfastOperations, previewBreakfastWorld } from "./application/breakfast-world.js";
+import { previewBreakfastOperations, previewBreakfastSubjective, previewBreakfastWorld } from "./application/breakfast-world.js";
 import { worldTime } from "./domain/time.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
@@ -55,6 +55,11 @@ app.get("/demo/world/physics", context => {
     return context.json({ code: "INVALID_DEMO_TIME" }, 400);
   }
   const scenario = context.req.query("scenario");
+  const view = context.req.query("view");
+  if (view === "subjective" && (scenario === "breakfast" || scenario === "water" || scenario === undefined)) {
+    return context.json(previewBreakfastSubjective(worldTime(target), scenario));
+  }
+  if (view !== undefined) return context.json({ code: "INVALID_DEMO_VIEW" }, 400);
   if (scenario === "breakfast" || scenario === "water") {
     return context.json(previewBreakfastOperations(worldTime(target), scenario));
   }

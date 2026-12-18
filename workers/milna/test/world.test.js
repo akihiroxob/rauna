@@ -132,6 +132,13 @@ test("the local physics preview shows the seeded world without advancing the cha
     const water = await (await worker.dispatchFetch(host + "/demo/world/physics?scenario=water&at=25391")).json();
     assert.equal(water.local.components.nutrition.water_001.servings, 2);
     assert.equal(water.local.components.body.milna.hydration, 1);
+    const subjectiveBefore = await (await worker.dispatchFetch(host + "/demo/world/physics?view=subjective&at=25390")).json();
+    const subjectiveAfter = await (await worker.dispatchFetch(host + "/demo/world/physics?view=subjective&at=25391")).json();
+    assert.equal(subjectiveBefore.local, undefined);
+    assert.equal(subjectiveBefore.regionHistory, undefined);
+    assert.equal(subjectiveBefore.operationHistory, undefined);
+    assert.ok(!subjectiveBefore.subjective.facts.some(fact => fact.predicate === "nutrition.taste"));
+    assert.equal(subjectiveAfter.subjective.facts.find(fact => fact.predicate === "nutrition.taste").value, "sweet");
     assert.deepEqual(await (await worker.dispatchFetch(host + "/demo/world")).json(), initial);
     assert.equal((await worker.dispatchFetch(host + "/demo/world/physics?at=NaN")).status, 400);
   } finally {

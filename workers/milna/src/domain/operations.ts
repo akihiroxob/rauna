@@ -1,5 +1,5 @@
 import {
-  entityExists, parentOf, removeEntity, spaceOf, spatialChildren, withRelations,
+  canSeeEntity, entityExists, parentOf, removeEntity, spaceOf, spatialChildren, spatialPath, withRelations,
   type Body, type KnowledgeClaim, type LocalWorld, type Nutrition, type SpatialRelation,
 } from "./local-world.js";
 import { clamp } from "./world-laws.js";
@@ -25,25 +25,8 @@ export type WorldChange =
 // Taste is included only for a successful consumption, before the entity can disappear.
 export type CompletionFact =
   | { kind: "consumed"; targetId: string; amount: number; taste: string }
+  | { kind: "grasped"; targetId: string; physical: { massG: number; volumeCm3: number; movable: boolean } }
   | { kind: "read"; targetId: string; knowledgeSourceId: string; claims: readonly KnowledgeClaim[] };
-
-function path(world: LocalWorld, id: string): SpatialRelation[] {
-  const result: SpatialRelation[] = [];
-  let parent = parentOf(world, id);
-  while (parent) {
-    result.push(parent);
-    if (parent.predicate === "locatedIn") break;
-    parent = parentOf(world, parent.object);
-  }
-  return result;
-}
-
-export function canSeeEntity(world: LocalWorld, actorId: string, targetId: string): boolean {
-  if (!entityExists(world, actorId) || !entityExists(world, targetId)) return false;
-  if (spaceOf(world, actorId) !== spaceOf(world, targetId)) return false;
-  return path(world, targetId).every(relation =>
-    relation.predicate !== "inside" || world.components.container[relation.object]?.isOpen === true);
-}
 
 function isHeld(world: LocalWorld, actorId: string, targetId: string): boolean {
   const parent = parentOf(world, targetId);
@@ -105,7 +88,7 @@ export function validateActual(world: LocalWorld, operation: Operation): Failure
     case "grasp": {
       const { targetId } = operation;
       if (!canSeeEntity(world, actorId, targetId)) return "not_reachable";
-      if (targetId === actorId || path(world, actorId).some(relation => relation.object === targetId)) return "invalid";
+      if (targetId === actorId || spatialPath(world, actorId).some(relation => relation.object === targetId)) return "invalid";
       if (!components.physical[targetId]?.movable) return "not_movable";
       if (parentOf(world, targetId)?.predicate === "heldBy") return "blocked";
       const hand = components.manipulator[actorId];
@@ -119,7 +102,7 @@ export function validateActual(world: LocalWorld, operation: Operation): Failure
       if (!entityExists(world, targetId)) return "missing";
       if (!isHeld(world, actorId, targetId)) return "not_held";
       if (!canSeeEntity(world, actorId, destinationId)) return "not_reachable";
-      if (targetId === destinationId || path(world, destinationId).some(parent => parent.object === targetId)) return "invalid";
+      if (targetId === destinationId || spatialPath(world, destinationId).some(parent => parent.object === targetId)) return "invalid";
       if (relation === "on") {
         const surface = components.surface[destinationId];
         return surface ? checkLoad(withLoad(world, destinationId, "on", targetId, mass), surface.maxLoadG) : "invalid";
@@ -198,7 +181,10 @@ export function completionEffect(world: LocalWorld, operation: Operation): {
     case "move":
       return { changes: [relation(operation.actorId, "locatedIn", operation.destinationId)] };
     case "grasp":
-      return { changes: [relation(operation.targetId, "heldBy", operation.actorId)] };
+      return {
+        changes: [relation(operation.targetId, "heldBy", operation.actorId)],
+        fact: { kind: "grasped", targetId: operation.targetId, physical: { ...world.components.physical[operation.targetId] } },
+      };
     case "place":
       return { changes: [relation(operation.targetId, operation.relation, operation.destinationId)] };
     case "consume": {
