@@ -1,6 +1,6 @@
 # ミルナ Worker と端末の接続契約
 
-2026年12月19日、P0-6a
+2026年12月19日、P0-6a・P0-6b
 
 ## 接続先と認証
 
@@ -36,15 +36,28 @@ https://rauna-line.house-of-okayama.workers.dev
 
 会話 ID はコンパクトを開いた会話ごとに作る。送信 ID の時刻部には実際の UTC 時刻を使い、再送時は同じ ID と本文を使う。応答は `requestId`、`status`、`occurredAt`、完了時の `reply.text` と根拠 ID。状態は `pending`、`processing`、`completed`、`failed`。処理中は HTTP 202、完了済みの応答は200。無効な認証は401、異なる本文での同一 ID 再送は409、他端末の送信 ID の照会は404。
 
-## P0-6b で接続する音声 API
-
-端末側の録音・表示の実装に合わせて以下の契約を使う。ゲートウェイの認証と転送は用意済み。ミルナ側の Whisper 実行と音声 API の実装が残っており、現時点の音声ルートは HTTP 503 `VOICE_UNAVAILABLE` を返す。
+## 音声 API
 
 - POST `/v1/rauna/voice`。Content-Type は `audio/wav`、`X-Request-Id` は UUIDv7、`X-Conversation-Id` は UUIDv4。
 - WAV は16kHz、モノラル、PCM16、最大15秒。標準44バイトヘッダーを含む最大480044バイト。
-- GET `/v1/rauna/voice/{requestId}` で処理状況・文字起こし・返答を取得する。再送は同じ送信 ID と音声を使う。
+- GET `/v1/rauna/voice/{requestId}` で処理状況・文字起こし・返答を取得する。再送は同じ送信 ID、会話 ID、音声を使う。
 
-Worker 内には音声ハッシュを記録する `beginTranscription` と、文字起こしを会話に登録する `acceptTranscript` がある。実際の音声の検証、Whisper への接続、状態照会の応答形式の確定は P0-6b で行う。
+POST では WAV ヘッダーと PCM の整合を検証し、Workers AI の Whisper Large V3 Turbo で日本語を文字起こしする。音声は処理中だけメモリに保持し、SQLite には SHA-256 ハッシュ、文字起こし、会話の結果を保存する。文字起こし中も生活を進められる。文字起こしを会話イベントに登録すると HTTP 202 を返す。返答は Alarm で処理し、GET で照会できる。
+
+応答には `requestId`、`status`、`retryable` が入る。文字起こしを確定したあとは `transcript` と `occurredAt`、返答が完成すると `reply.text` が入る。状態は `transcribing`、`pending`、`processing`、`completed`、`failed`。失敗時は `errorCode` を参照する。
+
+| HTTP | エラーコード | 意味 |
+| --- | --- | --- |
+| 400 | `INVALID_AUDIO` / `INVALID_VOICE_REQUEST` | WAV または送信情報が不正 |
+| 400 | `NO_SPEECH` | 無音または文字起こしが空 |
+| 409 | `REQUEST_CONFLICT` / `REQUEST_EXPIRED` | 同じ ID で内容が異なる、または新規要求の期限切れ |
+| 413 | `AUDIO_TOO_LARGE` | サイズ超過 |
+| 503 | `REUPLOAD_REQUIRED` | 同じ音声で再送可能 |
+| 200（照会） | `TEMPORARY_FAILURE` | 文字起こしの試行回数を使い切った |
+
+文字起こしの待機時間は最大20秒、処理権の期限は60秒、試行回数は最大2回とする。期限切れや一時障害では `REUPLOAD_REQUIRED` と `retryable=true` を返す。端末が音声を失った場合は新しい ID で録り直す。認証エラーは401、他端末の送信 ID は404。 [Whisper モデル仕様](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/)
+
+Mac の合成音声「こんにちは、朝は何を食べたの？」（約2.7秒）で、本番と同じモデルを一時的なローカル Worker から呼び出した。文字起こしと会話イベントの登録まで1.84秒、返答の保存まで5.97秒。同じ ID と音声の再送では同一の保存結果を取得した。Gemma 4 の生成自体は成功したが、根拠が不足していたため定型の返答を保存した。実機からの録音・通信・表示は最後に確認する。
 
 ## 配備と確認
 

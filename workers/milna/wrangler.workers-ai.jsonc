@@ -40,6 +40,7 @@
     "remote": true
   },
   "vars": {
-    "MILNA_WORKERS_AI_MODEL": "@cf/google/gemma-4-26b-a4b-it"
+    "MILNA_WORKERS_AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
+    "MILNA_WHISPER_MODEL": "@cf/openai/whisper-large-v3-turbo"
   }
 }

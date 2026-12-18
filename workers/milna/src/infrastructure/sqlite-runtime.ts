@@ -18,7 +18,7 @@ import { subjectiveState } from "../domain/subjective-state.js";
 import { raunaDate } from "../domain/time.js";
 import { learnConversation, type ConversationContext, type ConversationInput, type RuntimeReply, type TestimonyClaim } from "../application/runtime-conversation.js";
 import { acceptConversation, acceptTranscript, beginTranscription, checkLease, claimConversation, conversationHistory, conversationMessages, conversationResult, finishConversation,
-  nextConversation, recentActivities, releaseAttempt, type ConversationLease, type TranscriptionLease, type VoiceIdentity } from "./runtime-conversation-storage.js";
+  nextConversation, recentActivities, releaseAttempt, failTranscription, voiceResult, type ConversationLease, type TranscriptionLease, type VoiceIdentity } from "./runtime-conversation-storage.js";
 import { correctKnowledge, reinforceSharedMemory } from "./runtime-memory-storage.js";
 
 type Storage = Pick<DurableObjectStorage, "sql" | "transactionSync">;
@@ -258,6 +258,14 @@ export class SqliteRuntime {
 
   acceptTranscript(worldId: string, lease: TranscriptionLease, transcript: string, desired: WorldTime, now: RealTime) {
     return this.storage.transactionSync(() => acceptTranscript(this.storage.sql, worldId, lease, transcript, desired, now));
+  }
+
+  failTranscription(worldId: string, lease: TranscriptionLease, code: string, now: RealTime) {
+    this.storage.transactionSync(() => failTranscription(this.storage.sql, worldId, lease, code, now));
+  }
+
+  voiceResult(deviceId: string, requestId: string, now: RealTime) {
+    return voiceResult(this.storage.sql, deviceId, requestId, now);
   }
 
   nextConversation(worldId: string) {

@@ -509,6 +509,27 @@ test("T36: transcription can run while the world advances, then the accepted tex
   assert.equal(db.prepare("SELECT audio_sha256 FROM pending_events").get().audio_sha256, "a".repeat(64));
 });
 
+test("voice retries require the original audio and expired leases cannot accept text", t => {
+  const { store, db } = fresh(t);
+  const now = Date.now();
+  const input = turn("こんにちは", now);
+  const identity = { deviceId: input.deviceId, conversationId: input.conversationId, requestId: input.requestId };
+  const digest = "a".repeat(64);
+  const result = at => store.voiceResult(identity.deviceId, identity.requestId, at);
+  const first = store.beginTranscription(worldId, identity, digest, now);
+  assert.equal(result(now).status, "transcribing");
+  assert.equal(result(now + 60_000).errorCode, "REUPLOAD_REQUIRED");
+  const second = store.beginTranscription(worldId, identity, digest, now + 60_001);
+  assert.throws(() => store.acceptTranscript(worldId, first, input.text, start, now + 60_002), /STALE_TRANSCRIPTION_LEASE/);
+  store.failTranscription(worldId, first, "NO_SPEECH", now + 60_002);
+  assert.equal(result(now + 60_002).status, "transcribing");
+  store.failTranscription(worldId, second, "TEMPORARY_FAILURE", now + 60_003);
+  assert.equal(result(now + 60_004).retryable, false);
+  assert.equal(result(now + 60_004).errorCode, "TEMPORARY_FAILURE");
+  assert.equal(store.beginTranscription(worldId, identity, digest, now + 60_005), undefined);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM messages").get().n, 0);
+});
+
 test("a live asynchronous reply holds the barrier while other calls register and request later time", async t => {
   const { store } = fresh(t);
   const received = Date.now();

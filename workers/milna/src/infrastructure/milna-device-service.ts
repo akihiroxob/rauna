@@ -2,8 +2,14 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { stableId } from "../domain/experience-learning.js";
 import { readConversationInput } from "../application/runtime-conversation.js";
 import type { MilnaRuntime } from "./milna-runtime.js";
+import { hasSignal, validateWav, whisper } from "./whisper.js";
+import type { RuntimeModelEnv } from "./runtime-model-config.js";
 
-interface Env { RUNTIME: DurableObjectNamespace<MilnaRuntime> }
+interface Env extends RuntimeModelEnv {
+  RUNTIME: DurableObjectNamespace<MilnaRuntime>;
+  MILNA_WHISPER_MODEL?: string;
+  MILNA_TEST_TRANSCRIPT?: string;
+}
 
 // Existing D1 device IDs may be arbitrary strings. Derive a stable UUID-shaped
 // conversation scope without exposing the original ID or bearer token.
@@ -42,7 +48,46 @@ export class MilnaDeviceService extends WorkerEntrypoint<Env> {
       const result = await runtime.chatResult(scope, input.requestId);
       return result ? json(result) : json({ code: "NOT_FOUND" }, 404);
     }
-    if (path === "/v1/rauna/voice" || path.startsWith("/v1/rauna/voice/")) return json({ code: "VOICE_UNAVAILABLE" }, 503);
+    if (request.method === "GET" && path.startsWith("/v1/rauna/voice/")) {
+      const requestId = path.slice("/v1/rauna/voice/".length);
+      const input = readConversationInput({ deviceId: scope, conversationId: scope, requestId, text: "status" });
+      if (!input) {
+        return json({ code: "INVALID_VOICE_REQUEST" }, 400);
+      }
+      const result = await runtime.deviceVoiceResult(scope, input.requestId);
+      return result ? json(result) : json({ code: "NOT_FOUND" }, 404);
+    }
+    if (request.method === "POST" && path === "/v1/rauna/voice") {
+      const identity = readConversationInput({ deviceId: scope,
+        conversationId: request.headers.get("X-Conversation-Id"),
+        requestId: request.headers.get("X-Request-Id"), text: "voice" });
+      if (!identity || request.headers.get("Content-Type") !== "audio/wav") return json({ code: "INVALID_VOICE_REQUEST" }, 400);
+      const wav = await request.arrayBuffer();
+      const invalid = validateWav(wav);
+      if (invalid) return json({ code: invalid }, invalid === "AUDIO_TOO_LARGE" ? 413 : 400);
+      const fixture = this.env.LOCAL_DEMO === "1" ? this.env.MILNA_TEST_TRANSCRIPT : undefined;
+      if (fixture === undefined && (!this.env.AI || !this.env.MILNA_WHISPER_MODEL)) return json({ code: "VOICE_UNAVAILABLE" }, 503);
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", wav)), byte => byte.toString(16).padStart(2,"0")).join("");
+      const { deviceId, conversationId, requestId } = identity;
+      const started = await runtime.beginDeviceVoice({ deviceId, conversationId, requestId }, digest);
+      if ("code" in started) return json(started, 409);
+      if (started.lease) {
+        if (!hasSignal(wav)) await runtime.failDeviceVoice(started.lease, "NO_SPEECH");
+        else {
+          let transcript: string | undefined;
+          try {
+            transcript = fixture ?? await whisper(this.env.AI!, this.env.MILNA_WHISPER_MODEL!, wav);
+          } catch {
+            await runtime.failDeviceVoice(started.lease, "TEMPORARY_FAILURE");
+          }
+          if (transcript !== undefined) await runtime.finishDeviceVoice(started.lease, transcript);
+        }
+      }
+      const result = await runtime.deviceVoiceResult(scope, requestId);
+      if (!result) return json({ code: "NOT_FOUND" }, 404);
+      if (result.status === "failed") return json(result, result.errorCode === "NO_SPEECH" ? 400 : result.retryable ? 503 : 200);
+      return json(result, result.status === "completed" ? 200 : 202);
+    }
     return json({ code: "NOT_FOUND" }, 404);
   }
 }

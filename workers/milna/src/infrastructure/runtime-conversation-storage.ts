@@ -113,11 +113,11 @@ export function beginTranscription(sql: SqlStorage, worldId: string, agentId: st
     if (existing.stage !== "transcribing" || existing.status === "processing" && number(existing, "lease_until") > now) return;
     const attempt = number(existing, "attempt_count");
     if (attempt >= 2) {
-      sql.exec("UPDATE pending_events SET status='failed',stage='terminal',processed_at=?,lease_until=NULL,retryable=0,error_code='TRANSCRIPTION_FAILED' WHERE id=?", now, id);
+      sql.exec("UPDATE pending_events SET status='failed',stage='terminal',processed_at=?,lease_until=NULL,retryable=0,error_code='TEMPORARY_FAILURE' WHERE id=?", now, id);
       return;
     }
     const token = number(existing, "fencing_token") + 1;
-    sql.exec(`UPDATE pending_events SET status='processing',attempt_count=?,fencing_token=?,processing_started_at=?,lease_until=? WHERE id=?`,
+    sql.exec(`UPDATE pending_events SET status='processing',attempt_count=?,fencing_token=?,processing_started_at=?,lease_until=?,error_code=NULL WHERE id=?`,
       attempt + 1, token, now, expiresAt, id);
     return { id, token, expiresAt };
   }
@@ -130,6 +130,38 @@ export function beginTranscription(sql: SqlStorage, worldId: string, agentId: st
   id, worldId, agentId, ingress, now, JSON.stringify(identity), now, expiresAt, audioDigest, fingerprint);
   sql.exec("UPDATE runtime_state SET next_ingress_order=? WHERE world_id=?", ingress + 1, worldId);
   return { id, token: 1, expiresAt };
+}
+
+// A failed recognition can be retried only with the original audio. No audio
+// bytes are retained, and expired invocations cannot change a newer attempt.
+export function failTranscription(sql: SqlStorage, worldId: string, lease: TranscriptionLease, code: string, now: RealTime) {
+  const row = eventRow(sql, lease.id);
+  if (!row || row.world_id !== worldId || row.stage !== "transcribing" || row.status !== "processing" ||
+      row.fencing_token !== lease.token || row.lease_until !== lease.expiresAt || now >= lease.expiresAt) return;
+  const retry = code !== "NO_SPEECH" && number(row, "attempt_count") < 2;
+  if (retry) {
+    sql.exec("UPDATE pending_events SET status='pending',lease_until=NULL,error_code='REUPLOAD_REQUIRED' WHERE id=?", lease.id);
+  } else {
+    sql.exec("UPDATE pending_events SET status='failed',stage='terminal',processed_at=?,lease_until=NULL,retryable=0,error_code=? WHERE id=?", now, code, lease.id);
+  }
+}
+
+export function voiceResult(sql: SqlStorage, deviceId: string, requestId: string, now: RealTime) {
+  const row = eventRow(sql, conversationEventId(deviceId, requestId));
+  if (!row || row.type !== "voice_request") return null;
+  if (row.stage === "transcribing") {
+    if (row.status === "processing" && number(row, "lease_until") > now) {
+      return { requestId, status: "transcribing", retryable: false };
+    }
+    const retryable = number(row, "attempt_count") < 2;
+    return { requestId, status: "failed", retryable, errorCode: retryable ? "REUPLOAD_REQUIRED" : "TEMPORARY_FAILURE" };
+  }
+  const transcript = row.occurred_at === null ? undefined :
+    sql.exec<Row>("SELECT content FROM messages WHERE id=?", json<{ messageId: string }>(row, "payload_json").messageId).toArray()[0]?.content;
+  return { requestId, status: text(row, "status"), transcript: typeof transcript === "string" ? transcript : undefined,
+    occurredAt: row.occurred_at === null ? undefined : number(row, "occurred_at"),
+    reply: row.result_json === null ? undefined : json<RuntimeReply>(row, "result_json"),
+    errorCode: row.error_code === null ? undefined : text(row, "error_code"), retryable: number(row, "retryable") === 1 };
 }
 
 export function acceptTranscript(sql: SqlStorage, worldId: string, lease: TranscriptionLease, transcript: string, desired: WorldTime, now: RealTime) {

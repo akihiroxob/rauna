@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { MemoryQuery } from "../domain/runtime-memory.js";
 import { runtimeWorldId } from "../application/runtime-config.js";
-import { ConversationConflict } from "./runtime-conversation-storage.js";
+import { ConversationConflict, type VoiceIdentity, type TranscriptionLease } from "./runtime-conversation-storage.js";
 import { driveRuntime } from "./runtime-driver.js";
 import { runtimeConversationAdapter, type RuntimeModelEnv } from "./runtime-model-config.js";
 import type { ConversationInput } from "../application/runtime-conversation.js";
@@ -83,6 +83,46 @@ export class MilnaRuntime extends DurableObject<RuntimeModelEnv> {
     await this.ctx.storage.put("device-clock", true);
     const result = await this.chat(input, this.deviceTarget(Date.now()));
     await this.ensureAlarmAt(Date.now() + 30 * 60_000);
+    return result;
+  }
+
+  async beginDeviceVoice(identity: VoiceIdentity, digest: string) {
+    await this.ctx.storage.put("device-clock", true);
+    const now = Date.now();
+    this.deviceTarget(now);
+    await this.ensureAlarmAt(now + 30 * 60_000);
+    try {
+      const lease = this.repository.beginTranscription(runtimeWorldId, identity, digest, realTime(now));
+      return { lease };
+    } catch (error) {
+      if (error instanceof ConversationConflict) return { code: error.code };
+      throw error;
+    }
+  }
+
+  async finishDeviceVoice(lease: TranscriptionLease, transcript: string) {
+    const now = Date.now();
+    try {
+      this.repository.acceptTranscript(runtimeWorldId, lease, transcript, this.deviceTarget(now), realTime(now));
+    } catch (error) {
+      if (!(error instanceof ConversationConflict)) throw error;
+      if (error.code === "NO_SPEECH") this.repository.failTranscription(runtimeWorldId, lease, error.code, realTime(now));
+      else if (error.code !== "STALE_TRANSCRIPTION_LEASE") throw error;
+    }
+    await this.scheduleIfNeeded(this.repository.open(runtimeWorldId, realTime(now)));
+  }
+
+  failDeviceVoice(lease: TranscriptionLease, code: string) {
+    this.repository.failTranscription(runtimeWorldId, lease, code, realTime(Date.now()));
+  }
+
+  async deviceVoiceResult(deviceId: string, requestId: string) {
+    // A status query may be the first interaction with this device.
+    const now = realTime(Date.now());
+    this.deviceTarget(now);
+    const stored = this.repository.open(runtimeWorldId, now);
+    const result = this.repository.voiceResult(deviceId, requestId, now);
+    if (result?.status === "pending" || result?.status === "processing") await this.scheduleIfNeeded(stored);
     return result;
   }
 

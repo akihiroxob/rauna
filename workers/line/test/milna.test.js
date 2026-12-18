@@ -9,6 +9,7 @@ test("authenticated LINE gateway isolates Milna worlds and rejects revoked devic
     { name: "rauna-line", modules: true, scriptPath: ".build/worker.mjs", compatibilityDate: "2026-01-01",
       d1Databases: ["DB"], serviceBindings: { MILNA: { name: "rauna-milna", entrypoint: "MilnaDeviceService" } } },
     { name: "rauna-milna", modules: true, script: await readFile("../milna/.build/worker.mjs", "utf8"), compatibilityDate: "2026-01-01",
+      bindings: { LOCAL_DEMO: "1", MILNA_TEST_TRANSCRIPT: "こんにちは！" },
       durableObjects: { WORLDS: { className: "MilnaWorld", useSQLite: true }, RUNTIME: { className: "MilnaRuntime", useSQLite: true } } },
   ] }));
   t.after(() => mf.dispose());
@@ -44,6 +45,34 @@ test("authenticated LINE gateway isolates Milna worlds and rejects revoked devic
   assert.equal((await request("/v1/rauna/chat/" + requestId, tokens[1])).status, 404);
   assert.equal((await request("/v1/contacts", tokens[0])).status, 200);
   assert.equal((await request("/v1/sync", tokens[0])).status, 200);
+  const voiceId = time.slice(0,8) + "-" + time.slice(8) + "-7" + randomUUID().slice(15);
+  const wav = Buffer.alloc(44 + 3200);
+  wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36);
+  wav.writeUInt32LE(wav.length - 44, 40); wav.writeInt16LE(1000, 44);
+  const voice = (audio, id = voiceId, token = tokens[0]) => mf.dispatchFetch("http://localhost/v1/rauna/voice", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "audio/wav",
+      "X-Request-Id": id, "X-Conversation-Id": body.conversationId }, body: audio,
+  });
+  const accepted = await voice(wav);
+  assert.equal(accepted.status, 202, await accepted.clone().text());
+  assert.equal((await accepted.json()).transcript, "こんにちは！");
+  const duplicate = await voice(wav);
+  assert.ok([200, 202].includes(duplicate.status), await duplicate.clone().text());
+  assert.equal((await duplicate.json()).transcript, "こんにちは！");
+  const changed = Buffer.from(wav); changed.writeInt16LE(2000, 44);
+  assert.equal((await voice(changed)).status, 409);
+  assert.equal((await voice(Buffer.alloc(44))).status, 400);
+  assert.equal((await voice(Buffer.alloc(480045))).status, 413);
+  assert.equal((await request("/v1/rauna/voice/" + voiceId, tokens[1])).status, 404);
+  const silence = Buffer.from(wav); silence.fill(0, 44);
+  const silenceId = time.slice(0,8) + "-" + time.slice(8) + "-7" + randomUUID().slice(15);
+  const silent = await voice(silence, silenceId);
+  assert.equal(silent.status, 400, await silent.clone().text());
+  assert.equal((await silent.json()).errorCode, "NO_SPEECH");
+  assert.equal((await request("/v1/rauna/voice/" + silenceId, tokens[0])).status, 200);
   await db.prepare("UPDATE devices SET enabled=0 WHERE id='device-0'").run();
   assert.equal((await request("/v1/rauna/chat/" + requestId, tokens[0])).status, 401);
   assert.equal((await request("/v1/sync", tokens[0])).status, 401);
