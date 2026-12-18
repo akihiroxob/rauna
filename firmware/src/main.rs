@@ -231,6 +231,9 @@ fn main() {
             )
         };
 
+        if screen == Screen::Main && release.is_some_and(|release| release.near_tap) {
+            room.call();
+        }
         let show_messages = screen == Screen::Messages;
         let opened = show_messages && previous_screen != Screen::Messages;
         let ready = wifi_enabled && wifi_connected && wall_time.is_some();

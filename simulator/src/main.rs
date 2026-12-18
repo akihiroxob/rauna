@@ -172,6 +172,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let message_contact = navigation.message_contact();
         // 円形画面の外へ出たドラッグなど、ナビゲーションが取り消した操作は渡さない。
         let release = navigation.take_release().and(release);
+        if navigation.screen() == Screen::Main
+            && release.is_some_and(|release| release.near_tap)
+            && let MainScene::Room(room) = &mut scene
+        {
+            room.call();
+        }
         let request = navigation.wifi().request();
         if let Some(id) = request {
             let (current_id, since) = *scan.get_or_insert((id, now));

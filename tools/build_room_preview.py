@@ -98,6 +98,19 @@ def interpolate(channel, time, rotation):
     return value
 
 
+def trim(clip, start, end, rotation_path):
+    """Keep only start..end (seconds) of a clip, so that it can loop."""
+    clip.duration_ms = round((end - start) * 1000)
+    for channel in clip.channels:
+        rotation = channel.path == rotation_path
+        start_value = interpolate(channel, start, rotation)
+        end_value = interpolate(channel, end, rotation)
+        keys = [(time, value) for time, value in zip(channel.times, channel.values)
+                if start < time < end]
+        channel.times = [0.0, *(time - start for time, _ in keys), end - start]
+        channel.values = [start_value, *(value for _, value in keys), end_value]
+
+
 def write_sleep_model(a3d_tools):
     sys.path.insert(0, str(a3d_tools))
     from a3d_gltf import convert
@@ -106,18 +119,9 @@ def write_sleep_model(a3d_tools):
     source = HANDOFF / "source"
     rig = json.loads((source / "rig.json").read_text())
     sleep = rig["daily_states"]["sleep"]
-    start, end = sleep["loop_start"], sleep["loop_end"]
     scene = convert(HANDOFF / "glb" / "lod2" / "home.glb", clips=["sleep"])
     clip, = scene.clips
-    clip.duration_ms = round((end - start) * 1000)
-    for channel in clip.channels:
-        rotation = channel.path == ANIM_ROTATION
-        start_value = interpolate(channel, start, rotation)
-        end_value = interpolate(channel, end, rotation)
-        keys = [(time, value) for time, value in zip(channel.times, channel.values)
-                if start < time < end]
-        channel.times = [0.0, *(time - start for time, _ in keys), end - start]
-        channel.values = [start_value, *(value for _, value in keys), end_value]
+    trim(clip, sleep["loop_start"], sleep["loop_end"], ANIM_ROTATION)
 
     texture, = scene.textures
     manifest = json.loads((source / "manifest.json").read_text())

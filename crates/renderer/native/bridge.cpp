@@ -1,5 +1,6 @@
 #include "viewer/a3d_viewer.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstddef>
 #include <cstdio>
@@ -332,6 +333,20 @@ void renderer_orbit(
     auto* renderer = static_cast<Renderer*>(handle);
 
     renderer->viewer.orbit(yaw, pitch);
+}
+
+// Orbiting moves the camera around a lit scene, so a model that should look as
+// if it turned on the spot needs the light to travel with the camera.
+void renderer_turn_light(void* handle, float yaw) {
+    constexpr float X = -0.4f, Y = -0.6f, Z = -1.0f;  // Viewer's default.
+    const float sine = std::sin(yaw), cosine = std::cos(yaw);
+    static_cast<Renderer*>(handle)->viewer.setLightDirection(
+        X * cosine + Z * sine, Y, Z * cosine - X * sine
+    );
+}
+
+void renderer_zoom(void* handle, float ratio) {
+    static_cast<Renderer*>(handle)->viewer.zoom(ratio);
 }
 
 void renderer_frame_model(void* handle, float margin) {

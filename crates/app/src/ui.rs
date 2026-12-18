@@ -253,7 +253,7 @@ impl Navigation {
                         self.release = None;
                     } else if matches!(
                         self.screen,
-                        Screen::Messages | Screen::Talk | Screen::Connecting
+                        Screen::Main | Screen::Messages | Screen::Talk | Screen::Connecting
                     ) && gesture.furthest_distance_squared != i32::MAX
                     {
                         self.release = Some(release);
@@ -543,6 +543,8 @@ mod tests {
         let mut nav = Navigation::default();
         gesture(&mut nav, (MIC.x, MIC.y), (MIC.x, MIC.y));
         assert_eq!(nav.screen(), Screen::Main);
+        // マイクのない場所に触れたことは、ミルナを呼ぶために伝える。
+        assert!(nav.take_release().is_some_and(|release| release.near_tap));
         nav.set_mic(true);
         gesture(&mut nav, (MIC.x, MIC.y), (MIC.x, MIC.y));
         assert_eq!(nav.screen(), Screen::Talk);

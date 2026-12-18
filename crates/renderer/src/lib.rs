@@ -37,6 +37,8 @@ unsafe extern "C" {
         pixels: *const u8,
     ) -> i32;
     fn renderer_orbit(handle: *mut c_void, yaw: f32, pitch: f32);
+    fn renderer_turn_light(handle: *mut c_void, yaw: f32);
+    fn renderer_zoom(handle: *mut c_void, ratio: f32);
     fn renderer_frame_model(handle: *mut c_void, margin: f32);
     fn renderer_set_background(handle: *mut c_void, rgb565: u16);
     fn renderer_destroy(handle: *mut c_void);
@@ -143,6 +145,16 @@ impl Renderer {
 
     pub fn orbit(&mut self, yaw: f32, pitch: f32) {
         unsafe { renderer_orbit(self.handle.as_ptr(), yaw, pitch) };
+    }
+
+    /// Keeps the light fixed to the view after orbiting by `yaw` in total.
+    fn turn_light(&mut self, yaw: f32) {
+        unsafe { renderer_turn_light(self.handle.as_ptr(), yaw) };
+    }
+
+    /// Multiplies the camera distance.
+    fn zoom(&mut self, ratio: f32) {
+        unsafe { renderer_zoom(self.handle.as_ptr(), ratio) };
     }
 
     pub fn set_background(&mut self, rgb565: u16) {

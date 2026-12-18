@@ -59,6 +59,10 @@ impl Preview {
         RoomState::at(time).shows_mic()
     }
 
+    pub fn call(&mut self) {
+        self.room.call();
+    }
+
     pub fn draw(
         &mut self,
         time: SystemTime,
