@@ -14,6 +14,17 @@ pub enum Occupancy {
     Sleeping,
 }
 
+/// 部屋にいるミルナの振る舞い。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Acting {
+    #[default]
+    Resting,
+    /// 話し終えて、こちらを見ている。
+    Attending,
+    Thinking,
+    Talking,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoomState {
     pub occupancy: Occupancy,

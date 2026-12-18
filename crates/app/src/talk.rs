@@ -16,6 +16,7 @@ use crate::{
         compose::Rect,
     },
     preview::draw_tinted_mask,
+    room::Acting,
     ui::{DISPLAY_SIZE, Release, Screen, Setting},
 };
 use art::{Backdrop, CORAL, Circle, DIM, GOLD, INK, MUTED};
@@ -24,6 +25,8 @@ const SIZE: usize = DISPLAY_SIZE as usize;
 const FRAME: Duration = Duration::from_millis(125);
 /// 返答を待つ上限。過ぎても処理は取り消さず、もう一度確かめられる。
 const WAIT_LIMIT: Duration = Duration::from_secs(60);
+/// 返答を話す速さ。読み終わる頃に口を閉じる。
+const SPEECH_PER_CHARACTER: Duration = Duration::from_millis(140);
 const MIN_SAMPLES: usize = SAMPLE_RATE * 3 / 10;
 const BARS: usize = 35;
 
@@ -133,6 +136,7 @@ pub struct View {
     levels: VecDeque<u8>,
     since: Instant,
     frame: usize,
+    speaking: bool,
     dirty: bool,
 }
 
@@ -147,6 +151,7 @@ impl View {
             levels: VecDeque::new(),
             since: now,
             frame: 0,
+            speaking: false,
             dirty: true,
         };
         if online {
@@ -166,6 +171,14 @@ impl View {
         self.phase = phase;
         self.since = now;
         self.frame = 0;
+        self.speaking = matches!(self.phase, Phase::Reply { .. });
+        self.dirty = true;
+    }
+
+    /// 開いたページを初めから話す。
+    fn turned_page(&mut self, now: Instant) {
+        self.since = now;
+        self.speaking = true;
         self.dirty = true;
     }
 
@@ -176,6 +189,16 @@ impl View {
     /// 部屋に重ねて表示する画面かどうか。
     pub fn shows_room(&self) -> bool {
         matches!(self.phase, Phase::Thinking { .. } | Phase::Reply { .. })
+    }
+
+    /// 部屋にいるミルナの振る舞い。
+    pub fn acting(&self) -> Acting {
+        match self.phase {
+            Phase::Thinking { .. } => Acting::Thinking,
+            Phase::Reply { .. } if self.speaking => Acting::Talking,
+            Phase::Reply { .. } => Acting::Attending,
+            _ => Acting::Resting,
+        }
     }
 
     /// 録音済みの長さと直近の音量を伝える。
@@ -223,7 +246,14 @@ impl View {
     /// 待機中の動きと、返答を待つ上限を進める。
     pub fn tick(&mut self, now: Instant) {
         let elapsed = now.duration_since(self.since);
-        match self.phase {
+        match &self.phase {
+            Phase::Reply { lines, page } => {
+                let characters: usize = lines[page_lines(lines, *page)]
+                    .iter()
+                    .map(|line| line.chars().count())
+                    .sum();
+                self.speaking = elapsed < SPEECH_PER_CHARACTER * characters as u32;
+            }
             Phase::Sending | Phase::Transcribing | Phase::Thinking { .. } => {
                 if elapsed >= WAIT_LIMIT {
                     self.enter(Phase::Failed(Failure::Timeout), now);
@@ -293,10 +323,10 @@ impl View {
                     self.leave(Screen::Main);
                 } else if *page > 0 && PREVIOUS.tapped(release) {
                     *page -= 1;
-                    self.dirty = true;
+                    self.turned_page(now);
                 } else if *page < last && NEXT.tapped(release) {
                     *page += 1;
-                    self.dirty = true;
+                    self.turned_page(now);
                 }
             }
             Phase::Failed(Failure::Offline) => {

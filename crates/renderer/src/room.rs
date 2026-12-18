@@ -1,11 +1,11 @@
 use std::ops::Range;
 
 use rauna_app::{
-    room::{self, Occupancy, RoomState},
+    room::{self, Acting, Occupancy, RoomState},
     ui::Point,
 };
 
-use crate::{AlignedAsset, HEIGHT, Renderer, WIDTH};
+use crate::{AlignedAsset, HEIGHT, Renderer, WIDTH, milna::Milna};
 
 const COLOR_KEY: u16 = 0xf81f;
 static MILNA_SLEEP: AlignedAsset<{ include_bytes!("../../../assets/room/MilnaSleep.a3d").len() }> =
@@ -29,11 +29,16 @@ const ASLEEP: Placement = Placement {
     size: 138,
 };
 
+enum Model {
+    Awake(Milna),
+    Asleep(Renderer),
+}
+
 pub struct Room {
     day: Vec<u8>,
     night: Vec<u8>,
     frame: Vec<u8>,
-    model: Option<(Occupancy, Renderer)>,
+    model: Option<(Occupancy, Model)>,
     state: Option<RoomState>,
 }
 
@@ -56,7 +61,12 @@ impl Room {
         })
     }
 
-    pub fn draw(&mut self, state: RoomState, dt_ms: f32) -> Result<Range<usize>, &'static str> {
+    pub fn draw(
+        &mut self,
+        state: RoomState,
+        acting: Acting,
+        dt_ms: f32,
+    ) -> Result<Range<usize>, &'static str> {
         let placement = match state.occupancy {
             Occupancy::Present => Some(AWAKE),
             Occupancy::Sleeping => Some(ASLEEP),
@@ -77,11 +87,13 @@ impl Room {
             // Each viewer owns tile buffers and ESP32 render workers.
             self.model = None;
             if let Some(placement) = placement {
-                let mut model = match state.occupancy {
-                    Occupancy::Present => Renderer::milna_home_at_size(placement.size),
-                    _ => Renderer::at_size(&MILNA_SLEEP.0, placement.size),
-                }?;
-                model.set_background(COLOR_KEY);
+                let model = if state.occupancy == Occupancy::Present {
+                    Model::Awake(Milna::new(placement.size, COLOR_KEY)?)
+                } else {
+                    let mut model = Renderer::at_size(&MILNA_SLEEP.0, placement.size)?;
+                    model.set_background(COLOR_KEY);
+                    Model::Asleep(model)
+                };
                 self.model = Some((state.occupancy, model));
             }
         }
@@ -90,7 +102,7 @@ impl Room {
         self.frame[span.clone()].copy_from_slice(&background[span]);
         if let (Some(placement), Some((_, model))) = (placement, self.model.as_mut()) {
             let frame = &mut self.frame;
-            model.render(dt_ms, |y, _, tile| {
+            let output = |y: usize, _: usize, tile: &[u16]| {
                 for (index, &pixel) in tile.iter().enumerate() {
                     let x = placement.x + index % placement.size;
                     let y = placement.y + y + index / placement.size;
@@ -110,7 +122,11 @@ impl Room {
                         frame[offset..offset + 2].copy_from_slice(&color.to_le_bytes());
                     }
                 }
-            })?;
+            };
+            match model {
+                Model::Awake(milna) => milna.render(acting, dt_ms, output)?,
+                Model::Asleep(model) => model.render(dt_ms, output)?,
+            }
         }
         self.state = Some(state);
         Ok(rows)

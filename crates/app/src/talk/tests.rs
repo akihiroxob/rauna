@@ -150,6 +150,24 @@ fn every_reply_line_is_reachable_and_the_bubble_has_no_microphone() {
 }
 
 #[test]
+fn milna_thinks_then_talks_until_each_page_is_read() {
+    let now = Instant::now();
+    let mut view = sent(now);
+    assert_eq!(view.acting(), Acting::Resting);
+    view.update(Update::Heard("今日なにしてたの？".into()), now);
+    assert_eq!(view.acting(), Acting::Thinking);
+    view.update(Update::Reply("朝はリンゴを食べたよ。".repeat(8)), now);
+    view.tick(now);
+    assert_eq!(view.acting(), Acting::Talking);
+    let read = now + Duration::from_secs(20);
+    view.tick(read);
+    assert_eq!(view.acting(), Acting::Attending);
+    view.release(at(NEXT.x, NEXT.y), true, read);
+    view.tick(read + Duration::from_secs(1));
+    assert_eq!(view.acting(), Acting::Talking);
+}
+
+#[test]
 fn every_screen_stays_inside_the_circle() {
     let now = Instant::now();
     let mut screens = Vec::new();

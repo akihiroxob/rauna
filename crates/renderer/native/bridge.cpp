@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <new>
+#include <vector>
 
 #ifdef ESP_PLATFORM
 #include "backends/freertos/a3d_freertos_executor.h"
@@ -24,11 +26,18 @@ using TileCallback = void (*)(
     int rows
 );
 
+struct Pose {
+    float translation[3];
+    float rotation[4];
+};
+
 struct Renderer {
 #ifdef ESP_PLATFORM
     a3d::FreeRtosExecutor executor{2, 8192, 5};
     std::mutex bus;
     uint32_t transfer_us = 0;
+#else
+    a3d::SerialExecutor executor;
 #endif
     a3d::Viewer viewer;
     int size = 0;
@@ -36,7 +45,44 @@ struct Renderer {
     TileCallback callback = nullptr;
     void* callback_user = nullptr;
     bool failed = false;
+
+    // The pose that was on screen when the clip changed.
+    std::vector<Pose> fade_from;
+    float fade_ms = 0.0f;
+    float fade_elapsed = 0.0f;
 };
+
+// Poses the scene here instead of in Viewer::frame(), which has no point
+// between applying a clip and skinning where the old pose could be mixed in.
+void render_fade_pose(Renderer& renderer, float dt_ms) {
+    auto& scene = renderer.viewer.scene();
+    auto& player = renderer.viewer.player();
+    player.advance(dt_ms);
+    player.apply(scene);
+
+    renderer.fade_elapsed += dt_ms;
+    float amount = renderer.fade_elapsed / renderer.fade_ms;
+    if (amount >= 1.0f) {
+        renderer.fade_ms = 0.0f;
+    } else {
+        amount = amount * amount * (3.0f - 2.0f * amount);
+        for (uint32_t node = 0; node < renderer.fade_from.size(); ++node) {
+            const auto& from = renderer.fade_from[node];
+            Pose to{};
+            scene.nodeTR(node, to.translation, to.rotation);
+            for (int axis = 0; axis < 3; ++axis) {
+                to.translation[axis] = from.translation[axis]
+                    + (to.translation[axis] - from.translation[axis]) * amount;
+            }
+            float rotation[4];
+            a3d::quatNlerp(from.rotation, to.rotation, amount, rotation);
+            scene.setNodeTranslation(node, to.translation);
+            scene.setNodeRotation(node, rotation);
+        }
+    }
+    scene.updateWorldTransforms();
+    scene.skinAll(renderer.executor);
+}
 
 #ifdef ESP_PLATFORM
 
@@ -200,6 +246,10 @@ int renderer_render(
     renderer->transfer_us = 0;
 #endif
 
+    if (renderer->fade_ms > 0.0f && dt_ms > 0.0f) {
+        render_fade_pose(*renderer, dt_ms);
+        dt_ms = 0.0f;
+    }
     renderer->viewer.frame(dt_ms);
 
 #ifdef ESP_PLATFORM
@@ -226,6 +276,52 @@ int renderer_select_clip(
     auto* renderer = static_cast<Renderer*>(handle);
 
     return renderer->viewer.selectClip(index) ? 1 : 0;
+}
+
+int renderer_fade_to_clip(void* handle, uint32_t index, uint32_t fade_ms) {
+    auto* renderer = static_cast<Renderer*>(handle);
+    const auto& scene = renderer->viewer.scene();
+    renderer->fade_from.resize(scene.nodeCount());
+    for (uint32_t node = 0; node < scene.nodeCount(); ++node) {
+        auto& pose = renderer->fade_from[node];
+        scene.nodeTR(node, pose.translation, pose.rotation);
+    }
+    if (!renderer->viewer.selectClip(index)) {
+        return 0;
+    }
+    renderer->fade_ms = static_cast<float>(fade_ms);
+    renderer->fade_elapsed = 0.0f;
+    return 1;
+}
+
+// The model passed to renderer_create must be writable memory.
+int renderer_patch_texture(
+    void* handle,
+    size_t x,
+    size_t y,
+    size_t width,
+    size_t height,
+    const uint8_t* pixels
+) {
+    const auto& image = static_cast<Renderer*>(handle)->viewer.image();
+    const auto* texture = image.textureCount() > 0 ? image.textures() : nullptr;
+    if (!texture || texture->format != a3d::fmt::TEXEL_RGB565 ||
+        x + width > texture->width || y + height > texture->height) {
+        return 0;
+    }
+    const auto* source = image.at<uint8_t>(texture->pixels_off, texture->pixels_size);
+    if (!source) {
+        return 0;
+    }
+    auto* target = const_cast<uint8_t*>(source);
+    for (size_t row = 0; row < height; ++row) {
+        std::memcpy(
+            target + ((y + row) * texture->width + x) * 2,
+            pixels + row * width * 2,
+            width * 2
+        );
+    }
+    return 1;
 }
 
 void renderer_orbit(

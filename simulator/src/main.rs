@@ -10,14 +10,17 @@ use minifb::{Key, KeyRepeat, Window, WindowOptions};
 use rauna_app::clock::Face;
 use rauna_app::connect::{self, Link};
 use rauna_app::levels::Level;
+use rauna_app::room::Acting;
 use rauna_app::ui::{DISPLAY_SIZE, Navigation, Point, Screen, Setting};
 use rauna_app::wifi::{Network, Security};
-use rauna_renderer::{AlignedAsset, HEIGHT, Renderer, WIDTH};
+use rauna_renderer::{AlignedAsset, HEIGHT, Renderer, WIDTH, milna::Clip};
 use std::time::{Duration, Instant, SystemTime};
 
 const FOX_BYTES: &[u8; include_bytes!("../../assets/Fox.a3d").len()] =
     include_bytes!("../../assets/Fox.a3d");
 static FOX: AlignedAsset<{ FOX_BYTES.len() }> = AlignedAsset(*FOX_BYTES);
+
+const MILNA_CLIPS: [u32; 3] = [Clip::Idle as u32, Clip::Wave as u32, Clip::Walk as u32];
 
 fn rgb565_to_rgb888(pixel: u16) -> u32 {
     let r = u32::from((pixel >> 11) & 0x1f) * 255 / 31;
@@ -53,7 +56,8 @@ fn draw_frame(renderer: &mut Renderer, screen: &mut [u32], dt_ms: f32) -> Result
 
 enum MainScene {
     Room(room::Preview),
-    Model(Renderer),
+    /// 数字キーで切り替える動きの番号も持つ。
+    Model(Renderer, [u32; 3]),
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -62,8 +66,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scene = match arguments.as_slice() {
         [] => MainScene::Room(room::Preview::new()?),
         [flag] if flag == "--demo" || flag == "--awake" => MainScene::Room(room::Preview::new()?),
-        [flag] if flag == "--model" => MainScene::Model(Renderer::milna_home()?),
-        [flag] if flag == "--fox" => MainScene::Model(Renderer::new(&FOX.0)?),
+        [flag] if flag == "--model" => MainScene::Model(Renderer::milna_home()?, MILNA_CLIPS),
+        [flag] if flag == "--fox" => MainScene::Model(Renderer::new(&FOX.0)?, [0, 1, 2]),
         _ => return Err("Usage: rauna-simulator [--demo | --awake | --model | --fox]".into()),
     };
     let mut window = Window::new("Rauna Simulator", WIDTH, HEIGHT, WindowOptions::default())?;
@@ -285,11 +289,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if current == Screen::Main {
             match &mut scene {
-                MainScene::Room(room) => room.draw(wall_time, &mut screen, dt_ms)?,
-                MainScene::Model(renderer) => {
-                    for (index, key) in [Key::Key1, Key::Key2, Key::Key3].into_iter().enumerate() {
+                MainScene::Room(room) => {
+                    room.draw(wall_time, Acting::Resting, &mut screen, dt_ms)?;
+                }
+                MainScene::Model(renderer, clips) => {
+                    for (clip, key) in clips.iter().zip([Key::Key1, Key::Key2, Key::Key3]) {
                         if window.is_key_pressed(key, KeyRepeat::No) {
-                            renderer.select_clip(index as u32);
+                            renderer.select_clip(*clip);
                         }
                     }
                     let angle = dt_ms * 0.002;
@@ -316,7 +322,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if let Some(talk) = &mut talk {
             let shows_room = talk.view.shows_room();
             if shows_room && let MainScene::Room(room) = &mut scene {
-                room.draw(wall_time, &mut screen, dt_ms)?;
+                room.draw(wall_time, talk.view.acting(), &mut screen, dt_ms)?;
             }
             if let Some(next) = talk.view.draw() {
                 talk.overlay = next;
@@ -410,7 +416,7 @@ mod tests {
     #[test]
     fn milna_home_renders_and_animates_in_the_circular_display() {
         let mut screen = vec![0; WIDTH * HEIGHT];
-        for clip in 0..3 {
+        for clip in MILNA_CLIPS {
             let mut renderer = Renderer::milna_home().unwrap();
             assert!(renderer.select_clip(clip));
             draw_frame(&mut renderer, &mut screen, 0.0).unwrap();

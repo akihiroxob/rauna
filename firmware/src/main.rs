@@ -340,7 +340,13 @@ fn main() {
             if let Some((talk, next)) = talk.as_mut().zip(talk_update) {
                 talk.overlay = next;
             }
-            let updated = room.draw(room_state, dt_ms).expect("Room rendering failed");
+            let acting = talk
+                .as_ref()
+                .map(|talk| talk.view.acting())
+                .unwrap_or_default();
+            let updated = room
+                .draw(room_state, acting, dt_ms)
+                .expect("Room rendering failed");
             // 重ねる表示が変わったら、その下の部屋も含めて描き直す。
             let next_overlay = Some((talk.is_some(), inbox.has_unread(), room_state.shows_mic()));
             let rows = if room_overlay != next_overlay || talk_changed {

@@ -182,6 +182,15 @@ class SceneRuntime
             for (int k = 0; k < 4; k++)   _local[node].r[k] = r[k];
             }
 
+        /** Rauna addition: read back the local pose, to fade between clips. */
+        bool nodeTR(uint32_t node, float t[3], float r[4]) const
+            {
+            if (node >= _nbNodes) return false;
+            for (int k = 0; k < 3; k++) t[k] = _local[node].t[k];
+            for (int k = 0; k < 4; k++) r[k] = _local[node].r[k];
+            return true;
+            }
+
         void setNodeTranslation(uint32_t node, const float t[3])
             { if (node < _nbNodes) for (int k = 0; k < 3; k++) _local[node].t[k] = t[k]; }
 

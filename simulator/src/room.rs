@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use minifb::{Key, KeyRepeat, Window};
-use rauna_app::room::RoomState;
+use rauna_app::room::{Acting, RoomState};
 use rauna_renderer::room::Room;
 
 use crate::ui::copy_preview;
@@ -62,10 +62,11 @@ impl Preview {
     pub fn draw(
         &mut self,
         time: SystemTime,
+        acting: Acting,
         pixels: &mut [u32],
         dt_ms: f32,
     ) -> Result<(), &'static str> {
-        self.room.draw(RoomState::at(time), dt_ms)?;
+        self.room.draw(RoomState::at(time), acting, dt_ms)?;
         copy_preview(self.room.frame(), pixels)
     }
 }
@@ -81,17 +82,29 @@ mod tests {
         let mut frame = vec![0; WIDTH * HEIGHT];
         let time = |index: usize| UNIX_EPOCH + Duration::from_secs(SCENARIOS[index].1);
 
-        preview.draw(time(1), &mut frame, 0.0).unwrap();
+        preview
+            .draw(time(1), Acting::Resting, &mut frame, 0.0)
+            .unwrap();
         let empty = frame.clone();
-        preview.draw(time(0), &mut frame, 0.0).unwrap();
+        preview
+            .draw(time(0), Acting::Resting, &mut frame, 0.0)
+            .unwrap();
         assert_ne!(frame, empty);
-        preview.draw(time(2), &mut frame, 0.0).unwrap();
+        preview
+            .draw(time(2), Acting::Resting, &mut frame, 0.0)
+            .unwrap();
         let asleep = frame.clone();
-        preview.draw(time(2), &mut frame, 1000.0).unwrap();
+        preview
+            .draw(time(2), Acting::Resting, &mut frame, 1000.0)
+            .unwrap();
         assert_ne!(frame, asleep);
-        preview.draw(time(2), &mut frame, 2000.0).unwrap();
+        preview
+            .draw(time(2), Acting::Resting, &mut frame, 2000.0)
+            .unwrap();
         assert_eq!(frame, asleep);
-        preview.draw(time(1), &mut frame, 0.0).unwrap();
+        preview
+            .draw(time(1), Acting::Resting, &mut frame, 0.0)
+            .unwrap();
         assert_eq!(frame, empty);
     }
 }
