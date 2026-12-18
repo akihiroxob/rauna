@@ -22,7 +22,9 @@ https://rauna-line.house-of-okayama.workers.dev
 | POST | `/v1/rauna/chat` | テキスト会話 |
 | GET | `/v1/rauna/chat/{requestId}` | 保存済みの返答の照会 |
 
-セッションの応答には `worldNow`、`cursor`（処理済み時刻）、`caughtUp`、`location`、`activity`、`emotions`、`phase` が入る。時刻は世界時刻の秒数。`activity` は実行中の操作名または `sleep`、`idle`。学校にいる場合は `location` が `school` になる。`caughtUp=false` のときは処理済み時刻の状態を返す。
+セッションの応答には `worldNow`、`cursor`（処理済み時刻）、`caughtUp`、`location`、`activity`、`emotions`、`phase`、`pendingVoiceRequestIds` が入る。時刻は世界時刻の秒数。`activity` は実行中の操作名または `sleep`、`idle`。学校にいる場合は `location` が `school` になる。`caughtUp=false` のときは処理済み時刻の状態を返す。
+
+`pendingVoiceRequestIds` は処理中または再送可能な音声の送信 ID の配列。端末は送信を確定した ID を保持し、復帰時に個別の結果を照会する。完了した ID の返答も個別の照会先から取得できる。
 
 テキスト送信の本文は JSON とする。
 

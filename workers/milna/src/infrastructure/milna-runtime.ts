@@ -76,7 +76,8 @@ export class MilnaRuntime extends DurableObject<RuntimeModelEnv> {
       state.commitments.some(item => item.purpose === "sleep" && item.status === "active" && item.locationId === location);
     return { worldNow, cursor: checkpoint.simulatedTo, caughtUp: checkpoint.phase === "settled" && checkpoint.simulatedTo >= worldNow,
       location, activity: sleeping ? "sleep" : state.execution.running?.operation.kind ?? "idle",
-      emotions: state.emotions, phase: checkpoint.phase };
+      emotions: state.emotions, phase: checkpoint.phase,
+      pendingVoiceRequestIds: this.repository.pendingVoiceRequests(runtimeWorldId, realTime(Date.now())) };
   }
 
   async deviceChat(input: ConversationInput) {

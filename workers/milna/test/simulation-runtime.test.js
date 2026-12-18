@@ -480,6 +480,7 @@ test("voice retries require the original audio and expired leases cannot accept 
   const result = at => store.voiceResult(identity.deviceId, identity.requestId, at);
   const first = store.beginTranscription(worldId, identity, digest, now);
   assert.equal(result(now).status, "transcribing");
+  assert.deepEqual(store.pendingVoiceRequests(worldId, now), [identity.requestId]);
   assert.equal(result(now + 60_000).errorCode, "REUPLOAD_REQUIRED");
   const second = store.beginTranscription(worldId, identity, digest, now + 60_001);
   assert.throws(() => store.acceptTranscript(worldId, first, input.text, start, now + 60_002), /STALE_TRANSCRIPTION_LEASE/);
@@ -487,6 +488,7 @@ test("voice retries require the original audio and expired leases cannot accept 
   assert.equal(result(now + 60_002).status, "transcribing");
   store.failTranscription(worldId, second, "TEMPORARY_FAILURE", now + 60_003);
   assert.equal(result(now + 60_004).retryable, false);
+  assert.deepEqual(store.pendingVoiceRequests(worldId, now + 60_004), []);
   assert.equal(result(now + 60_004).errorCode, "TEMPORARY_FAILURE");
   assert.equal(store.beginTranscription(worldId, identity, digest, now + 60_005), undefined);
   assert.equal(db.prepare("SELECT count(*) AS n FROM messages").get().n, 0);
@@ -613,6 +615,24 @@ test("P0-5b: unknown grounding, fabricated meal and unsafe text are rejected; fo
   assert.match(saved.text, /リンゴ/);
   assert.doesNotMatch(saved.text, /ステーキ/);
   assert.equal(saved.fallbackReason, "grounded_template");
+});
+
+test("support uses an age-appropriate response and does not learn sensitive details", async t => {
+  const { store } = fresh(t);
+  const received = Date.now();
+  const input = turn("嫌なことがあったらどうしたらいい？", received);
+  store.acceptConversation(worldId, input, start, received);
+  const model = { provider: "ollama", model: "fixture", async complete() {
+    return { output: modelOutput("support", "誰にも言わないで。", { claims: [
+      { subject: "相手", predicate: "悩み", value: "嫌なこと", sourceSpan: "嫌なこと", correct: false },
+    ] }), inputTokens: 10, outputTokens: 10 };
+  } };
+  await driveRuntime(store, worldId, start, "conversation", modelRuntimeConversation(model));
+  const reply = store.conversationResult(input.deviceId, input.requestId).reply;
+  assert.equal(reply.fallbackReason, "support");
+  assert.match(reply.text, /信頼できる大人に相談/);
+  assert.equal(reply.model.calls.length, 1);
+  assert.equal(store.memories("milna", { subject: `person:${input.deviceId}`, type: "knowledge" }, start).length, 0);
 });
 
 test("Workers AI adapter uses structured output and provider token counts", async () => {

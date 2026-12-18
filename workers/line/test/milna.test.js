@@ -32,6 +32,7 @@ test("authenticated LINE gateway isolates Milna worlds and rejects revoked devic
   assert.equal(session.status, 200, await session.clone().text());
   const state = await session.json();
   assert.ok(state.cursor >= 25200);
+  assert.deepEqual(state.pendingVoiceRequestIds, []);
   assert.ok(Math.abs(state.worldNow - Math.floor((Date.now() - Date.UTC(2025, 11, 31, 15)) / 1000)) < 5);
   const direct = await mf.getWorker("rauna-milna");
   assert.equal((await direct.fetch("http://localhost/v1/rauna/session", { headers: { "X-Rauna-Device-Id": "device-0" } })).status, 404);

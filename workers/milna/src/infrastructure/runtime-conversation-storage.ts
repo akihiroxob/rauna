@@ -164,6 +164,16 @@ export function voiceResult(sql: SqlStorage, deviceId: string, requestId: string
     errorCode: row.error_code === null ? undefined : text(row, "error_code"), retryable: number(row, "retryable") === 1 };
 }
 
+// The device can recover requests still being recognized or answered after
+// waking. Terminal results remain available from the individual receipt URL.
+export function pendingVoiceRequests(sql: SqlStorage, worldId: string, now: RealTime): string[] {
+  return sql.exec<Row>(`SELECT payload_json FROM pending_events WHERE world_id=? AND type='voice_request'
+    AND status IN ('pending','processing')
+    AND (stage<>'transcribing' OR (attempt_count<2 AND received_at>?) OR lease_until>?)
+    ORDER BY ingress_order`, worldId, now - 7 * daySeconds * 1000, now).toArray()
+    .map(row => json<VoiceIdentity>(row, "payload_json").requestId);
+}
+
 export function acceptTranscript(sql: SqlStorage, worldId: string, lease: TranscriptionLease, transcript: string, desired: WorldTime, now: RealTime) {
   const row = eventRow(sql, lease.id);
   if (!row || row.world_id !== worldId || row.type !== "voice_request" || row.status !== "processing" || row.stage !== "transcribing" ||

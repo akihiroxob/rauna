@@ -20,7 +20,7 @@ import { subjectiveState } from "../domain/subjective-state.js";
 import { raunaDate } from "../domain/time.js";
 import { learnConversation, type ConversationContext, type ConversationInput, type RuntimeReply, type TestimonyClaim } from "../application/runtime-conversation.js";
 import { acceptConversation, acceptTranscript, beginTranscription, checkLease, claimConversation, conversationHistory, conversationMessages, conversationResult, finishConversation,
-  nextConversation, recentActivities, releaseAttempt, failTranscription, voiceResult, type ConversationLease, type TranscriptionLease, type VoiceIdentity } from "./runtime-conversation-storage.js";
+  nextConversation, recentActivities, releaseAttempt, failTranscription, voiceResult, pendingVoiceRequests, type ConversationLease, type TranscriptionLease, type VoiceIdentity } from "./runtime-conversation-storage.js";
 import { correctKnowledge, reinforceSharedMemory } from "./runtime-memory-storage.js";
 
 type Storage = Pick<DurableObjectStorage, "sql" | "transactionSync">;
@@ -275,6 +275,10 @@ export class SqliteRuntime {
 
   voiceResult(deviceId: string, requestId: string, now: RealTime) {
     return voiceResult(this.storage.sql, deviceId, requestId, now);
+  }
+
+  pendingVoiceRequests(worldId: string, now: RealTime) {
+    return pendingVoiceRequests(this.storage.sql, worldId, now);
   }
 
   nextConversation(worldId: string) {
