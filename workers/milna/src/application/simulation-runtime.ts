@@ -14,12 +14,13 @@ import { subjectiveState } from "../domain/subjective-state.js";
 import { daySeconds, raunaDate, worldTime, type WorldTime } from "../domain/time.js";
 import { energyCritical, fatigueCritical } from "../domain/world-laws.js";
 import { climateSource, runtimeSeed, type RuntimeConfig } from "./runtime-config.js";
+import { closeMemoryDay, finishSkillTrace, openMemory, recalledSkills, startSkillTrace, type RuntimeMemoryState } from "./runtime-memory.js";
 import { learnBoundary } from "./runtime-learning.js";
 
 export interface RuntimeActivity {
   id?: string;
   at: WorldTime;
-  type: "action" | "perception" | "decision" | "experience";
+  type: "action" | "perception" | "decision" | "experience" | "summary";
   kind: string;
   payload: Record<string, unknown>;
   details?: OperationEvent | PerceptionRecord | ExperienceEvaluation;
@@ -40,6 +41,7 @@ export interface RuntimeState {
   emotions: Emotion;
   satisfaction: Satisfaction;
   learning: LearningState;
+  memory: RuntimeMemoryState;
   commitments: readonly SettledCommitment[];
   evidence: readonly CommitmentEvidence[];
   retryAt: WorldTime | null;
@@ -127,7 +129,7 @@ function cognitionInput(state: RuntimeState, config: RuntimeConfig): CognitionIn
   return {
     subjective: subjectiveState(state.belief, { ...config.prior, preferences: state.preferences }, state.execution.at),
     personality: config.personality, abilities: config.abilities, emotions: state.emotions,
-    satisfaction: state.satisfaction, commitments: state.commitments,
+    satisfaction: state.satisfaction, commitments: state.commitments, skills: recalledSkills(state),
   };
 }
 
@@ -220,6 +222,7 @@ function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: bool
         type: "decision", kind: "interrupt", intentionId: intention.id, goal: intention.goal, operations: intention.plan,
         score: 0, reason: safetyConflict ? "safety" : "schedule",
       } }] };
+    state = finishSkillTrace(state, false);
     input = cognitionInput(state, config);
   }
   if (state.retryAt !== null && at < state.retryAt && !force) return state;
@@ -239,6 +242,7 @@ function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: bool
         reason: decision.reason,
       },
     }] };
+    state = startSkillTrace(state, intention);
   }
   const intention = state.intention;
   if (!intention || intention.status !== "running") return state;
@@ -251,14 +255,14 @@ function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: bool
   if (execution.running) {
     return { ...appendAction(state, event, intention, at), intention: markStepStarted(intention, execution.running, expected), retryAt: null };
   }
-  return learnBoundary(settleOperation(state, event, at), firstActivity, expected, config.sensoryRewards);
+  return finishSkillTrace(learnBoundary(settleOperation(state, event, at), firstActivity, expected, config.sensoryRewards), false);
 }
 
 export function initializeRuntime(): { config: RuntimeConfig; state: RuntimeState } {
   const { config, world, belief, emotions, satisfaction } = runtimeSeed();
   let state: RuntimeState = {
     execution: beginExecution(world), belief, intention: null, emotions, satisfaction,
-    learning: openLearning(belief.facts),
+    learning: openLearning(belief.facts), memory: openMemory(),
     preferences: config.prior.preferences, commitments: [], evidence: [], retryAt: null, replanPending: false, scheduleGoals: [], activities: [],
     supplies: config.resources.map(resource => ({ entityId: resource.id, at: world.at, servings: resource.nutrition.servings })),
   };
@@ -302,6 +306,7 @@ export function advanceRuntime(
 
     // Global and Local interval effects and previous operation completion have
     // happened above. Schedule/external changes precede perception and decision.
+    if (end % daySeconds === 0) state = closeMemoryDay(state);
     let completion: OperationEvent | undefined;
     if (previousRunning && !execution.running) {
       completion = execution.operationHistory.at(-1);
@@ -317,6 +322,18 @@ export function advanceRuntime(
     const changed = state.commitments.some((item, index) => beforeSchedule[index]?.status !== item.status);
     state = observeAttendance(sample(state, completion));
     state = learnBoundary(state, firstActivity, expected, config.sensoryRewards);
+    if (state.intention?.status === "completed" && state.memory.trace) {
+      const goal = state.intention.goal;
+      const input = cognitionInput(state, config);
+      const actual = initialPrediction(input);
+      const condition = goal?.condition;
+      const achieved = !!condition && !!actual && (condition.kind === "fact"
+        ? actual.facts[condition.subjectId]?.[condition.predicate]?.value === condition.value
+        : metrics(input, actual).values[condition.key] >= condition.atLeast - 1e-9);
+      state = finishSkillTrace(state, achieved);
+    } else if (state.intention?.status === "failed") {
+      state = finishSkillTrace(state, false);
+    }
     const body = subjectiveState(state.belief, config.prior, end).ownBody;
     const urgent = energyCritical(body.energy ?? 1) && !energyCritical(previousBody.energy ?? 1) ||
       fatigueCritical(body.fatigue ?? 0) && !fatigueCritical(previousBody.fatigue ?? 0);

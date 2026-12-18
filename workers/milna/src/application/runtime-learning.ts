@@ -5,6 +5,7 @@ import {
 import type { OperationEvent } from "../domain/operation-execution.js";
 import type { ExpectedOutcome } from "../domain/planner.js";
 import { worldTime } from "../domain/time.js";
+import { encodeExperience } from "./runtime-memory.js";
 import type { RuntimeActivity, RuntimeState } from "./simulation-runtime.js";
 
 // Raw Activity IDs predate the learning migration. They are already stable
@@ -32,7 +33,7 @@ function linked(event: OperationEvent, evidence: ObservedEvidence): boolean {
     fact.subjectId === op.targetId && evidence.record.kind === "absence";
 }
 
-function apply(state: RuntimeState, evaluation: ExperienceEvaluation): RuntimeState {
+function apply(state: RuntimeState, evaluation: ExperienceEvaluation, perceptions: readonly ObservedEvidence[], event?: OperationEvent, action?: RuntimeActivity): RuntimeState {
   const next = applyExperience(state, evaluation);
   if (next === state) return state;
   const experience = evaluation.experience;
@@ -41,7 +42,7 @@ function apply(state: RuntimeState, evaluation: ExperienceEvaluation): RuntimeSt
     payload: { type: "experience", kind: evaluation.kind, experience },
     details: evaluation, fingerprint: next.learning.newReceipts[experience.id],
   };
-  return { ...next, activities: [...next.activities, activity] };
+  return encodeExperience({ ...next, activities: [...next.activities, activity] }, evaluation, perceptions, event, action);
 }
 
 // Run once after the actual operation and perception phases and before another
@@ -68,12 +69,12 @@ export function learnBoundary(
     const startedAt = terminal.activity.payload.startedAt;
     if (typeof startedAt !== "number") throw new Error("Missing operation start time");
     state = apply(state, evaluateOperation(state.belief.agentId, event, worldTime(startedAt), terminal.id,
-      observed, expected, rewards));
+      observed, expected, rewards), observed, event, terminal.activity);
   }
   for (const evidence of registered.observed) {
     if (included.has(evidence.activityId)) continue;
     const evaluation = evaluateObservation(evidence, rewards);
-    if (evaluation) state = apply(state, evaluation);
+    if (evaluation) state = apply(state, evaluation, [evidence]);
   }
   return state;
 }

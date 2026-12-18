@@ -1,12 +1,15 @@
 import { initializeRuntime, type RuntimeState } from "../application/simulation-runtime.js";
-import { previousRuntimeRulesVersion, runtimeRulesVersion, type RuntimeConfig } from "../application/runtime-config.js";
+import { previousRuntimeRulesVersion, learningRuntimeRulesVersion, runtimeRulesVersion, type RuntimeConfig } from "../application/runtime-config.js";
 import type { RegionState } from "../domain/global-world.js";
-import { realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
+import { daySeconds, realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 import { ensureAgent, loadAgent, saveAgent, saveLearning } from "./runtime-agent-storage.js";
 import { loadLocal, saveLocal } from "./runtime-local-storage.js";
 import { bool, json, number, text, type Row } from "./runtime-sqlite-rows.js";
 import migrate from "./runtime-migrations/0001-runtime.js";
 import migrateLearning from "./runtime-migrations/0002-learning.js";
+import migrateMemory from "./runtime-migrations/0003-memory.js";
+import { eraseSourceRecords, expireHistory, loadMemory, saveMemory, searchMemory } from "./runtime-memory-storage.js";
+import type { MemoryQuery } from "../domain/runtime-memory.js";
 
 type Storage = Pick<DurableObjectStorage, "sql" | "transactionSync">;
 export type RuntimeTrigger = "seed" | "batch" | "device_open" | "recovery";
@@ -36,12 +39,16 @@ export class SqliteRuntime {
       if (!versions.length) {
         migrate(sql);
         sql.exec("INSERT INTO schema_version VALUES (1)");
-      } else if (versions.length !== 1 || ![1, 2].includes(number(versions[0], "version"))) {
+      } else if (versions.length !== 1 || ![1, 2, 3].includes(number(versions[0], "version"))) {
         throw new Error("Unsupported runtime schema");
       }
       if (!versions.length || number(versions[0], "version") === 1) {
         migrateLearning(sql);
         sql.exec("UPDATE schema_version SET version=2");
+      }
+      if (!versions.length || number(versions[0], "version") <= 2) {
+        migrateMemory(sql);
+        sql.exec("UPDATE schema_version SET version=3");
       }
     });
   }
@@ -56,7 +63,7 @@ export class SqliteRuntime {
 
   private checkpoint(worldId: string, row: Row): RuntimeCheckpoint {
     const rulesVersion = text(row, "rules_version");
-    if (![previousRuntimeRulesVersion, runtimeRulesVersion].includes(rulesVersion) || row.phase !== "settled") throw new Error("Unsupported runtime checkpoint");
+    if (![previousRuntimeRulesVersion, learningRuntimeRulesVersion, runtimeRulesVersion].includes(rulesVersion) || row.phase !== "settled") throw new Error("Unsupported runtime checkpoint");
     const simulatedTo = worldTime(number(row, "simulated_to"));
     const requestedTarget = worldTime(number(row, "requested_target"));
     if (requestedTarget < simulatedTo) throw new Error("Runtime target precedes cursor");
@@ -104,6 +111,7 @@ export class SqliteRuntime {
       replanPending: bool(row, "replan_pending"),
       evidence: json<RuntimeState["evidence"]>(row, "evidence_json"),
       scheduleGoals: json<RuntimeState["scheduleGoals"]>(row, "schedule_goals_json"),
+      memory: loadMemory(sql, agent.belief.agentId, checkpoint.simulatedTo, row),
       activities: [], supplies: [],
     };
     return { checkpoint, config, state };
@@ -143,11 +151,15 @@ export class SqliteRuntime {
       this.appendActivities(state, commitId);
       saveAgent(sql, state);
       saveLearning(sql, state, commitId);
-      sql.exec(`INSERT INTO runtime_state (world_id,commit_id,requested_target,retry_at,replan_pending,schedule_goals_json,evidence_json)
-        VALUES (?,?,?,?,?,?,?) ON CONFLICT(world_id) DO UPDATE SET commit_id=excluded.commit_id,
+      for (const memory of Object.values(state.memory.pending)) saveMemory(sql, memory);
+      const boundary = worldTime(Math.floor(at / daySeconds) * daySeconds);
+      if (previous && previous.simulatedTo < boundary) expireHistory(sql, state.belief.agentId, boundary);
+      sql.exec(`INSERT INTO runtime_state (world_id,commit_id,requested_target,retry_at,replan_pending,schedule_goals_json,evidence_json,memory_highlights_json,memory_trace_json)
+        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(world_id) DO UPDATE SET commit_id=excluded.commit_id,
         requested_target=excluded.requested_target,retry_at=excluded.retry_at,replan_pending=excluded.replan_pending,
-        schedule_goals_json=excluded.schedule_goals_json,evidence_json=excluded.evidence_json`,
-      worldId, commitId, requestedTarget, state.retryAt, Number(state.replanPending), JSON.stringify(state.scheduleGoals), JSON.stringify(state.evidence));
+        schedule_goals_json=excluded.schedule_goals_json,evidence_json=excluded.evidence_json,memory_highlights_json=excluded.memory_highlights_json,memory_trace_json=excluded.memory_trace_json`,
+      worldId, commitId, requestedTarget, state.retryAt, Number(state.replanPending), JSON.stringify(state.scheduleGoals), JSON.stringify(state.evidence),
+      JSON.stringify(state.memory.highlights), JSON.stringify(state.memory.trace));
       return {
         worldId, commitId, simulatedTo: at, requestedTarget, committedAt: now, rulesVersion: config.rulesVersion,
         rngState: state.execution.rngState, phase: "settled",
@@ -193,6 +205,14 @@ export class SqliteRuntime {
       typeof activity.payload.subjectLabel === "string" ? activity.payload.subjectLabel : null,
       JSON.stringify(activity.payload), cause ?? null, detail ? JSON.stringify(detail) : null, commitId, activity.fingerprint ?? null);
     }
+  }
+
+  memories(agentId: string, query: MemoryQuery, at: WorldTime) {
+    return searchMemory(this.storage.sql, agentId, query, at);
+  }
+
+  eraseSources(agentId: string, sourceIds: readonly string[]) {
+    this.storage.transactionSync(() => eraseSourceRecords(this.storage.sql, agentId, sourceIds));
   }
 
   activities(limit: number, offset = 0) {

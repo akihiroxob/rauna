@@ -1,4 +1,4 @@
-import { previousRuntimeRulesVersion, runtimeRulesVersion, type RuntimeConfig } from "../../application/runtime-config.js";
+import { previousRuntimeRulesVersion, learningRuntimeRulesVersion, type RuntimeConfig } from "../../application/runtime-config.js";
 import { sensoryRewards } from "../../config/sensory-rewards.js";
 import { validateObservation, type Observation, type PerceptionRecord } from "../../domain/belief.js";
 import { noveltyKey } from "../../domain/experience-learning.js";
@@ -20,7 +20,7 @@ export default function migrate(sql: SqlStorage) {
     if (config.rulesVersion !== previousRuntimeRulesVersion) throw new Error("Unsupported legacy runtime configuration");
     const worldId = text(row, "world_id");
     sql.exec("UPDATE runtime_configuration SET config_json=? WHERE world_id=?",
-      JSON.stringify({ ...config, rulesVersion: runtimeRulesVersion, sensoryRewards }), worldId);
+      JSON.stringify({ ...config, rulesVersion: learningRuntimeRulesVersion, sensoryRewards }), worldId);
   }
   // Existing perceptions establish familiarity; there is no retroactive reward
   // or fabricated prediction for an operation started by the previous runtime.

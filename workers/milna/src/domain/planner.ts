@@ -289,35 +289,57 @@ export function plan(input: CognitionInput): Decision {
     const seen = new Map<string, Node>();
     let bestComplete: Node | undefined;
     let bestPartial: Node | undefined;
+    function extend(node: Node, op: Operation): Node | undefined {
+      if (evaluations >= searchLimits.evaluations || !permits(input, goal, node.state, op)) return undefined;
+      evaluations++;
+      let prediction = predict(input, node.state, op);
+      if (!prediction || prediction.seconds > searchLimits.seconds || !permits(input, goal, node.state, op, prediction.body) ||
+          (goal.deadline !== undefined && input.subjective.at + prediction.seconds > goal.deadline)) return undefined;
+      const forecast = metrics(input, prediction);
+      prediction = { ...prediction, confidence: Math.min(prediction.confidence, forecast.confidence) };
+      const score = value(forecast.values, weights) - initialValue -
+        0.002 * (prediction.seconds / 60) - 0.05 * (1 - prediction.confidence);
+      const next: Node = { state: prediction, plan: [...node.plan, op], key: node.key + "|" + operationKey(op),
+        score, values: forecast.values, progress: 0, rank: score };
+      next.progress = progress(input, goal, start, next);
+      next.rank = score + 0.15 * next.progress;
+      return next;
+    }
+    function considerComplete(next: Node) {
+      if (!bestComplete || (descendingScore(next.score, bestComplete.score) || compareKey(next.key, bestComplete.key)) < 0) bestComplete = next;
+    }
+    // Recall only compatible fixed operation sequences. They pass through the
+    // same subjective prediction, safety, deadline and valuation as fresh plans.
+    for (const skill of input.skills ?? []) {
+      if (skill.goal.dimension !== goal.dimension || skill.operations.length > searchLimits.depth ||
+          !skill.preconditions.every(fact => {
+            const known = evidence(input, initial, fact.subjectId, fact.predicate);
+            return known?.fresh && known.value === fact.value;
+          })) continue;
+      let node: Node | undefined = start;
+      for (const op of skill.operations) {
+        node = node && extend(node, op);
+        if (!node) break;
+      }
+      if (node && satisfied(goal, node)) considerComplete(node);
+    }
     for (let depth = 1; depth <= searchLimits.depth && beam.length && evaluations < searchLimits.evaluations; depth++) {
       const children = new Map<string, Node>();
       for (const node of beam) {
         const operations = candidateOperations(input, node.state).sort((a, b) => compareKey(operationKey(a), operationKey(b)));
         for (const op of operations) {
           if (evaluations >= searchLimits.evaluations) break;
-          if (!permits(input, goal, node.state, op)) continue;
-          evaluations++;
-          let prediction = predict(input, node.state, op);
-          if (!prediction || prediction.seconds > searchLimits.seconds || !permits(input, goal, node.state, op, prediction.body) ||
-              (goal.deadline !== undefined && input.subjective.at + prediction.seconds > goal.deadline)) continue;
-          const forecast = metrics(input, prediction);
-          prediction = { ...prediction, confidence: Math.min(prediction.confidence, forecast.confidence) };
-          const score = value(forecast.values, weights) - initialValue -
-            0.002 * (prediction.seconds / 60) - 0.05 * (1 - prediction.confidence);
-          const next: Node = { state: prediction, plan: [...node.plan, op], key: node.key + "|" + operationKey(op),
-            score, values: forecast.values, progress: 0, rank: score };
-          next.progress = progress(input, goal, start, next);
-          next.rank = score + 0.15 * next.progress;
+          const next = extend(node, op);
+          if (!next) continue;
+          const { score } = next;
           if (satisfied(goal, next)) {
-            if (!bestComplete || (descendingScore(next.score, bestComplete.score) || compareKey(next.key, bestComplete.key)) < 0) {
-              bestComplete = next;
-            }
+            considerComplete(next);
             continue;
           }
           if (next.progress > 0 && (score > 0 || goal.required === "schedule" && goal.condition.kind === "fact")) {
             if (!bestPartial || compareNode(next, bestPartial) < 0) bestPartial = next;
           }
-          const key = stateKey(prediction);
+          const key = stateKey(next.state);
           const previous = seen.get(key);
           if (previous && compareNode(previous, next) <= 0) continue;
           seen.set(key, next);

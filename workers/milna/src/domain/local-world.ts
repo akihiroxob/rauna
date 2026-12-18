@@ -39,6 +39,7 @@ export interface Biological {
 }
 
 export interface KnowledgeClaim {
+  basic?: boolean;
   subjectId: string;
   predicate: string;
   value: string | number | boolean | null;

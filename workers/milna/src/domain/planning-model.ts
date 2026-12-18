@@ -4,6 +4,7 @@ import {
   type Satisfaction, type SelfAbilities,
 } from "./cognition-state.js";
 import type { Body } from "./local-world.js";
+import type { SkillMemory } from "./runtime-memory.js";
 import type { Operation } from "./operations.js";
 import type { KnownConnection, SubjectiveState } from "./subjective-state.js";
 import { advanceBody, clamp } from "./world-laws.js";
@@ -15,6 +16,7 @@ export interface CognitionInput {
   satisfaction: Satisfaction;
   abilities: SelfAbilities;
   commitments: readonly Commitment[];
+  skills?: readonly SkillMemory[];
 }
 
 interface Evidence {

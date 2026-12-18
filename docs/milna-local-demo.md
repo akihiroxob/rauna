@@ -99,6 +99,19 @@ npm --prefix workers/milna run dev -- --port 8796 --test-scheduled --var RUNTIME
 curl 'http://localhost:8796/__scheduled?cron=*/30%20*%20*%20*%20*'
 ```
 
+## ミルナの記憶を見る
+
+生活 Runtime の世界時刻を進めたあと、Memory を検索できる。最初のコマンドは体験・知識・技能から重要度と経過時間に応じた最大8件を取得する。続くコマンドでは甘味の経験と知識をそれぞれ検索する。
+
+```sh
+curl 'http://localhost:8796/demo/runtime/memories'
+curl 'http://localhost:8796/demo/runtime/memories?type=experience&tag=taste%3Asweet'
+curl 'http://localhost:8796/demo/runtime/memories?type=knowledge&tag=sweet'
+curl 'http://localhost:8796/demo/runtime/memories?type=skill'
+```
+
+`tag` を複数指定できる。`subject` には対象の ID、`from` と `to` には世界時刻の秒数を指定できる。期間は開始時刻を含み、終了時刻を含まない。各記憶の `importance` は重要度、`expiresAt` は保持期限の世界時刻で、`null` は期限なしを表す。検索は処理済み時刻 `simulatedTo` を基準にするため、時刻を進めて期限を迎えた記憶は結果から外れる。
+
 ## テストする
 
 ```sh

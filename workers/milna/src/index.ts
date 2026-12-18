@@ -130,6 +130,26 @@ app.get("/demo/runtime/activities", async context => {
   return context.json(await context.env.RUNTIME.getByName(runtimeWorldId).activities(limit, offset));
 });
 
+app.get("/demo/runtime/memories", async context => {
+  const tags = context.req.queries("tag") ?? [];
+  const subject = context.req.query("subject");
+  const type = context.req.query("type");
+  const bounds = ["from", "to"].map(key => {
+    const value = context.req.query(key);
+    return value === undefined ? undefined : /^\d+$/.test(value) ? Number(value) : NaN;
+  });
+  const [from, to] = bounds;
+  if (tags.length > 20 || tags.some(tag => !tag.trim() || tag.length > 128) || subject && subject.length > 128 ||
+      type !== undefined && type !== "experience" && type !== "knowledge" && type !== "skill" ||
+      bounds.some(value => value !== undefined && !Number.isSafeInteger(value)) ||
+      from !== undefined && to !== undefined && from >= to) {
+    return context.json({ code: "INVALID_MEMORY_QUERY" }, 400);
+  }
+  return context.json(await context.env.RUNTIME.getByName(runtimeWorldId).memories({
+    tags, subject, type, from: from === undefined ? undefined : worldTime(from), to: to === undefined ? undefined : worldTime(to),
+  }));
+});
+
 app.post("/demo/advance", async (context) => {
   const body = await context.req.json<{ targetSeconds?: unknown }>().catch(() => null);
   const target = body?.targetSeconds;

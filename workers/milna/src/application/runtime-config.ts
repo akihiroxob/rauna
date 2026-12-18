@@ -10,7 +10,8 @@ import type { WorldTime } from "../domain/time.js";
 import { breakfastClimate, breakfastPrior, openBreakfastBelief, openBreakfastWorld } from "./breakfast-world.js";
 
 export const previousRuntimeRulesVersion = "milna-runtime-v1";
-export const runtimeRulesVersion = "milna-runtime-v2";
+export const learningRuntimeRulesVersion = "milna-runtime-v2";
+export const runtimeRulesVersion = "milna-runtime-v3";
 export const runtimeWorldId = "milna-runtime-demo";
 export const climateSource = { kind: "climate" } as const;
 

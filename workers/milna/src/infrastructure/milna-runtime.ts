@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import type { MemoryQuery } from "../domain/runtime-memory.js";
 import { runtimeWorldId } from "../application/runtime-config.js";
 import { advanceRuntime, runtimeBudget } from "../application/simulation-runtime.js";
 import { subjectiveState } from "../domain/subjective-state.js";
@@ -62,6 +63,12 @@ export class MilnaRuntime extends DurableObject {
     if (stored.checkpoint.simulatedTo < stored.checkpoint.requestedTarget) {
       await this.advance(stored.checkpoint.requestedTarget, "recovery");
     }
+  }
+
+  memories(query: MemoryQuery) {
+    const stored = this.repository.open(runtimeWorldId, realTime(Date.now()));
+    return { simulatedTo: stored.checkpoint.simulatedTo,
+      memories: this.repository.memories(stored.state.belief.agentId, query, stored.checkpoint.simulatedTo) };
   }
 
   activities(limit: number, offset: number) {
