@@ -217,6 +217,27 @@ function compareCandidate(a: PlanCandidate, b: PlanCandidate): number {
     compareKey(goalKey(a.goal), goalKey(b.goal));
 }
 
+function canImproveMetric(input: CognitionInput, goal: Goal, initial: PredictedState): boolean {
+  if (goal.condition.kind !== "metric" || goal.required === "schedule") return true;
+  const dimension = goal.condition.key;
+  // The predicted primitive operations cannot improve social satisfaction;
+  // conversation is an external event. With no known food, prediction cannot
+  // invent a meal or improve nutrition through waiting.
+  if (dimension === "social") return false;
+  if ((dimension === "exploration" || dimension === "comfort") &&
+      (energyCritical(initial.body.energy) || fatigueCritical(initial.body.fatigue))) return false;
+  if (dimension === "nutrition" || dimension === "safety") {
+    const room = roomOf(initial, input.subjective.agentId);
+    if (dimension === "safety" && room &&
+        Number(evidence(input, initial, room, "environment.hazard")?.value ?? 0) > 0) return true;
+    const gain = dimension === "nutrition" ? "nutrition.expectedEnergy" : "nutrition.expectedHydration";
+    return Object.keys(initial.facts).some(id => roomOf(initial, id) !== undefined &&
+      evidence(input, initial, id, "nutrition.edible")?.value === true &&
+      Number(evidence(input, initial, id, gain)?.value ?? 0) > 0);
+  }
+  return true;
+}
+
 export function plan(input: CognitionInput): Decision {
   const initial = initialPrediction(input);
   const wait = { plan: [{ kind: "wait", actorId: input.subjective.agentId, durationSec: 60 } as const],
@@ -233,6 +254,7 @@ export function plan(input: CognitionInput): Decision {
   const candidates: PlanCandidate[] = [];
   let evaluations = 0;
   for (const goal of goals) {
+    if (!canImproveMetric(input, goal, initial)) continue;
     let beam = [start];
     const seen = new Map<string, Node>();
     let bestComplete: Node | undefined;

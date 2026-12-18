@@ -71,6 +71,31 @@ curl 'http://localhost:8796/demo/world/decision?scenario=school&at=30000'
 
 `decision` に判断時の欲求と重み、候補、選択した計画と理由が入る。`intention` で計画のどこまで実行したかを確認でき、`operations` に実際の操作結果が入る。登校予定の達成は到着や所在の記録で判定する。学習結果の更新は P0-4a で実装する。
 
+## 生活 Runtime を進める
+
+新しい生活世界では判断と操作を繰り返し、SQLite に途中の状態を保存する。新しい保存先を指定して Worker を起動し、次のコマンドで朝7時から7時8分まで進められる。`caughtUp` が false の間は Alarm が処理を続ける。状態の取得を繰り返すと処理済み時刻 `simulatedTo` を確認できる。
+
+```sh
+curl 'http://localhost:8796/demo/runtime'
+curl --json '{"targetSeconds":25680}' http://localhost:8796/demo/runtime/advance
+curl 'http://localhost:8796/demo/runtime'
+curl 'http://localhost:8796/demo/runtime/activities?limit=100&offset=0'
+```
+
+時刻を進めたあと Worker を停止して再起動すると、最後のコミットから続けられる。生活世界と既存の会話デモは同じ Worker 内の別の Durable Object に保存する。
+
+定期処理を試すときは、次のコマンドで Worker を起動する。`RUNTIME_REAL_START_MS` は朝7時に対応する現実の UTC ミリ秒。この値から経過秒数を計算し、アクセス時と Cron の両方で世界の時刻を補完する。下の例ではコマンド実行時の1分前を朝7時とする。
+
+```sh
+npm --prefix workers/milna run dev -- --port 8796 --test-scheduled --var RUNTIME_REAL_START_MS:$(node -p 'Date.now()-60000')
+```
+
+操作用のターミナルでローカルの Cron を呼び出す。
+
+```sh
+curl 'http://localhost:8796/__scheduled?cron=*/30%20*%20*%20*%20*'
+```
+
 ## テストする
 
 ```sh

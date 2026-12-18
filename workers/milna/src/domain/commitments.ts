@@ -5,7 +5,7 @@ export type CommitmentEvidence =
   | { kind: "arrival" | "observation"; at: WorldTime; locationId: string }
   | { kind: "rest"; startedAt: WorldTime; endedAt: WorldTime; locationId?: string };
 
-export type SettledCommitment = Commitment & { missedReason?: "no_attendance" | "no_rest" | "no_evidence" };
+export type SettledCommitment = Commitment & { missedReason?: "no_attendance" | "no_rest" | "incomplete_rest" | "no_evidence" };
 
 function completed(commitment: Commitment, evidence: readonly CommitmentEvidence[]): boolean {
   if (commitment.purpose === "sleep") {
@@ -37,7 +37,11 @@ export function settleCommitments(
     if (at < commitment.startsAt) return commitment;
     if (at < commitment.endsAt) return { ...commitment, status: "active" };
     if (completed(commitment, evidence)) return { ...commitment, status: "completed" };
+    const partialRest = evidence.some(event => event.kind === "rest" &&
+      event.endedAt > commitment.startsAt && event.startedAt < commitment.endsAt &&
+      (!commitment.locationId || event.locationId === commitment.locationId));
     return { ...commitment, status: "missed",
-      missedReason: commitment.purpose === "sleep" ? "no_rest" : commitment.locationId ? "no_attendance" : "no_evidence" };
+      missedReason: commitment.purpose === "sleep" ? partialRest ? "incomplete_rest" : "no_rest" :
+        commitment.locationId ? "no_attendance" : "no_evidence" };
   });
 }

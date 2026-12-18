@@ -12,15 +12,19 @@ import { ollamaLanguage } from "./infrastructure/ollama.js";
 import { DEMO_END, DEMO_START } from "./application/world.js";
 import { previewBreakfastOperations, previewBreakfastSubjective, previewBreakfastWorld } from "./application/breakfast-world.js";
 import { planningStart, previewPlanning } from "./application/planning-preview.js";
+import { runtimeWorldId } from "./application/runtime-config.js";
 import { worldTime } from "./domain/time.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
+import { MilnaRuntime } from "./infrastructure/milna-runtime.js";
 
-export { MilnaWorld };
+export { MilnaWorld, MilnaRuntime };
 
 type Bindings = {
   WORLDS: DurableObjectNamespace<MilnaWorld>;
+  RUNTIME: DurableObjectNamespace<MilnaRuntime>;
   LOCAL_DEMO?: string;
   DEMO_REAL_START_MS?: string;
+  RUNTIME_REAL_START_MS?: string;
   MILNA_OLLAMA_MODEL?: string;
   DEMO_TESTIMONY_RETENTION_DAYS?: string;
 };
@@ -41,6 +45,19 @@ function catchUp(env: Bindings, now: number) {
   const elapsed = Math.max(0, Math.floor((now - Number(configured)) / 1000));
   const target = Math.min(DEMO_START + elapsed, DEMO_END);
   return env.WORLDS.getByName(worldId).advanceDemo(worldId, target);
+}
+
+function runtimeTarget(env: Bindings, scheduled: number, received = Date.now()): number | undefined {
+  const configured = env.RUNTIME_REAL_START_MS;
+  if (!configured || !/^\d+$/.test(configured) || !Number.isSafeInteger(Number(configured))) return undefined;
+  const elapsed = Math.max(0, Math.floor((Math.min(scheduled, received) - Number(configured)) / 1000));
+  return DEMO_START + elapsed;
+}
+
+function catchUpRuntime(env: Bindings, scheduled: number, trigger: "batch" | "device_open") {
+  const target = runtimeTarget(env, scheduled);
+  if (target === undefined) return undefined;
+  return env.RUNTIME.getByName(runtimeWorldId).advance(target, trigger);
 }
 
 app.use("/demo/*", bodyLimit({ maxSize: 28 * 1024 }));
@@ -82,6 +99,35 @@ app.get("/demo/world/decision", context => {
     return context.json({ code: "INVALID_DEMO_TIME" }, 400);
   }
   return context.json(previewPlanning(scenario, worldTime(target)));
+});
+
+app.get("/demo/runtime", async context => {
+  const result = catchUpRuntime(context.env, Date.now(), "device_open");
+  return context.json(await (result ?? context.env.RUNTIME.getByName(runtimeWorldId).status()));
+});
+
+app.post("/demo/runtime/advance", async context => {
+  const body = await context.req.json<{ targetSeconds?: unknown }>().catch(() => null);
+  const target = body?.targetSeconds;
+  if (typeof target !== "number" || !Number.isSafeInteger(target) || target < DEMO_START) {
+    return context.json({ code: "INVALID_DEMO_TIME" }, 400);
+  }
+  return context.json(await context.env.RUNTIME.getByName(runtimeWorldId).advance(target, "device_open"));
+});
+
+app.post("/demo/runtime/catch-up", async context => {
+  const result = catchUpRuntime(context.env, Date.now(), "device_open");
+  if (!result) return context.json({ code: "RUNTIME_CLOCK_NOT_CONFIGURED" }, 409);
+  return context.json(await result);
+});
+
+app.get("/demo/runtime/activities", async context => {
+  const limit = Number(context.req.query("limit") ?? "100");
+  const offset = Number(context.req.query("offset") ?? "0");
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500 || !Number.isSafeInteger(offset) || offset < 0) {
+    return context.json({ code: "INVALID_ACTIVITY_PAGE" }, 400);
+  }
+  return context.json(await context.env.RUNTIME.getByName(runtimeWorldId).activities(limit, offset));
 });
 
 app.post("/demo/advance", async (context) => {
@@ -239,6 +285,8 @@ app.post("/demo/recall", async (context) => {
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: Bindings) {
-    if (env.LOCAL_DEMO === "1") await catchUp(env, event.scheduledTime);
+    if (env.LOCAL_DEMO === "1") {
+      await Promise.all([catchUp(env, Math.min(event.scheduledTime, Date.now())), catchUpRuntime(env, event.scheduledTime, "batch")]);
+    }
   },
 };

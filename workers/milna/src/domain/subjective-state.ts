@@ -36,7 +36,11 @@ export interface SubjectiveState extends PriorKnowledge {
 export function subjectiveState(
   belief: BeliefState, prior: PriorKnowledge, at: WorldTime,
 ): SubjectiveState {
-  const available = belief.facts.filter(fact => fact.observedAt <= at);
+  const available = belief.facts.filter(fact => fact.observedAt <= at).sort((a, b) => {
+    const left = JSON.stringify([a.subjectId, a.predicate]);
+    const right = JSON.stringify([b.subjectId, b.predicate]);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
   const lastSensedAt = available.reduce((latest, fact) =>
     fact.subjectId === belief.agentId && fact.source === "perception" && fact.confidence >= 0.95 &&
       (fact.predicate.startsWith("body.") || fact.predicate === "location")

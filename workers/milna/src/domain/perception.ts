@@ -78,7 +78,7 @@ export function perceive(world: WorldPhysics, belief: BeliefState, options: Perc
 
   if (!options.asleep) {
     const visible = new Set<string>();
-    for (const entity of Object.values(local.entities)) {
+    for (const entity of Object.keys(local.entities).sort().map(id => local.entities[id])) {
       if (!canSeeEntity(local, actorId, entity.id)) continue;
       const id = entity.id;
       const details = { label: entity.label };
@@ -101,7 +101,7 @@ export function perceive(world: WorldPhysics, belief: BeliefState, options: Perc
       if (container) add(id, "container.isOpen", container.isOpen, details);
       add(id, "surface.present", Object.hasOwn(local.components.surface, id), details);
     }
-    for (const fact of belief.facts) {
+    for (const fact of [...belief.facts].sort((a, b) => a.subjectId < b.subjectId ? -1 : a.subjectId > b.subjectId ? 1 : 0)) {
       if (fact.predicate !== "location" || typeof fact.value !== "string" ||
           visible.has(fact.subjectId) || fact.subjectId === removedTarget) continue;
       if (canInspectLocation(local, actorId, fact.value)) add(fact.subjectId, "location", null);

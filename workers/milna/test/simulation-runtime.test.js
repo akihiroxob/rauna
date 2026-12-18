@@ -1,0 +1,300 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { advanceRuntime, initializeRuntime, runtimeBudget } from "../.build/test/application/simulation-runtime.mjs";
+import { SqliteRuntime } from "../.build/test/infrastructure/sqlite-runtime.mjs";
+import { withRelations } from "../.build/test/domain/local-world.mjs";
+import { startOperation } from "../.build/test/domain/operation-execution.mjs";
+import { markStepStarted, stepId } from "../.build/test/domain/intention.mjs";
+
+const worldId = "milna-runtime-demo";
+const start = 25200;
+const day = 86400;
+const now = 123456789;
+const closeTo = (a, b) => assert.ok(Math.abs(a - b) <= 1e-9, `${a} ≠ ${b}`);
+
+function repository(db) {
+  const storage = {
+    sql: {
+      exec(query, ...args) {
+        if (!args.length && /^\s*CREATE TABLE/i.test(query)) {
+          db.exec(query);
+          return { toArray: () => [] };
+        }
+        const statement = db.prepare(query);
+        if (statement.columns().length) return {
+          toArray: () => statement.all(...args).map(row => ({ ...row })),
+          one: () => {
+            const all = statement.all(...args);
+            assert.equal(all.length, 1);
+            return { ...all[0] };
+          },
+        };
+        statement.run(...args);
+        return { toArray: () => [] };
+      },
+    },
+    transactionSync(callback) {
+      db.exec("BEGIN");
+      try {
+        const result = callback();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return new SqliteRuntime(storage);
+}
+
+function fresh(t) {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  return { db, store: repository(db) };
+}
+
+function advance(store, target, maxEvents = runtimeBudget.events) {
+  const stored = store.open(worldId, now);
+  const requested = Math.max(stored.checkpoint.requestedTarget, target);
+  if (stored.checkpoint.simulatedTo >= requested) return stored;
+  const result = advanceRuntime(stored.state, stored.config, requested, { maxEvents });
+  assert.ok(result.state.execution.at > stored.checkpoint.simulatedTo);
+  store.commit(worldId, stored.checkpoint.commitId, stored.config, result.state, requested, "batch", now, result.processedEvents, 0);
+  return store.open(worldId, now);
+}
+
+function reach(store, target) {
+  let result = store.open(worldId, now);
+  while (result.checkpoint.simulatedTo < target) result = advance(store, target);
+  return result;
+}
+
+function equalSemantic(left, right, path = "") {
+  if (typeof left === "number" && typeof right === "number") {
+    assert.ok(Math.abs(left - right) <= 1e-9, `${path}: ${left} ≠ ${right}`);
+  } else if (left && right && typeof left === "object" && typeof right === "object") {
+    assert.equal(Array.isArray(left), Array.isArray(right), path);
+    assert.deepEqual(Object.keys(left).sort(), Object.keys(right).sort(), path);
+    for (const key of Object.keys(left)) equalSemantic(left[key], right[key], `${path}.${key}`);
+  } else {
+    assert.equal(left, right, path);
+  }
+}
+
+function semantic(db, stored) {
+  const { execution, belief, ...rest } = stored.state;
+  const sorted = (list, key) => [...list].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+  const local = { ...execution.local,
+    connections: sorted(execution.local.connections, item => `${item.from}:${item.to}`),
+    relations: sorted(execution.local.relations, item => `${item.subject}:${item.group}:${item.predicate}:${item.object}`),
+  };
+  return {
+    at: execution.at, rng: execution.rngState, region: execution.region,
+    local, running: execution.running, facts: sorted(belief.facts, item => `${item.subjectId}:${item.predicate}`),
+    ...rest,
+    weather: db.prepare("SELECT region_id,occurred_at,weather,temperature_c,magic_density,next_weather_at FROM world_region_states ORDER BY occurred_at").all(),
+    suppliesHistory: db.prepare("SELECT entity_id,occurred_at,servings FROM runtime_supplies ORDER BY occurred_at,entity_id").all(),
+    activities: db.prepare("SELECT id,occurred_at,sequence,type,kind,payload_json,details_json FROM agent_activities ORDER BY occurred_at,sequence").all()
+      .map(({ payload_json, details_json, ...row }) => ({ ...row, payload: JSON.parse(payload_json), details: details_json === null ? null : JSON.parse(details_json) })),
+  };
+}
+
+test("T27: one day, half-hour calls and irregular calls produce the same persisted simulation", { timeout: 120000 }, t => {
+  const one = fresh(t);
+  const half = fresh(t);
+  const irregular = fresh(t);
+  const target = start + day;
+  const result = reach(one.store, target);
+  for (let time = start + 1800; time <= target; time += 1800) reach(half.store, time);
+  for (let time = start + 37, index = 0; time < target; time += [137, 1903, 5316, 67, 3001][index++ % 5]) reach(irregular.store, time);
+  const split = reach(half.store, target);
+  const uneven = reach(irregular.store, target);
+  const expected = semantic(one.db, result);
+  equalSemantic(expected, semantic(half.db, split));
+  equalSemantic(expected, semantic(irregular.db, uneven));
+  assert.ok(expected.activities.some(record => record.kind === "consume" && record.payload.status === "completed"));
+  assert.ok(expected.weather.length > 1);
+  assert.equal(one.db.prepare("SELECT count(*) AS count FROM agent_activities WHERE type='experience'").get().count, 0);
+});
+
+test("T28: an artificial checkpoint changes only continuous state, not events or decisions", t => {
+  const { store, db } = fresh(t);
+  const first = store.open(worldId, now);
+  const count = db.prepare("SELECT count(*) AS count FROM agent_activities").get().count;
+  const mid = advance(store, start + 3);
+  assert.equal(mid.checkpoint.simulatedTo, start + 3);
+  assert.equal(mid.checkpoint.rngState, first.checkpoint.rngState);
+  assert.deepEqual(mid.state.intention, first.state.intention);
+  assert.deepEqual(mid.state.belief.facts, first.state.belief.facts);
+  assert.ok(mid.state.execution.local.components.body.milna.energy < first.state.execution.local.components.body.milna.energy);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM agent_activities").get().count, count);
+});
+
+test("T01/T29: schema and seed are idempotent, duplicate and backwards targets do not commit", t => {
+  const { store, db } = fresh(t);
+  const initial = store.open(worldId, now);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'").get().count, 40);
+  assert.equal(store.open(worldId, now).checkpoint.commitId, initial.checkpoint.commitId);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM runtime_configuration").get().count, 1);
+  assert.equal(db.prepare("SELECT hydration_gain FROM component_nutrition_states WHERE entity_id='water_001'").get().hydration_gain, 0.25);
+  const reached = reach(store, start + 250);
+  const activities = db.prepare("SELECT count(*) AS count FROM agent_activities").get().count;
+  const repeated = advance(store, start + 250);
+  assert.equal(repeated.checkpoint.commitId, reached.checkpoint.commitId);
+  assert.equal(advance(store, start + 100).checkpoint.commitId, reached.checkpoint.commitId);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM agent_activities").get().count, activities);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM runtime_supplies").get().count, 2);
+});
+
+function seedCrossing(store, operation, startsAt) {
+  const { config, state } = initializeRuntime();
+  let local = state.execution.local;
+  if (operation.kind === "consume") local = withRelations(local, [
+    ...local.relations.filter(item => item.subject !== "apple_001"),
+    { group: "spatial", subject: "apple_001", predicate: "heldBy", object: "milna" },
+  ]);
+  let intention = {
+    id: `fixture:${startsAt}`, goal: null, plan: [operation], currentStep: 0, startedAt: startsAt,
+    stepStartedAt: null, stepEndsAt: null, status: "running", selection: "wait", expectedOutcome: null,
+  };
+  const execution = startOperation({ ...state.execution, local, at: startsAt, running: null, operationHistory: [] }, stepId(intention), operation);
+  intention = markStepStarted(intention, execution.running);
+  const event = execution.operationHistory.at(-1);
+  store.commit(worldId, null, config, { ...state, execution, intention, activities: [{
+    at: startsAt, type: "action", kind: operation.kind, details: event,
+    payload: { type: "action", kind: operation.kind, operationId: event.id, intentionId: intention.id,
+      step: 0, status: "started", operation, startedAt: startsAt },
+  }] }, startsAt, "seed", now, 1, 0);
+  return execution.running;
+}
+
+test("T30: saved move, consume and rest cross a half-hour boundary without early or repeated completion", t => {
+  for (const [operation, begins] of [
+    [{ kind: "move", actorId: "milna", destinationId: "kitchen" }, 26995],
+    [{ kind: "consume", actorId: "milna", targetId: "apple_001", amount: 1 }, 26990],
+    [{ kind: "rest", actorId: "milna", durationSec: 300 }, 26990],
+  ]) {
+    const { store, db } = fresh(t);
+    const running = seedCrossing(store, operation, begins);
+    const mid = reach(store, 27000);
+    assert.deepEqual(mid.state.execution.running, running);
+    // Construct a new repository, reading the same normalized SQLite rows.
+    const reopened = repository(db);
+    assert.deepEqual(reopened.open(worldId, now).state.execution.running, running);
+    const before = reach(reopened, running.endsAt - 1);
+    if (operation.kind === "consume") assert.equal(before.state.execution.local.components.nutrition.apple_001.servings, 1);
+    if (operation.kind === "move") assert.equal(before.state.execution.local.relations.find(item => item.subject === "milna").object, "bedroom");
+    const after = reach(reopened, running.endsAt);
+    const completed = db.prepare(`SELECT occurred_at FROM agent_activities WHERE type='action' AND
+      json_extract(payload_json,'$.operationId')=? AND json_extract(payload_json,'$.status')='completed'`).all(running.id);
+    assert.equal(completed.length, 1);
+    assert.equal(completed[0].occurred_at, running.endsAt);
+    if (operation.kind === "consume") assert.equal(after.state.execution.local.entities.apple_001.exists, false);
+    if (operation.kind === "rest") assert.ok(after.state.execution.local.components.body.milna.fatigue < 0.12);
+    const repeat = advance(reopened, running.endsAt);
+    assert.equal(repeat.checkpoint.commitId, after.checkpoint.commitId);
+  }
+});
+
+function dump(db) {
+  return Object.fromEntries(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(({ name }) => [
+    name, db.prepare(`SELECT * FROM ${name}`).all().map(row => JSON.stringify(row)).sort(),
+  ]));
+}
+
+test("T31: failure after the activity writes rolls back the complete SQLite checkpoint", t => {
+  const { db, store } = fresh(t);
+  const before = store.open(worldId, now);
+  db.exec(`CREATE TRIGGER deny_runtime_commit BEFORE UPDATE ON runtime_state BEGIN SELECT RAISE(ABORT,'test rollback'); END`);
+  const snapshot = dump(db);
+  assert.throws(() => reach(store, start + 250), /test rollback/);
+  assert.deepEqual(dump(db), snapshot);
+  assert.equal(store.open(worldId, now).checkpoint.commitId, before.checkpoint.commitId);
+  db.exec("DROP TRIGGER deny_runtime_commit");
+  const retried = reach(store, start + 250);
+  const other = fresh(t);
+  equalSemantic(semantic(db, retried), semantic(other.db, reach(other.store, start + 250)));
+});
+
+test("T32: seven days are processed in bounded, durable recovery batches", { timeout: 120000 }, t => {
+  const { db, store } = fresh(t);
+  const target = start + 7 * day;
+  let stored = advance(store, target, 3);
+  assert.ok(stored.checkpoint.simulatedTo < target);
+  assert.equal(stored.checkpoint.requestedTarget, target);
+  let batches = 1;
+  while (stored.checkpoint.simulatedTo < target) {
+    const previous = stored.checkpoint.simulatedTo;
+    stored = advance(repository(db), target);
+    assert.ok(stored.checkpoint.simulatedTo > previous);
+    batches++;
+  }
+  assert.ok(batches > 1);
+  assert.equal(stored.checkpoint.simulatedTo, target);
+  assert.equal(db.prepare("SELECT MAX(event_count) AS max FROM simulation_commits").get().max, runtimeBudget.events);
+  assert.ok(db.prepare("SELECT COUNT(*) AS count FROM agent_activities").get().count > 1000);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM runtime_supplies").get().count, 16);
+});
+
+function worker(persist, enabled = true) {
+  return new Miniflare(convertV4MiniflareOptions({
+    modules: true, name: "rauna-milna-runtime-test", scriptPath: ".build/worker.mjs",
+    compatibilityDate: "2026-01-01",
+    durableObjects: { WORLDS: { className: "MilnaWorld", useSQLite: true }, RUNTIME: { className: "MilnaRuntime", useSQLite: true } },
+    isolatedResourcePersistencePath: persist || undefined, resourcePersistencePath: persist || undefined,
+    bindings: enabled ? { LOCAL_DEMO: "1" } : {},
+  }));
+}
+
+async function dispatch(mf, path, body) {
+  const response = await mf.dispatchFetch("http://localhost/demo/runtime" + path, body === undefined ? {} : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+test("the local Durable Object resumes an active operation and schedules recovery alarms", { timeout: 30000 }, async () => {
+  const hidden = worker(false, false);
+  try {
+    assert.equal((await hidden.dispatchFetch("http://localhost/demo/runtime")).status, 404);
+  } finally {
+    await hidden.dispose();
+  }
+  const dir = await mkdtemp(join(tmpdir(), "rauna-runtime-"));
+  let mf = worker(dir);
+  try {
+    const initial = await dispatch(mf, "");
+    assert.equal(initial.simulatedTo, start);
+    const mid = await dispatch(mf, "/advance", { targetSeconds: start + 150 });
+    assert.equal(mid.caughtUp, true);
+    assert.equal(mid.running.operation.kind, "consume");
+    await mf.dispose();
+    mf = worker(dir);
+    const restored = await dispatch(mf, "");
+    assert.deepEqual(restored.running, mid.running);
+    assert.equal(restored.commitId, mid.commitId);
+    const after = await dispatch(mf, "/advance", { targetSeconds: mid.running.endsAt });
+    assert.equal(after.local.entities.apple_001.exists, false);
+    const pending = await dispatch(mf, "/advance", { targetSeconds: start + 7 * day });
+    assert.equal(pending.caughtUp, false);
+    assert.equal(pending.requestedTarget, start + 7 * day);
+    let recovered = pending;
+    for (let i = 0; i < 30 && recovered.commitId === pending.commitId; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      recovered = await dispatch(mf, "");
+    }
+    assert.ok(recovered.simulatedTo > pending.simulatedTo, "alarm makes further progress");
+    const page = await dispatch(mf, "/activities?limit=5");
+    assert.equal(page.activities.length, 5);
+  } finally {
+    await mf.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

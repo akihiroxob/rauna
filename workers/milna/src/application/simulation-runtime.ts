@@ -1,0 +1,313 @@
+import type { BeliefState, PerceptionRecord } from "../domain/belief.js";
+import { decayCognition, type Emotion, type Satisfaction } from "../domain/cognition-state.js";
+import { settleCommitments, type CommitmentEvidence, type SettledCommitment } from "../domain/commitments.js";
+import { nextTemperatureAt } from "../domain/global-world.js";
+import { createIntention, markStepStarted, settleStep, stepId, type Intention } from "../domain/intention.js";
+import { spaceOf, withRelations, type LocalWorld } from "../domain/local-world.js";
+import { advanceExecution, beginExecution, interruptOperation, startOperation, type ExecutionState, type OperationEvent } from "../domain/operation-execution.js";
+import { perceive } from "../domain/perception.js";
+import { generateGoals, plan } from "../domain/planner.js";
+import { initialPrediction, metrics, predict, type CognitionInput } from "../domain/planning-model.js";
+import { valuationWeights } from "../domain/cognition-state.js";
+import { subjectiveState } from "../domain/subjective-state.js";
+import { daySeconds, raunaDate, worldTime, type WorldTime } from "../domain/time.js";
+import { energyCritical, fatigueCritical } from "../domain/world-laws.js";
+import { climateSource, runtimeSeed, type RuntimeConfig } from "./runtime-config.js";
+
+export interface RuntimeActivity {
+  at: WorldTime;
+  type: "action" | "perception" | "decision";
+  kind: string;
+  payload: Record<string, unknown>;
+  details?: OperationEvent | PerceptionRecord;
+}
+
+export interface RuntimeSupply {
+  entityId: string;
+  at: WorldTime;
+  servings: number;
+}
+
+export interface RuntimeState {
+  execution: ExecutionState;
+  belief: BeliefState;
+  intention: Intention | null;
+  preferences: Readonly<Record<string, number>>;
+  emotions: Emotion;
+  satisfaction: Satisfaction;
+  commitments: readonly SettledCommitment[];
+  evidence: readonly CommitmentEvidence[];
+  retryAt: WorldTime | null;
+  replanPending: boolean;
+  scheduleGoals: readonly string[];
+  activities: readonly RuntimeActivity[];
+  supplies: readonly RuntimeSupply[];
+}
+
+export const runtimeBudget = { events: 128, milliseconds: 100 } as const;
+
+const minuteAfter = (at: WorldTime) => worldTime((Math.floor(at / 60) + 1) * 60);
+const dayStart = (at: WorldTime) => Math.floor(at / daySeconds) * daySeconds;
+
+function nextReplenishment(at: WorldTime, config: RuntimeConfig): WorldTime {
+  const today = dayStart(at) + config.replenishAt;
+  return worldTime(today > at ? today : today + daySeconds);
+}
+
+function commitmentsForDay(state: RuntimeState, config: RuntimeConfig): RuntimeState {
+  const day = dayStart(state.execution.at);
+  const weekday = raunaDate(worldTime(day)).weekday;
+  const added: SettledCommitment[] = config.schedule
+    .filter(item => item.kind !== "school" || weekday <= 5)
+    .map(item => ({
+      id: `day-${day / daySeconds}:${item.kind}`, startsAt: worldTime(day + item.startsAt),
+      endsAt: worldTime(day + item.endsAt), purpose: item.kind, locationId: item.space,
+      importance: 1, status: "pending",
+    }));
+  return { ...state, commitments: [...state.commitments, ...added.filter(item =>
+    !state.commitments.some(existing => existing.id === item.id))] };
+}
+
+function replenish(state: RuntimeState, at: WorldTime, config: RuntimeConfig): RuntimeState {
+  let local: LocalWorld = state.execution.local;
+  const supplies = [...state.supplies];
+  for (const resource of config.resources) {
+    const id = `${resource.id}_day_${dayStart(at) / daySeconds}`;
+    if (Object.hasOwn(local.entities, id)) continue;
+    local = withRelations({
+      ...local, entities: { ...local.entities, [id]: { ...resource.entity, id, exists: true } },
+      components: {
+        ...local.components,
+        physical: { ...local.components.physical, [id]: { ...resource.physical } },
+        nutrition: { ...local.components.nutrition, [id]: { ...resource.nutrition } },
+        appearance: resource.appearance ? { ...local.components.appearance, [id]: { ...resource.appearance } } : local.components.appearance,
+      },
+    }, [...local.relations, { group: "spatial", subject: id, predicate: "on", object: resource.destination }]);
+    supplies.push({ entityId: id, at, servings: resource.nutrition.servings });
+  }
+  return { ...state, execution: { ...state.execution, local }, supplies };
+}
+
+function appendAction(state: RuntimeState, event: OperationEvent, intention: Intention, startedAt: WorldTime): RuntimeState {
+  const status = event.status === "failed" && event.reason === "interrupted" ? "interrupted" : event.status;
+  const targetId = "targetId" in event.operation ? event.operation.targetId : undefined;
+  const label = state.belief.facts.find(fact => fact.subjectId === targetId && fact.predicate === "label")?.value;
+  return { ...state, activities: [...state.activities, {
+    at: event.at, type: "action", kind: event.operation.kind, details: event,
+    payload: {
+      type: "action", kind: event.operation.kind, operationId: event.id, intentionId: intention.id,
+      step: intention.currentStep, status, operation: event.operation, startedAt,
+      ...(event.status !== "started" ? { endedAt: event.at } : {}),
+      ...(event.status === "failed" ? { reason: event.reason } : {}),
+      ...(targetId ? { targetLabel: typeof label === "string" ? label : targetId } : {}),
+      locationId: spaceOf(state.execution.local, state.belief.agentId),
+    },
+  }] };
+}
+
+function sample(state: RuntimeState, completion?: OperationEvent): RuntimeState {
+  const asleep = sleeping(state) || completion?.operation.kind === "rest" && sleepPeriod(state);
+  const belief = perceive(state.execution, state.belief, { asleep, completion });
+  const activities = belief.activities.slice(state.belief.activities.length).map((record): RuntimeActivity => ({
+    at: record.fact.observedAt, type: "perception", kind: record.kind, details: record,
+    payload: {
+      type: "perception", kind: record.kind, fact: record.fact, subjectLabel: record.subjectLabel,
+      ...(record.causeOperationId ? { causeOperationId: record.causeOperationId } : {}),
+    },
+  }));
+  return { ...state, belief, activities: [...state.activities, ...activities] };
+}
+
+function cognitionInput(state: RuntimeState, config: RuntimeConfig): CognitionInput {
+  return {
+    subjective: subjectiveState(state.belief, { ...config.prior, preferences: state.preferences }, state.execution.at),
+    personality: config.personality, abilities: config.abilities, emotions: state.emotions,
+    satisfaction: state.satisfaction, commitments: state.commitments,
+  };
+}
+
+function requiredSchedules(input: CognitionInput): string[] {
+  const initial = initialPrediction(input);
+  if (!initial) return [];
+  const values = metrics(input, initial).values;
+  return generateGoals(input, initial, values, valuationWeights(values, input.personality, input.emotions, false))
+    .filter(goal => goal.required === "schedule" && goal.commitmentId).map(goal => goal.commitmentId!).sort();
+}
+
+function sleepPeriod(state: RuntimeState): boolean {
+  const room = spaceOf(state.execution.local, state.belief.agentId);
+  const at = state.execution.at;
+  return state.commitments.some(item => item.purpose === "sleep" && item.locationId === room &&
+    item.startsAt <= at && at < item.endsAt && item.status === "active");
+}
+
+function sleeping(state: RuntimeState): boolean {
+  return state.execution.running?.operation.kind === "rest" && sleepPeriod(state);
+}
+
+function extendRest(state: RuntimeState, end: WorldTime): readonly CommitmentEvidence[] {
+  if (!sleeping(state) || end <= state.execution.at) return state.evidence;
+  const start = state.execution.at;
+  const locationId = spaceOf(state.execution.local, state.belief.agentId);
+  const previous = state.evidence.at(-1);
+  if (previous?.kind === "rest" && previous.endedAt === start && previous.locationId === locationId) {
+    return [...state.evidence.slice(0, -1), { ...previous, endedAt: end }];
+  }
+  return [...state.evidence, { kind: "rest", startedAt: start, endedAt: end, locationId }];
+}
+
+function settleOperation(state: RuntimeState, event: OperationEvent, startedAt: WorldTime): RuntimeState {
+  if (!state.intention) throw new Error("Operation has no intention");
+  const intention = settleStep(state.intention, event);
+  let next = appendAction(state, event, state.intention, startedAt);
+  if (event.status === "completed" && event.operation.kind === "move") {
+    const locationId = event.operation.destinationId;
+    if (state.commitments.some(item => item.locationId === locationId && event.at >= item.startsAt && event.at < item.endsAt)) {
+      next = { ...next, evidence: [...next.evidence, { kind: "arrival", at: event.at, locationId }] };
+    }
+  }
+  return { ...next, intention, retryAt: event.status === "failed" ? minuteAfter(event.at) : null };
+}
+
+function scheduleAt(state: RuntimeState): RuntimeState {
+  const at = state.execution.at;
+  const commitments = settleCommitments(state.commitments, at, state.evidence);
+  const evidence = state.evidence.filter(event => commitments.some(item => item.status === "active" &&
+    (event.kind === "rest" ? event.endedAt > item.startsAt && event.startedAt < item.endsAt :
+      event.at >= item.startsAt && event.at < item.endsAt)));
+  return { ...state, commitments, evidence };
+}
+
+function observeAttendance(state: RuntimeState): RuntimeState {
+  const at = state.execution.at;
+  const location = state.belief.facts.find(fact => fact.subjectId === state.belief.agentId &&
+    fact.predicate === "location" && fact.source === "perception" && fact.observedAt === at);
+  if (typeof location?.value !== "string" || !location.value.startsWith("space:")) return state;
+  const locationId = location.value.slice(6);
+  if (!state.commitments.some(item => item.startsAt === at && item.locationId === locationId && item.status === "active")) return state;
+  return { ...state, evidence: [...state.evidence, { kind: "observation", at, locationId }] };
+}
+
+function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: boolean, scheduleChanged: boolean): RuntimeState {
+  const at = state.execution.at;
+  let input = cognitionInput(state, config);
+  const required = requiredSchedules(input);
+  const preparationChanged = required.some(id => !state.scheduleGoals.includes(id));
+  const conflict = required.length > 0 && !required.includes(state.intention?.goal?.commitmentId ?? "");
+  const goal = state.intention?.goal;
+  const goalEnded = goal?.commitmentId && state.commitments.some(item => item.id === goal.commitmentId &&
+    (item.status === "completed" || item.status === "missed" || item.status === "cancelled"));
+  const safetyConflict = urgent &&
+    (energyCritical(input.subjective.ownBody.energy ?? 1) && goal?.dimension !== "nutrition" ||
+      fatigueCritical(input.subjective.ownBody.fatigue ?? 0) && goal?.dimension !== "rest");
+  state = { ...state, scheduleGoals: required, replanPending: state.replanPending || scheduleChanged };
+  const force = Boolean(goalEnded || safetyConflict || (preparationChanged || scheduleChanged) && conflict);
+  if (state.execution.running && !force) return state;
+  if (state.execution.running && state.intention) {
+    const running = state.execution.running;
+    const intention = state.intention;
+    const execution = interruptOperation(state.execution);
+    state = appendAction({ ...state, execution }, execution.operationHistory.at(-1)!, intention, running.startedAt);
+    state = { ...state, intention: { ...intention, status: "suspended", stepStartedAt: null, stepEndsAt: null }, retryAt: null,
+      activities: [...state.activities, { at, type: "decision", kind: "interrupt", payload: {
+        type: "decision", kind: "interrupt", intentionId: intention.id, goal: intention.goal, operations: intention.plan,
+        score: 0, reason: safetyConflict ? "safety" : "schedule",
+      } }] };
+    input = cognitionInput(state, config);
+  }
+  if (state.retryAt !== null && at < state.retryAt && !force) return state;
+  const nextOp = state.intention?.status === "running" ? state.intention.plan[state.intention.currentStep] : undefined;
+  const predicted = nextOp && initialPrediction(input);
+  const validStep = nextOp && predicted && predict(input, predicted, nextOp);
+  if (!validStep || force || state.replanPending) {
+    const decision = plan(input);
+    // At most one decision per meaningful boundary. Failed starts wait until
+    // the next fixed minute instead of issuing another ID at the same time.
+    const intention = createIntention(`intention:${at}`, at, decision);
+    state = { ...state, intention, retryAt: null, replanPending: false, activities: [...state.activities, {
+      at, type: "decision", kind: "select",
+      payload: {
+        type: "decision", kind: "select", intentionId: intention.id, goal: intention.goal,
+        operations: intention.plan, score: decision.selected.status === "wait" ? 0 : decision.selected.score,
+        reason: decision.reason,
+      },
+    }] };
+  }
+  const intention = state.intention;
+  if (!intention || intention.status !== "running") return state;
+  const execution = startOperation(state.execution, stepId(intention), intention.plan[intention.currentStep]);
+  const event = execution.operationHistory.at(-1);
+  if (execution === state.execution || !event) throw new Error("Intention start did not produce an event");
+  state = { ...state, execution };
+  if (execution.running) {
+    return { ...appendAction(state, event, intention, at), intention: markStepStarted(intention, execution.running), retryAt: null };
+  }
+  return settleOperation(state, event, at);
+}
+
+export function initializeRuntime(): { config: RuntimeConfig; state: RuntimeState } {
+  const { config, world, belief, emotions, satisfaction } = runtimeSeed();
+  let state: RuntimeState = {
+    execution: beginExecution(world), belief, intention: null, emotions, satisfaction,
+    preferences: config.prior.preferences, commitments: [], evidence: [], retryAt: null, replanPending: false, scheduleGoals: [], activities: [],
+    supplies: config.resources.map(resource => ({ entityId: resource.id, at: world.at, servings: resource.nutrition.servings })),
+  };
+  state = scheduleAt(commitmentsForDay(state, config));
+  state = observeAttendance(sample(state));
+  return { config, state: decideAndStart(state, config, false, false) };
+}
+
+function nextBoundary(state: RuntimeState, config: RuntimeConfig): WorldTime {
+  const clock = state.execution.at;
+  const schedule = state.commitments.flatMap(item =>
+    item.status === "pending" || item.status === "active" ? [item.startsAt, item.endsAt] : []).filter(at => at > clock);
+  return worldTime(Math.min(
+    minuteAfter(clock), nextTemperatureAt(clock, config.climate), state.execution.region.nextWeatherAt ?? Infinity,
+    state.execution.running?.endsAt ?? Infinity, dayStart(clock) + daySeconds,
+    nextReplenishment(clock, config), ...schedule,
+  ));
+}
+
+export function advanceRuntime(
+  initial: RuntimeState, config: RuntimeConfig, target: WorldTime,
+  options: { maxEvents?: number; shouldYield?: () => boolean } = {},
+) {
+  let state = initial;
+  let processedEvents = 0;
+  while (state.execution.at < target) {
+    if (processedEvents >= (options.maxEvents ?? runtimeBudget.events) ||
+        processedEvents > 0 && options.shouldYield?.()) break;
+    const previousAt = state.execution.at;
+    const genuine = nextBoundary(state, config);
+    const end = worldTime(Math.min(genuine, target));
+    const previousBody = subjectiveState(state.belief, config.prior, previousAt).ownBody;
+    const previousRunning = state.execution.running;
+    const evidence = extendRest(state, end);
+    const execution = advanceExecution(state.execution, end, config.climate, climateSource);
+    state = { ...state, execution, evidence, ...decayCognition(state.emotions, state.satisfaction, end - previousAt) };
+    if (end !== genuine) break;
+
+    // Global and Local interval effects and previous operation completion have
+    // happened above. Schedule/external changes precede perception and decision.
+    let completion: OperationEvent | undefined;
+    if (previousRunning && !execution.running) {
+      completion = execution.operationHistory.at(-1);
+      if (!completion) throw new Error("Missing operation completion");
+      state = settleOperation(state, completion, previousRunning.startedAt);
+    }
+    if (end % daySeconds === 0) state = commitmentsForDay(state, config);
+    if (end === nextReplenishment(previousAt, config)) {
+      state = replenish(state, end, config);
+    }
+    const beforeSchedule = state.commitments;
+    state = scheduleAt(state);
+    const changed = state.commitments.some((item, index) => beforeSchedule[index]?.status !== item.status);
+    state = observeAttendance(sample(state, completion));
+    const body = subjectiveState(state.belief, config.prior, end).ownBody;
+    const urgent = energyCritical(body.energy ?? 1) && !energyCritical(previousBody.energy ?? 1) ||
+      fatigueCritical(body.fatigue ?? 0) && !fatigueCritical(previousBody.fatigue ?? 0);
+    state = decideAndStart(state, config, urgent, changed);
+    processedEvents++;
+  }
+  return { state, processedEvents, caughtUp: state.execution.at >= target };
+}
