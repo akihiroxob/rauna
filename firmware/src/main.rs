@@ -16,7 +16,7 @@ use rauna_app::connect::{self, Link};
 use rauna_app::inbox::{Inbox, bitmap};
 use rauna_app::levels::Level;
 use rauna_app::preview;
-use rauna_app::room::{Occupancy, RoomState};
+use rauna_app::room::{Attire, Occupancy, RoomState};
 use rauna_app::ui::{Navigation, Screen, Setting};
 use rauna_renderer::{HEIGHT, room::Room};
 
@@ -171,6 +171,7 @@ fn main() {
         let room_state = wall_time.filter(|_| !demo).map_or(
             RoomState {
                 occupancy: Occupancy::Present,
+                attire: Attire::Home,
                 night: false,
             },
             RoomState::at,

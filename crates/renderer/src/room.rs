@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use rauna_app::{
-    room::{self, Acting, Occupancy, RoomState},
+    room::{self, Acting, Attire, Occupancy, RoomState},
     ui::Point,
 };
 
@@ -27,7 +27,7 @@ pub struct Room {
     day: Vec<u8>,
     night: Vec<u8>,
     frame: Vec<u8>,
-    model: Option<(Occupancy, Model)>,
+    model: Option<(Occupancy, Attire, Model)>,
     state: Option<RoomState>,
     /// 前回ミルナを描いた行。動いたあとに背景へ戻す。
     drawn: Range<usize>,
@@ -55,7 +55,7 @@ impl Room {
 
     /// 部屋に触れて、起きているミルナを呼ぶ。
     pub fn call(&mut self) {
-        if let Some((_, Model::Awake(milna))) = &mut self.model {
+        if let Some((_, _, Model::Awake(milna))) = &mut self.model {
             milna.call();
         }
     }
@@ -66,13 +66,20 @@ impl Room {
         acting: Acting,
         dt_ms: f32,
     ) -> Result<Range<usize>, &'static str> {
-        let shown = state.occupancy != Occupancy::Empty;
-        if self.model.as_ref().map(|(occupancy, _)| *occupancy) != shown.then_some(state.occupancy)
+        let shown =
+            (state.occupancy != Occupancy::Empty).then_some((state.occupancy, state.attire));
+        if self
+            .model
+            .as_ref()
+            .map(|&(occupancy, attire, _)| (occupancy, attire))
+            != shown
         {
             // Each viewer owns tile buffers and ESP32 render workers.
             self.model = None;
             let model = match state.occupancy {
-                Occupancy::Present => Some(Model::Awake(Box::new(Milna::new(COLOR_KEY)?))),
+                Occupancy::Present => {
+                    Some(Model::Awake(Box::new(Milna::new(COLOR_KEY, state.attire)?)))
+                }
                 Occupancy::Sleeping => {
                     let mut model = Renderer::at_size(&MILNA_SLEEP.0, ASLEEP_SIZE)?;
                     model.set_background(COLOR_KEY);
@@ -80,11 +87,11 @@ impl Room {
                 }
                 Occupancy::Empty => None,
             };
-            self.model = model.map(|model| (state.occupancy, model));
+            self.model = model.map(|model| (state.occupancy, state.attire, model));
         }
         let ((left, top), size) = match &mut self.model {
-            Some((_, Model::Awake(milna))) => (milna.advance(acting, dt_ms)?, milna::SIZE),
-            Some((_, Model::Asleep(_))) => (ASLEEP, ASLEEP_SIZE),
+            Some((_, _, Model::Awake(milna))) => (milna.advance(acting, dt_ms)?, milna::SIZE),
+            Some((_, _, Model::Asleep(_))) => (ASLEEP, ASLEEP_SIZE),
             None => ((0, 0), 0),
         };
         let row = |y: i32| y.clamp(0, HEIGHT as i32) as usize;
@@ -98,7 +105,7 @@ impl Room {
         let background = if state.night { &self.night } else { &self.day };
         let span = rows.start * WIDTH * 2..rows.end * WIDTH * 2;
         self.frame[span.clone()].copy_from_slice(&background[span]);
-        if let Some((_, model)) = &mut self.model {
+        if let Some((_, _, model)) = &mut self.model {
             let frame = &mut self.frame;
             let output = |y: usize, _: usize, tile: &[u16]| {
                 for (index, &pixel) in tile.iter().enumerate() {

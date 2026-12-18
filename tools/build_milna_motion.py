@@ -1,4 +1,4 @@
-"""Generate Milna's awake model, facial patches and facial timing from B18.4."""
+"""Generate Milna's awake model in each outfit, facial patches and facial timing from B18.4."""
 
 import copy
 import json
@@ -15,6 +15,7 @@ SOURCE = HANDOFF / "source"
 OUTPUT = ROOT / "assets" / "milna"
 A3D_TOOLS = Path.home() / "Workspace" / "rauna-3d-lab" / "a3d" / "tools"
 
+OUTFITS = ["home", "pajamas", "uniform", "uniform_summer", "outing", "outing_winter", "dress"]
 # 変換後の番号は GLB に入っている順番で決まる。
 CLIPS = ["idle", "call", "happy", "curious", "wave", "walk", "thinking", "notice_hello"]
 # 続けて繰り返せる区間だけを使う。始まりと終わりは描画側の補間でつなぐ。
@@ -168,15 +169,33 @@ def add_props(scene, hobbies):
             ]
 
 
-def main():
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    sys.path.insert(0, str(A3D_TOOLS))
+def face_outward(mesh):
+    """Wind each triangle to match its normals.
+
+    The B18.4 viewer draws both sides, so some of the skirt is wound backwards
+    there. The renderer culls back faces and would drop it.
+    """
+    for at in range(0, len(mesh.indices), 3):
+        a, b, c = mesh.indices[at:at + 3]
+        origin, u, v = (mesh.positions[index] for index in (a, b, c))
+        u, v = ([x - o for x, o in zip(point, origin)] for point in (u, v))
+        winding = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        normal = [sum(values) for values in zip(*(mesh.normals[index] for index in (a, b, c)))]
+        if sum(x * y for x, y in zip(winding, normal)) < 0:
+            mesh.indices[at + 1:at + 3] = c, b
+
+
+def build(outfit):
+    """Convert one outfit with every clip and prop that the room uses."""
     from a3d_gltf import convert
     from a3d_scene import ANIM_ROTATION, ANIM_TRANSLATION, build_container
 
-    scene = convert(HANDOFF / "glb" / "lod2" / "home.glb", clips=[*CLIPS, *HOBBIES], max_texture=SIZE)
+    source = HANDOFF / "glb" / "lod2" / f"{outfit}.glb"
+    scene = convert(source, clips=[*CLIPS, *HOBBIES], max_texture=SIZE)
     if {clip.name for clip in scene.clips} != {*CLIPS, *HOBBIES}:
         raise SystemExit("The converter dropped a clip")
+    for mesh in scene.meshes:
+        face_outward(mesh)
     stroll_name, walk, start, end = STROLL
     clips = {clip.name: clip for clip in scene.clips}
     stroll = copy.deepcopy(clips[walk])
@@ -186,8 +205,7 @@ def main():
     root.values = [(x, y, 0.0) for x, y, _ in root.values]
     scene.clips.append(stroll)
 
-    rig = json.loads((SOURCE / "rig.json").read_text())
-    fps = rig["motion_fps"]
+    fps = json.loads((SOURCE / "rig.json").read_text())["motion_fps"]
     for name, (start, end) in HOBBIES.items():
         trim(clips[name], start / fps, end / fps, ANIM_ROTATION)
     # 窓のほうを向く回転は、部屋での体の向きとして描画側で付ける。
@@ -198,20 +216,46 @@ def main():
     turn.times, turn.values = [0.0], [(0.0, 0.0, 0.0, 1.0)]
     source_texture, = scene.textures
     add_props(scene, HOBBIES)
-    (ROOT / "assets" / "MilnaHome.a3d").write_bytes(build_container(scene))
+    (ROOT / "assets" / f"Milna{variant(outfit)}.a3d").write_bytes(build_container(scene))
+    return source_texture.pixels, [(clip.name, clip.duration_ms) for clip in scene.clips]
 
-    texture = struct.unpack(f"<{SIZE * SIZE}H", source_texture.pixels)
 
+def variant(name):
+    return "".join(part.capitalize() for part in name.split("_"))
+
+
+def crop(pixels, rect):
+    left, top, width, height = rect
+    rows = range(top, top + height)
+    return b"".join(pixels[(y * SIZE + left) * 2:(y * SIZE + left + width) * 2] for y in rows)
+
+
+def main():
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    sys.path.insert(0, str(A3D_TOOLS))
+    rig = json.loads((SOURCE / "rig.json").read_text())
     patch = json.loads((SOURCE / "manifest.json").read_text())["patch"][str(SIZE)]
+
+    # 表情・口の絵と動きの時刻表は、どの服でも同じものを使う。
+    pixels, clips = build(OUTFITS[0])
+    for outfit in OUTFITS[1:]:
+        other, other_clips = build(outfit)
+        if other_clips != clips:
+            raise SystemExit(f"{outfit} has different clips")
+        if any(crop(other, rect) != crop(pixels, rect) for rect in (patch["rect"], MOUTH)):
+            raise SystemExit(f"{outfit} changes the face")
+
+    texture = struct.unpack(f"<{SIZE * SIZE}H", pixels)
+
     tracks = []
-    for name in [clip.name for clip in scene.clips]:
-        if name == stroll_name:
-            tracks.append((name, stroll.duration_ms, [(0, "neutral")]))
+    for name, duration in clips:
+        if name == STROLL[0]:
+            tracks.append((name, duration, [(0, "neutral")]))
             continue
         clip = rig["clips"][name]
         if name in HOBBIES:
             (face,) = {sample["face"] for sample in clip["samples"][slice(*HOBBIES[name])]}
-            tracks.append((name, clips[name].duration_ms, [(0, face)]))
+            tracks.append((name, duration, [(0, face)]))
             continue
         track = []
         for index, sample in enumerate(clip["samples"]):
@@ -234,9 +278,6 @@ def main():
                 raise SystemExit(f"{face} changes the mouth area at row {y}")
     (OUTPUT / "faces.bin").write_bytes(b"".join(patches))
     (OUTPUT / "mouths.bin").write_bytes(mouths(texture))
-
-    def variant(name):
-        return "".join(part.capitalize() for part in name.split("_"))
 
     with (OUTPUT / "motion.rs").open("w") as out:
         out.write("// Generated by tools/build_milna_motion.py.\n\n")

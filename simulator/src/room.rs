@@ -7,10 +7,18 @@ use rauna_renderer::room::Room;
 use crate::ui::copy_preview;
 
 // Monday, 2026-12-14 JST. These timestamps are confined to the Mac preview.
-const SCENARIOS: [(Key, u64, &str); 3] = [
+const SCENARIOS: [(Key, u64, &str); 9] = [
     (Key::F1, 1_797_230_400, "15:40"),
     (Key::F2, 1_797_217_200, "12:00"),
     (Key::F3, 1_797_253_200, "22:00"),
+    (Key::F5, 1_797_201_900, "07:45"),
+    (Key::F6, 1_797_246_900, "20:15"),
+    // 夏の制服を着る、2026年7月6日（月）。
+    (Key::F7, 1_783_291_500, "07:45"),
+    // 休日の私服。12月19日（土）、7月4日（土）、7月5日（日）。
+    (Key::F8, 1_797_639_000, "09:10"),
+    (Key::F9, 1_783_123_800, "09:10"),
+    (Key::F10, 1_783_208_400, "08:40"),
 ];
 
 pub struct Preview {

@@ -5,9 +5,9 @@ use std::{
     hash::{BuildHasher, RandomState},
 };
 
-use rauna_app::room::Acting;
+use rauna_app::room::{Acting, Attire};
 
-use crate::{MILNA_HOME, Renderer, renderer_fade_to_clip, renderer_patch_texture};
+use crate::{AlignedAsset, MILNA_HOME, Renderer, renderer_fade_to_clip, renderer_patch_texture};
 use motion::{CLIPS, FACE_RECT, FACES, Face, MOUTH_RECT, MOUTHS};
 
 #[rustfmt::skip]
@@ -20,6 +20,19 @@ const FACE_PIXELS: &[u8; FACE_BYTES * FACES] = include_bytes!("../../../assets/m
 const MOUTH_BYTES: usize = MOUTH_RECT[2] * MOUTH_RECT[3] * 2;
 const MOUTH_PIXELS: &[u8; MOUTH_BYTES * MOUTHS] =
     include_bytes!("../../../assets/milna/mouths.bin");
+
+macro_rules! outfit {
+    ($name:ident, $path:literal) => {
+        static $name: AlignedAsset<{ include_bytes!($path).len() }> =
+            AlignedAsset(*include_bytes!($path));
+    };
+}
+outfit!(PAJAMAS, "../../../assets/MilnaPajamas.a3d");
+outfit!(UNIFORM, "../../../assets/MilnaUniform.a3d");
+outfit!(SUMMER_UNIFORM, "../../../assets/MilnaUniformSummer.a3d");
+outfit!(OUTING, "../../../assets/MilnaOuting.a3d");
+outfit!(WINTER_OUTING, "../../../assets/MilnaOutingWinter.a3d");
+outfit!(DRESS, "../../../assets/MilnaDress.a3d");
 
 /// 口の開きが一段変わる量。`mouths.bin` は0から始まる等間隔の段階を持つ。
 const MOUTH_STEP: f32 = 0.14;
@@ -140,11 +153,20 @@ pub struct Milna {
 }
 
 impl Milna {
-    pub fn new(background: u16) -> Result<Self, &'static str> {
-        let mut model = Model::new(&MILNA_HOME.0);
+    pub fn new(background: u16, attire: Attire) -> Result<Self, &'static str> {
+        let asset: &[u8] = match attire {
+            Attire::Home => &MILNA_HOME.0,
+            Attire::Pajamas => &PAJAMAS.0,
+            Attire::Uniform => &UNIFORM.0,
+            Attire::SummerUniform => &SUMMER_UNIFORM.0,
+            Attire::Outing => &OUTING.0,
+            Attire::WinterOuting => &WINTER_OUTING.0,
+            Attire::Dress => &DRESS.0,
+        };
+        let mut model = Model::new(asset);
         // ブロックは16バイト境界にあり、`renderer` より後まで動かずに残る。
         let mut renderer =
-            unsafe { Renderer::open(model.0.as_mut_ptr().cast::<u8>(), MILNA_HOME.0.len(), SIZE) }?;
+            unsafe { Renderer::open(model.0.as_mut_ptr().cast::<u8>(), asset.len(), SIZE) }?;
         renderer.frame_milna();
         renderer.set_background(background);
         // 距離は最初の描画で決まり、先に向きを変えると合わせ直されない。
@@ -443,8 +465,32 @@ mod tests {
     }
 
     #[test]
+    fn every_outfit_is_different_and_the_same_size_on_screen() {
+        let shown = |attire| {
+            let mut milna = Milna::new(BACKGROUND, attire).unwrap();
+            milna.hobby = 0;
+            milna.place = HOBBIES[0].place;
+            run(&mut milna, Acting::Resting, 2.0);
+            frame(&mut milna, Acting::Resting, 0.0)
+        };
+        let home = shown(Attire::Home);
+        for attire in [
+            Attire::Pajamas,
+            Attire::Uniform,
+            Attire::SummerUniform,
+            Attire::Outing,
+            Attire::WinterOuting,
+            Attire::Dress,
+        ] {
+            let other = shown(attire);
+            assert_ne!(other, home, "{attire:?}");
+            assert!(height(&other).abs_diff(height(&home)) <= 1, "{attire:?}");
+        }
+    }
+
+    #[test]
     fn milna_walks_from_one_hobby_to_the_next() {
-        let mut milna = Milna::new(BACKGROUND).unwrap();
+        let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
         let mut seen = Vec::new();
         for _ in &HOBBIES {
             run(&mut milna, Acting::Resting, 2.0);
@@ -464,7 +510,7 @@ mod tests {
     #[test]
     fn a_call_interrupts_any_hobby_and_milna_resumes_one_when_left_alone() {
         for (hobby, start) in HOBBIES.iter().enumerate() {
-            let mut milna = Milna::new(BACKGROUND).unwrap();
+            let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
             milna.hobby = hobby;
             milna.place = start.place;
             run(&mut milna, Acting::Resting, 2.0);
@@ -491,7 +537,7 @@ mod tests {
 
     #[test]
     fn a_conversation_is_held_nearby_and_never_walks_off() {
-        let mut milna = Milna::new(BACKGROUND).unwrap();
+        let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
         for acting in [Acting::Thinking, Acting::Talking, Acting::Attending] {
             run(&mut milna, acting, 60.0);
             assert_eq!((milna.stage, milna.place), (Stage::Here(STAY_MS), NEAR));
@@ -502,7 +548,7 @@ mod tests {
 
     #[test]
     fn behaviour_changes_fade_from_the_pose_on_screen() {
-        let mut milna = Milna::new(BACKGROUND).unwrap();
+        let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
         let mut previous = Vec::new();
         let mut current = Acting::Attending;
         for acting in [Acting::Thinking, Acting::Talking, Acting::Attending] {
@@ -523,10 +569,10 @@ mod tests {
 
     #[test]
     fn a_conversation_faces_the_viewer_whether_or_not_milna_was_called() {
-        let mut called = Milna::new(BACKGROUND).unwrap();
+        let mut called = Milna::new(BACKGROUND, Attire::Home).unwrap();
         called.call();
         run(&mut called, Acting::Resting, 12.0);
-        let mut opened = Milna::new(BACKGROUND).unwrap();
+        let mut opened = Milna::new(BACKGROUND, Attire::Home).unwrap();
         for milna in [&mut called, &mut opened] {
             run(milna, Acting::Attending, 2.0);
             // 同じ瞬間の姿勢で比べる。
@@ -540,7 +586,7 @@ mod tests {
 
     #[test]
     fn the_mouth_moves_only_while_talking_and_then_closes() {
-        let mut milna = Milna::new(BACKGROUND).unwrap();
+        let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
         for acting in [Acting::Resting, Acting::Thinking, Acting::Attending] {
             for _ in 0..300 {
                 milna.advance(acting, 33.0).unwrap();

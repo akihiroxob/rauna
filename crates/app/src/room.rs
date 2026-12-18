@@ -14,6 +14,51 @@ pub enum Occupancy {
     Sleeping,
 }
 
+/// 着ているもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attire {
+    Home,
+    Pajamas,
+    Uniform,
+    SummerUniform,
+    Outing,
+    WinterOuting,
+    Dress,
+}
+
+/// 日課で決まる服の種類。季節と日付で `Attire` を選ぶ。
+#[derive(Clone, Copy)]
+enum Clothes {
+    Home,
+    Pajamas,
+    Uniform,
+    Casual,
+}
+
+impl Clothes {
+    /// `month` は年渡りの間だけ無い。
+    fn on(self, month: Option<u32>, day: i32) -> Attire {
+        match self {
+            Self::Home => Attire::Home,
+            Self::Pajamas => Attire::Pajamas,
+            Self::Uniform if month.is_some_and(|month| SUMMER_UNIFORM.contains(&month)) => {
+                Attire::SummerUniform
+            }
+            Self::Uniform => Attire::Uniform,
+            Self::Casual if !month.is_some_and(|month| LIGHT_CASUAL.contains(&month)) => {
+                Attire::WinterOuting
+            }
+            Self::Casual if day % 2 == 0 => Attire::Outing,
+            Self::Casual => Attire::Dress,
+        }
+    }
+}
+
+/// 夏の制服を着る月。世界設定では未決なので、仮に決めている。
+const SUMMER_UNIFORM: std::ops::RangeInclusive<u32> = 6..=9;
+/// 冬の上着を着ない月。これも仮に決めている。
+const LIGHT_CASUAL: std::ops::RangeInclusive<u32> = 4..=10;
+
 /// 部屋にいるミルナの振る舞い。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Acting {
@@ -28,6 +73,7 @@ pub enum Acting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoomState {
     pub occupancy: Occupancy,
+    pub attire: Attire,
     pub night: bool,
 }
 
@@ -41,6 +87,7 @@ impl RoomState {
         let Some(local) = unix_minute(time).and_then(japan_time_at) else {
             return Self {
                 occupancy: Occupancy::Present,
+                attire: Attire::Home,
                 night: false,
             };
         };
@@ -52,9 +99,15 @@ impl RoomState {
         };
         let events = schedule::SCHEDULES[if vacation { 7 } else { weekday }];
         let minute = (local.hour() * 60 + local.minute()) as u16;
-        let next = events.partition_point(|&(start, _)| start <= minute);
+        let next = events.partition_point(|&(start, ..)| start <= minute);
+        let (_, occupancy, clothes) = events[next - 1];
+        let month = match rauna {
+            RaunaDay::Month { month, .. } => Some(month),
+            RaunaDay::YearEnd(_) | RaunaDay::ExtraDay => None,
+        };
         Self {
-            occupancy: events[next - 1].1,
+            occupancy,
+            attire: clothes.on(month, local.num_days_from_ce()),
             night: !(6..18).contains(&local.hour()),
         }
     }
@@ -84,9 +137,42 @@ mod tests {
 
     use super::*;
 
-    fn occupancy(local: &str) -> Occupancy {
+    fn state(local: &str) -> RoomState {
         let time = DateTime::parse_from_rfc3339(local).unwrap();
-        RoomState::at(UNIX_EPOCH + Duration::from_secs(time.timestamp() as u64)).occupancy
+        RoomState::at(UNIX_EPOCH + Duration::from_secs(time.timestamp() as u64))
+    }
+
+    fn occupancy(local: &str) -> Occupancy {
+        state(local).occupancy
+    }
+
+    #[test]
+    fn attire_follows_the_times_milna_changes_clothes() {
+        use Attire::*;
+        for (local, attire) in [
+            ("2026-12-14T06:59:00+09:00", Pajamas),
+            ("2026-12-14T07:02:00+09:00", Pajamas),
+            ("2026-12-14T07:35:00+09:00", Uniform),
+            ("2026-12-14T15:14:00+09:00", Home),
+            ("2026-12-14T15:40:00+09:00", Home),
+            ("2026-12-14T20:10:00+09:00", Pajamas),
+            ("2026-12-14T22:00:00+09:00", Pajamas),
+            // 休日の日中は私服。夏の2着は1日ごとに替える。
+            ("2026-12-19T07:35:00+09:00", Pajamas),
+            ("2026-12-19T09:10:00+09:00", WinterOuting),
+            ("2026-12-19T15:40:00+09:00", WinterOuting),
+            ("2026-12-19T20:40:00+09:00", Pajamas),
+            ("2026-12-31T09:10:00+09:00", WinterOuting),
+            ("2026-07-04T09:10:00+09:00", Dress),
+            ("2026-07-05T08:40:00+09:00", Outing),
+            ("2026-07-05T15:40:00+09:00", Outing),
+            ("2026-07-06T07:45:00+09:00", SummerUniform),
+            ("2026-07-06T15:40:00+09:00", Home),
+        ] {
+            let state = state(local);
+            assert_ne!(state.occupancy, Occupancy::Empty, "{local}");
+            assert_eq!(state.attire, attire, "{local}");
+        }
     }
 
     #[test]
@@ -119,6 +205,7 @@ mod tests {
         ] {
             let state = RoomState {
                 occupancy,
+                attire: Attire::Home,
                 night: false,
             };
             assert_eq!(state.shows_mic(), shown);
