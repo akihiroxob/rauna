@@ -12,6 +12,7 @@ use rauna_app::connect::{self, Link};
 use rauna_app::levels::Level;
 use rauna_app::room::Acting;
 use rauna_app::sleep::IdleTimer;
+use rauna_app::talk::{Update, voice::Voice};
 use rauna_app::ui::{DISPLAY_SIZE, Navigation, Point, Screen, Setting};
 use rauna_app::wifi::{Network, Security};
 use rauna_renderer::{AlignedAsset, HEIGHT, Renderer, WIDTH, milna::Clip};
@@ -97,6 +98,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         });
+    let mut voice = client
+        .clone()
+        .map(|client| Voice::new(std::sync::Arc::new(client)));
     let mut sync = client.map(inbox_client::Sync::new);
     let mut inbox = if demo {
         rauna_app::inbox::demo_inbox()
@@ -181,9 +185,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // 実機は起動し直すので、接続画面から始める。
                 asleep = false;
+                talk = None;
                 idle = IdleTimer::new(now);
                 started = now;
                 room.wake()?;
+                if let Some(voice) = &mut voice
+                    && let Some(request) = voice.pending().map(str::to_owned)
+                {
+                    voice.cancel();
+                    voice.resume(request, SystemTime::now(), now);
+                }
                 navigation =
                     Navigation::new(navigation.committed_levels(), navigation.wifi().enabled());
                 navigation.show(Screen::Connecting);
@@ -267,12 +278,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if navigation.screen() == Screen::Talk {
             let online = navigation.wifi().enabled();
             let talk = talk.get_or_insert_with(|| talk::Talk::open(demo, online, now));
-            if let Some(next) = talk.update(release, online, now) {
+            let free = sync.as_ref().is_none_or(inbox_client::Sync::can_send);
+            if let Some(next) = talk.update(release, online, voice.as_mut(), free, now) {
                 navigation.show(next);
             }
         }
         if navigation.screen() != Screen::Talk {
-            talk = None;
+            if talk.take().is_some()
+                && let Some(voice) = &mut voice
+            {
+                voice.cancel();
+            }
+            // 眠る前に話したことの返事は、部屋に戻ってから出す。
+            let shown = navigation.screen() == Screen::Main && shows_mic;
+            let free = sync.as_ref().is_none_or(inbox_client::Sync::can_send);
+            if let Some(voice) = &mut voice
+                && (shown || voice.pending().is_none())
+                && let Some(update @ (Update::Heard(_) | Update::Reply(_))) = voice.poll(free, now)
+            {
+                talk = Some(talk::Talk::resume(update, now));
+                navigation.show(Screen::Talk);
+            }
         }
         let wifi = navigation.wifi();
         let current = navigation.screen();
@@ -285,9 +311,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .as_mut()
             .and_then(inbox_client::Sync::poll_send)
             .is_some_and(|result| messages.finish_send(result));
-        let update = sync
-            .as_mut()
-            .and_then(|sync| sync.tick(&mut inbox, wifi.enabled(), refresh, show_messages));
+        let update = sync.as_mut().and_then(|sync| {
+            let enabled =
+                wifi.enabled() && talk.is_none() && !voice.as_ref().is_some_and(Voice::is_busy);
+            sync.tick(&mut inbox, enabled, refresh, show_messages)
+        });
         if let Some(online) = update {
             sync_online = online;
         }
@@ -300,6 +328,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && messages.input(&window, release, &inbox, online);
         if let Some(sync) = sync.as_mut()
             && sync.can_send()
+            && !voice.as_ref().is_some_and(Voice::is_busy)
             && let Some(request) = messages.take_send(inbox_client::send_key, online)
             && let Err(result) = sync.start_send(request)
         {

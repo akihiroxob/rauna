@@ -4,6 +4,7 @@
 
 pub mod art;
 pub mod text;
+pub mod voice;
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -161,6 +162,14 @@ impl View {
         view
     }
 
+    /// 眠る前に送った発言の返事が届いたときに、続きから開く。
+    pub fn resume(update: Update, now: Instant) -> Self {
+        let mut view = Self::open(false, now);
+        view.enter(Phase::Transcribing, now);
+        view.update(update, now);
+        view
+    }
+
     fn record(&mut self, now: Instant) {
         self.samples = 0;
         self.levels.clear();
@@ -194,12 +203,14 @@ impl View {
 
     /// 録音中と返事を待つ間は、操作がなくても本体を眠らせない。
     pub fn keeps_awake(&self) -> bool {
+        self.is_waiting() || matches!(self.phase, Phase::Recording { full: false })
+    }
+
+    /// 送った発言の返事を待っているか。
+    pub fn is_waiting(&self) -> bool {
         matches!(
             self.phase,
-            Phase::Recording { full: false }
-                | Phase::Sending
-                | Phase::Transcribing
-                | Phase::Thinking { .. }
+            Phase::Sending | Phase::Transcribing | Phase::Thinking { .. }
         )
     }
 

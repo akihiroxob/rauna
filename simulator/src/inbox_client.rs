@@ -5,6 +5,7 @@ use rauna_app::inbox::{
     Inbox,
     api::{self, PageUpdate, SendRequest, SendResult, SendTask},
 };
+use rauna_app::talk::voice::{self, Call, Response, Transport};
 use ureq::http::Uri;
 
 #[derive(Clone)]
@@ -88,6 +89,58 @@ impl Client {
             .header("Content-Type", "application/json")
             .send(request.json().as_slice())
             .is_ok_and(|response| response.status() == 204)
+    }
+}
+
+impl Client {
+    fn talk(&self, call: &Call) -> Result<Response, ureq::Error> {
+        let url = format!("{}{}", self.url, call.path());
+        let response = if let Some(audio) = &call.audio {
+            let mut recording = audio.recording.lock().unwrap();
+            self.agent
+                .post(url)
+                .config()
+                .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(40)))
+                .build()
+                .header("Authorization", &self.authorization)
+                .header("Content-Type", "audio/wav")
+                .header("X-Request-Id", &call.request)
+                .header("X-Conversation-Id", &audio.conversation)
+                .send(recording.wav())?
+        } else {
+            self.agent
+                .get(url)
+                .config()
+                .http_status_as_error(false)
+                .build()
+                .header("Authorization", &self.authorization)
+                .call()?
+        };
+        let status = response.status().as_u16();
+        let body = response
+            .into_body()
+            .into_with_config()
+            .limit(voice::MAX_BODY as u64)
+            .read_to_vec()?;
+        Ok(Response { status, body })
+    }
+}
+
+impl Transport for Client {
+    fn call(&self, call: Call) -> Option<Response> {
+        self.talk(&call)
+            .inspect_err(|error| eprintln!("Voice request failed: {error}"))
+            .ok()
+    }
+
+    fn random(&self) -> Option<[u8; 16]> {
+        random()
+    }
+
+    // Mac の通信ライブラリは、実機より多く使う。
+    fn stack_size(&self) -> usize {
+        1024 * 1024
     }
 }
 
@@ -184,10 +237,14 @@ impl Sync {
     }
 }
 
-pub fn send_key() -> Option<String> {
+fn random() -> Option<[u8; 16]> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).ok()?;
-    Some(api::send_key(bytes))
+    Some(bytes)
+}
+
+pub fn send_key() -> Option<String> {
+    random().map(api::send_key)
 }
 
 #[cfg(test)]
@@ -203,6 +260,45 @@ mod tests {
         assert!(Client::new("http://example.test", &token).is_err());
         assert!(Client::new("https://example.test/path", &token).is_err());
         assert!(Client::new("https://example.test", "secret").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the local LINE and Milna Workers"]
+    fn a_recording_is_answered_by_the_local_workers() {
+        use rauna_app::audio::Recording;
+        use rauna_app::talk::{Update, voice::Voice};
+        use std::time::SystemTime;
+
+        let client = Client::from_env().unwrap().unwrap();
+        let mut voice = Voice::new(std::sync::Arc::new(client));
+        let mut recording = Recording::new().unwrap();
+        // 変化のない音は、無音として扱われる。
+        recording.push(&std::array::from_fn::<_, 16_000, _>(|at| (at % 100) as i16));
+        assert!(voice.send(recording, SystemTime::now(), Instant::now()));
+        let request = voice.pending().unwrap().to_owned();
+        let wait = |voice: &mut Voice| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                if let Some(update) = voice.poll(true, Instant::now()) {
+                    break update;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        assert!(matches!(wait(&mut voice), Update::Heard(heard) if !heard.is_empty()));
+        let reply = wait(&mut voice);
+        assert!(matches!(&reply, Update::Reply(reply) if !reply.is_empty()));
+        assert!(voice.resume(request, SystemTime::now(), Instant::now()));
+        assert_eq!(wait(&mut voice), reply);
+
+        let mut silence = Recording::new().unwrap();
+        silence.push(&[0; 16_000]);
+        assert!(voice.send(silence, SystemTime::now(), Instant::now()));
+        assert_eq!(
+            wait(&mut voice),
+            Update::Failed(rauna_app::talk::Failure::NoSpeech)
+        );
     }
 
     #[test]

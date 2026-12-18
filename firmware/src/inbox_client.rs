@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -13,11 +14,14 @@ use rauna_app::inbox::{
     api::{self, PageUpdate, SendRequest, SendResult, SendTask},
     cache,
 };
+use rauna_app::talk::voice::{self, Call, Response, Transport};
 
 use crate::inbox_cache::Cache;
 
 const MAX_BODY: usize = 48 * 1024;
 const HISTORY_LIMIT: usize = 12;
+const TIMEOUT: Duration = Duration::from_secs(5);
+const TRANSCRIPTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct Credentials {
@@ -57,9 +61,9 @@ impl Credentials {
         })
     }
 
-    fn connection() -> Result<EspHttpConnection, EspError> {
+    fn connection(timeout: Duration) -> Result<EspHttpConnection, EspError> {
         EspHttpConnection::new(&Configuration {
-            timeout: Some(Duration::from_secs(5)),
+            timeout: Some(timeout),
             follow_redirects_policy: FollowRedirectsPolicy::FollowNone,
             crt_bundle_attach: Some(esp_crt_bundle_attach),
             buffer_size: Some(2048),
@@ -68,7 +72,7 @@ impl Credentials {
     }
 
     fn send(&self, request: SendRequest) -> Result<bool, EspError> {
-        let mut connection = Self::connection()?;
+        let mut connection = Self::connection(TIMEOUT)?;
         let url = format!("{}/v1/messages", self.origin);
         let body = request.json();
         let length = body.len().to_string();
@@ -87,7 +91,7 @@ impl Credentials {
     }
 
     fn get(&self, path: &str) -> Result<Vec<u8>, ()> {
-        let mut connection = Self::connection().map_err(|_| ())?;
+        let mut connection = Self::connection(TIMEOUT).map_err(|_| ())?;
         let url = format!("{}{path}", self.origin);
         connection
             .initiate_request(Method::Get, &url, &[("Authorization", &self.authorization)])
@@ -96,24 +100,73 @@ impl Credentials {
         if connection.status() != 200 {
             return Err(());
         }
-        let mut body = Vec::new();
-        let mut chunk = [0; 1024];
-        loop {
-            let length = connection.read(&mut chunk).map_err(|_| ())?;
-            if length == 0 {
-                return Ok(body);
-            }
-            if body.len() + length > MAX_BODY {
-                return Err(());
-            }
-            body.extend_from_slice(&chunk[..length]);
+        read_body(&mut connection, MAX_BODY).ok_or(())
+    }
+
+    fn talk(&self, call: &Call) -> Result<Option<Response>, EspError> {
+        let url = format!("{}{}", self.origin, call.path());
+        let mut connection;
+        if let Some(audio) = &call.audio {
+            let mut recording = audio.recording.lock().unwrap();
+            let wav = recording.wav();
+            let length = wav.len().to_string();
+            // 文字起こしが済むまで応答が返らない。
+            connection = Self::connection(TRANSCRIPTION_TIMEOUT)?;
+            connection.initiate_request(
+                Method::Post,
+                &url,
+                &[
+                    ("Authorization", &self.authorization),
+                    ("Content-Type", "audio/wav"),
+                    ("Content-Length", &length),
+                    ("X-Request-Id", &call.request),
+                    ("X-Conversation-Id", &audio.conversation),
+                ],
+            )?;
+            connection.write_all(wav)?;
+            audio.uploaded.store(true, Ordering::Release);
+        } else {
+            connection = Self::connection(TIMEOUT)?;
+            let headers = [("Authorization", self.authorization.as_str())];
+            connection.initiate_request(Method::Get, &url, &headers)?;
         }
+        connection.initiate_response()?;
+        let status = connection.status();
+        Ok(read_body(&mut connection, voice::MAX_BODY).map(|body| Response { status, body }))
     }
 
     fn sync(&self, after: u64) -> Result<PageUpdate, ()> {
         let page = self.get(&format!("/v1/sync?after={after}&limit=1&include_sent=1"))?;
         let contacts = self.get("/v1/contacts")?;
         api::decode(after, &page, &contacts).map_err(|_| ())
+    }
+}
+
+impl Transport for Credentials {
+    fn call(&self, call: Call) -> Option<Response> {
+        self.talk(&call).unwrap_or_else(|error| {
+            println!("Voice request failed: {error}");
+            None
+        })
+    }
+
+    fn random(&self) -> Option<[u8; 16]> {
+        Some(random())
+    }
+}
+
+fn read_body(connection: &mut EspHttpConnection, limit: usize) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    let mut chunk = [0; 1024];
+    loop {
+        let length = connection.read(&mut chunk).ok()?;
+        if length == 0 {
+            return Some(body);
+        }
+        if body.len() + length > limit {
+            return None;
+        }
+        body.extend_from_slice(&chunk[..length]);
     }
 }
 
@@ -245,9 +298,13 @@ impl Sync {
     }
 }
 
-pub fn send_key() -> Option<String> {
+fn random() -> [u8; 16] {
     let mut bytes = [0; 16];
     // Wi-Fi 接続中は ESP32-S3 のハードウェア RNG を使える。
     unsafe { esp_fill_random(bytes.as_mut_ptr().cast(), bytes.len()) };
-    Some(api::send_key(bytes))
+    bytes
+}
+
+pub fn send_key() -> Option<String> {
+    Some(api::send_key(random()))
 }

@@ -1,6 +1,7 @@
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use rauna_app::audio::{MAX_SAMPLES, Recording, SAMPLE_RATE};
+use rauna_app::talk::voice::Voice;
 use rauna_app::talk::{Command, DemoReply, Failure, Update, View};
 use rauna_app::ui::{Release, Screen};
 
@@ -30,11 +31,21 @@ impl Talk {
         }
     }
 
-    /// 会話を離れるときに、次の画面を返す。
+    /// 眠る前に話したことの返事から開く。
+    pub fn resume(update: Update, now: Instant) -> Self {
+        Self {
+            view: View::resume(update, now),
+            ..Self::open(false, false, now)
+        }
+    }
+
+    /// 会話を離れるときに、次の画面を返す。`free` が偽の間は、新しい通信を始めない。
     pub fn update(
         &mut self,
         release: Option<Release>,
         online: bool,
+        voice: Option<&mut Voice>,
+        free: bool,
         now: Instant,
     ) -> Option<Screen> {
         if let Some(mic) = &mut self.mic {
@@ -54,6 +65,12 @@ impl Talk {
                 }
             }
         }
+        let mut voice = voice;
+        if self.view.is_waiting()
+            && let Some(update) = voice.as_mut().and_then(|voice| voice.poll(free, now))
+        {
+            self.view.update(update, now);
+        }
         if let Some(update) = self.reply.as_mut().and_then(|reply| reply.poll(now)) {
             self.view.update(update, now);
         }
@@ -66,6 +83,9 @@ impl Talk {
                 Command::Record => {
                     self.discard();
                     self.reply = None;
+                    if let Some(voice) = &mut voice {
+                        voice.cancel();
+                    }
                     match Mic::start() {
                         Ok(mic) => self.mic = Some(mic),
                         Err(error) => {
@@ -81,7 +101,11 @@ impl Talk {
                     }
                     self.sending = true;
                 }
-                Command::Check => self.answer(now),
+                Command::Check => {
+                    if !voice.as_mut().is_some_and(|voice| voice.check(now)) {
+                        self.answer(now);
+                    }
+                }
                 Command::Leave(screen) => {
                     self.discard();
                     return Some(screen);
@@ -92,7 +116,7 @@ impl Talk {
             && let Some(recording) = self.recorded.take()
         {
             self.sending = false;
-            self.deliver(recording, now);
+            self.deliver(recording, voice, now);
         }
         None
     }
@@ -103,20 +127,23 @@ impl Talk {
         self.sending = false;
     }
 
-    /// 会話 API の接続先と認証が決まったら、ここから WAV を送る。
-    fn deliver(&mut self, mut recording: Recording, now: Instant) {
+    fn deliver(&mut self, recording: Recording, voice: Option<&mut Voice>, now: Instant) {
         let samples = recording.samples();
         // 内容は残さず、長さだけを記録する。
         println!(
-            "Recording ready: {:.1} s, {} bytes{}",
+            "Recording ready: {:.1} s{}",
             samples as f32 / SAMPLE_RATE as f32,
-            recording.wav().len(),
             if samples == MAX_SAMPLES {
                 " (limit)"
             } else {
                 ""
             },
         );
+        if let Some(voice) = voice
+            && voice.send(recording, SystemTime::now(), now)
+        {
+            return;
+        }
         self.answer(now);
     }
 

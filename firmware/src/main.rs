@@ -19,6 +19,7 @@ use rauna_app::levels::Level;
 use rauna_app::preview;
 use rauna_app::room::{Attire, Occupancy, Pastime, RoomState};
 use rauna_app::sleep::{IdleTimer, Lid};
+use rauna_app::talk::{Update, voice::Voice};
 use rauna_app::ui::{Navigation, Screen, Setting};
 use rauna_renderer::{HEIGHT, room::Room};
 
@@ -110,17 +111,31 @@ fn main() {
     }
     let saved_inbox = settings_store.as_ref().filter(|_| !demo).and_then(|store| {
         match inbox_client::Credentials::load(store) {
-            Ok(config) => config.map(|config| inbox_client::Sync::new(config, store)),
+            Ok(config) => config.map(|config| {
+                let voice = Voice::new(Arc::new(config.clone()));
+                (voice, inbox_client::Sync::new(config, store))
+            }),
             Err(_) => {
                 println!("Inbox configuration could not be read");
                 None
             }
         }
     });
-    let (mut inbox_sync, saved_history) = match saved_inbox {
-        Some((sync, history)) => (Some(sync), history),
-        None => (None, Inbox::default()),
+    let (mut voice, mut inbox_sync, saved_history) = match saved_inbox {
+        Some((voice, (sync, history))) => (Some(voice), Some(sync), history),
+        None => (None, None, Inbox::default()),
     };
+    // 眠る前に送った発言。つながったら返事を尋ねる。
+    let mut saved_voice = settings_store
+        .as_ref()
+        .filter(|_| voice.is_some())
+        .and_then(|store| {
+            settings::load_voice(store).unwrap_or_else(|error| {
+                println!("Pending conversation could not be read: {error}");
+                None
+            })
+        });
+    let mut resuming = saved_voice.clone();
     let mut inbox = if demo {
         rauna_app::inbox::demo_inbox()
     } else {
@@ -272,7 +287,11 @@ fn main() {
         let update = inbox_sync
             .as_mut()
             .zip(settings_store.as_ref())
-            .and_then(|(sync, store)| sync.tick(store, &mut inbox, ready, opened, show_messages));
+            .and_then(|(sync, store)| {
+                // 会話の間は、TLS 接続を会話だけに使う。
+                let ready = ready && talk.is_none() && !voice.as_ref().is_some_and(Voice::is_busy);
+                sync.tick(store, &mut inbox, ready, opened, show_messages)
+            });
         if let Some(result) = update {
             if result != sync_online {
                 println!("Inbox sync: {}", if result { "online" } else { "offline" });
@@ -301,15 +320,46 @@ fn main() {
         }
         if screen == Screen::Talk {
             let talk = talk.get_or_insert_with(|| talk::Talk::open(demo, can_talk, now));
-            if let Some(next) = talk.update(release, can_talk, now) {
+            let free = inbox_sync.as_ref().is_none_or(inbox_client::Sync::can_send);
+            if let Some(next) = talk.update(release, can_talk, voice.as_mut(), free, now) {
                 let mut nav = navigation.lock().unwrap();
                 if next == Screen::Connecting {
                     nav.wifi_mut().reconnect();
                 }
                 nav.show(next);
             }
+        } else if let Some(voice) = voice.as_mut() {
+            if talk.take().is_some() {
+                // 返事を待たずに部屋へ戻ったら、もう出さない。
+                voice.cancel();
+            }
+            if ready
+                && let Some(request) = resuming.take()
+                && voice.resume(request, SystemTime::now(), now)
+            {
+                println!("Conversation resumed");
+            }
+            let free = inbox_sync.as_ref().is_none_or(inbox_client::Sync::can_send);
+            // ほかの画面を開いている間と、留守や就寝の間は、返事を出さずに待つ。
+            let shown = screen == Screen::Main && room_state.shows_mic();
+            if (shown || voice.pending().is_none())
+                && let Some(update @ (Update::Heard(_) | Update::Reply(_))) = voice.poll(free, now)
+            {
+                talk = Some(talk::Talk::resume(update, now));
+                navigation.lock().unwrap().show(Screen::Talk);
+            }
         } else {
             talk = None;
+        }
+        if let Some((voice, store)) = voice.as_ref().zip(settings_store.as_ref())
+            && resuming.is_none()
+            && voice.pending() != saved_voice.as_deref()
+        {
+            saved_voice = voice.pending().map(str::to_owned);
+            if let Err(error) = settings::save_voice(&store.lock().unwrap(), saved_voice.as_deref())
+            {
+                println!("Pending conversation could not be saved: {error}");
+            }
         }
         if opened {
             inbox_view.reset();
@@ -320,6 +370,7 @@ fn main() {
                 .is_some_and(|release| inbox_view.release(release, &inbox, online, wall_time));
         if let Some(sync) = inbox_sync.as_mut()
             && sync.can_send()
+            && !voice.as_ref().is_some_and(Voice::is_busy)
             && let Some(request) = inbox_view.take_send(inbox_client::send_key, online)
             && let Err(result) = sync.start_send(request)
         {
@@ -462,14 +513,15 @@ fn main() {
         }
         let sending = inbox_sync
             .as_ref()
-            .is_some_and(inbox_client::Sync::is_sending);
+            .is_some_and(inbox_client::Sync::is_sending)
+            || voice.as_ref().is_some_and(|voice| voice.is_uploading(now));
         let active = touched
             || sending
             || sleep::power_button_pressed()
             || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake());
         let expired = idle.expired(active, now);
         let lid_closed = can_sleep && lid.update(sleep::lid_contact(), now);
-        // 蓋を閉じたら録音中でも眠る。LINE の送信だけは終わるまで待つ。
+        // 蓋を閉じたら録音中でも眠る。LINE と音声の送信だけは終わるまで待つ。
         if can_sleep && (expired || lid_closed && !sending) {
             println!("Entering deep sleep: lid closed={lid_closed}");
             // 録音を終えてマイクを閉じ、NVS への書き込みが終わるのを待つ。

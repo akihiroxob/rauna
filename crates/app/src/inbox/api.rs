@@ -73,8 +73,12 @@ impl SendRequest {
 }
 
 /// Converts bytes from the platform RNG into the UUID format expected by LINE.
-pub fn send_key(mut bytes: [u8; 16]) -> String {
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+pub fn send_key(bytes: [u8; 16]) -> String {
+    uuid(bytes, 4)
+}
+
+pub(crate) fn uuid(mut bytes: [u8; 16], version: u8) -> String {
+    bytes[6] = (bytes[6] & 0x0f) | version << 4;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     use std::fmt::Write;
     let mut key = String::with_capacity(36);

@@ -175,6 +175,21 @@ fn the_device_stays_awake_only_while_recording_or_waiting() {
 }
 
 #[test]
+fn a_reply_to_words_sent_before_sleeping_opens_without_recording() {
+    let now = Instant::now();
+    let mut view = View::resume(Update::Heard("今日なにしてたの？".into()), now);
+    assert!(view.is_waiting() && view.shows_room());
+    assert!(commands(&mut view).is_empty());
+    view.update(Update::Reply("本を読んだよ。".into()), now);
+    assert!(!view.is_waiting() && view.shows_room());
+
+    let mut view = View::resume(Update::Reply("本を読んだよ。".into()), now);
+    assert!(matches!(view.phase, Phase::Reply { .. }));
+    view.release(at(NEXT.x, NEXT.y), true, now);
+    assert_eq!(commands(&mut view), [Command::Leave(Screen::Main)]);
+}
+
+#[test]
 fn milna_thinks_then_talks_until_each_page_is_read() {
     let now = Instant::now();
     let mut view = sent(now);
