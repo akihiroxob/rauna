@@ -10,6 +10,8 @@ import migrateLearning from "./runtime-migrations/0002-learning.js";
 import migrateMemory from "./runtime-migrations/0003-memory.js";
 import migrateConversation from "./runtime-migrations/0004-conversation.js";
 import migrateModelMetrics from "./runtime-migrations/0005-model-metrics.js";
+import migrateLatestPerceptions from "./runtime-migrations/0006-latest-perceptions.js";
+import { saveLatestPerception } from "./runtime-perception-storage.js";
 import type { ModelCall } from "../application/structured-model.js";
 import { eraseSourceRecords, expireHistory, loadMemory, saveMemory, searchMemory } from "./runtime-memory-storage.js";
 import { rememberKnowledge, normalizeTags, type MemoryQuery, type RuntimeMemory } from "../domain/runtime-memory.js";
@@ -49,7 +51,7 @@ export class SqliteRuntime {
       if (!versions.length) {
         migrate(sql);
         sql.exec("INSERT INTO schema_version VALUES (1)");
-      } else if (versions.length !== 1 || ![1, 2, 3, 4, 5].includes(number(versions[0], "version"))) {
+      } else if (versions.length !== 1 || ![1, 2, 3, 4, 5, 6].includes(number(versions[0], "version"))) {
         throw new Error("Unsupported runtime schema");
       }
       if (!versions.length || number(versions[0], "version") === 1) {
@@ -67,6 +69,10 @@ export class SqliteRuntime {
       if (!versions.length || number(versions[0], "version") <= 4) {
         migrateModelMetrics(sql);
         sql.exec("UPDATE schema_version SET version=5");
+      }
+      if (!versions.length || number(versions[0], "version") <= 5) {
+        migrateLatestPerceptions(sql);
+        sql.exec("UPDATE schema_version SET version=6");
       }
     });
   }
@@ -230,6 +236,9 @@ export class SqliteRuntime {
           throw new Error("Experience receipt mismatch");
         }
         cause = detail.experience.causeActivityIds[0];
+      }
+      if (activity.type === "perception" && detail && "agentId" in detail && "fact" in detail) {
+        saveLatestPerception(sql, agentId, sequence, detail);
       }
       sql.exec(`INSERT INTO agent_activities
         (id,agent_id,occurred_at,sequence,type,kind,location_id,target_id,subject_label,payload_json,schema_version,cause_activity_id,details_json,commit_id,experience_fingerprint)

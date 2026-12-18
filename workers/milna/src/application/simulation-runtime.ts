@@ -90,16 +90,25 @@ function replenish(state: RuntimeState, at: WorldTime, config: RuntimeConfig): R
   for (const resource of config.resources) {
     const id = `${resource.id}_day_${dayStart(at) / daySeconds}`;
     if (Object.hasOwn(local.entities, id)) continue;
+    // A stock-target fixture refills only missing portions. Existing edible
+    // resources still belong to the world, including portions being held.
+    const existing = resource.stockTarget === undefined ? 0 :
+      Object.entries(local.components.nutrition)
+        .filter(([entityId]) => entityId === resource.id || entityId.startsWith(resource.id + "_day_"))
+        .reduce((sum, [, nutrition]) => sum + nutrition.servings, 0);
+    const quantity = resource.stockTarget === undefined ? resource.nutrition.servings : Math.max(0, resource.stockTarget - existing);
+    if (quantity === 0) continue;
+    const ratio = quantity / resource.nutrition.servings;
     local = withRelations({
       ...local, entities: { ...local.entities, [id]: { ...resource.entity, id, exists: true } },
       components: {
         ...local.components,
-        physical: { ...local.components.physical, [id]: { ...resource.physical } },
-        nutrition: { ...local.components.nutrition, [id]: { ...resource.nutrition } },
+        physical: { ...local.components.physical, [id]: { ...resource.physical, massG: resource.physical.massG * ratio, volumeCm3: resource.physical.volumeCm3 * ratio } },
+        nutrition: { ...local.components.nutrition, [id]: { ...resource.nutrition, servings: quantity } },
         appearance: resource.appearance ? { ...local.components.appearance, [id]: { ...resource.appearance } } : local.components.appearance,
       },
     }, [...local.relations, { group: "spatial", subject: id, predicate: "on", object: resource.destination }]);
-    supplies.push({ entityId: id, at, servings: resource.nutrition.servings });
+    supplies.push({ entityId: id, at, servings: quantity });
   }
   return { ...state, execution: { ...state.execution, local }, supplies };
 }
@@ -269,8 +278,7 @@ function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: bool
   return finishSkillTrace(learnBoundary(settleOperation(state, event, at), firstActivity, expected, config.sensoryRewards), false);
 }
 
-export function initializeRuntime(dayOffset = 0): { config: RuntimeConfig; state: RuntimeState } {
-  const seed = runtimeSeed();
+export function initializeRuntime(dayOffset = 0, seed = runtimeSeed()): { config: RuntimeConfig; state: RuntimeState } {
   if (!Number.isSafeInteger(dayOffset) || dayOffset < 0 || dayOffset % daySeconds !== 0) throw new Error("Invalid seed day");
   const { config, emotions, satisfaction } = seed;
   const initialRegion = seed.world.region;

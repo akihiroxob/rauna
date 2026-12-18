@@ -36,7 +36,7 @@ export default function migrate(sql: SqlStorage) {
     if (record.accepted) remember(text(row, "agent_id"), record.fact);
   }
   for (const row of sql.exec<Row>("SELECT world_id FROM agents").toArray()) {
-    const { belief } = loadAgent(sql, text(row, "world_id"));
+    const { belief } = loadAgent(sql, text(row, "world_id"), false);
     for (const { agentId, ...fact } of belief.facts) remember(agentId, fact);
   }
 }

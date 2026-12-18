@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { runtimeSeed } from "../.build/test/application/runtime-config.mjs";
 import { advanceRuntime, initializeRuntime, resumeConversationBoundary, runtimeBudget } from "../.build/test/application/simulation-runtime.mjs";
 import { scriptedRuntimeConversation, validatedReply } from "../.build/test/application/runtime-conversation.mjs";
 import { modelRuntimeConversation } from "../.build/test/application/runtime-model.mjs";
 import { workersAiStructured } from "../.build/test/infrastructure/structured-model.mjs";
 import { driveRuntime } from "../.build/test/infrastructure/runtime-driver.mjs";
-import { SqliteRuntime } from "../.build/test/infrastructure/sqlite-runtime.mjs";
+import { repository, repositoryStorage } from "../scripts/local-runtime-store.mjs";
 import { withRelations } from "../.build/test/domain/local-world.mjs";
 import { startOperation } from "../.build/test/domain/operation-execution.mjs";
 import { openMemory, startSkillTrace } from "../.build/test/application/runtime-memory.mjs";
@@ -24,45 +25,6 @@ const start = 25200;
 const day = 86400;
 const now = 123456789;
 const closeTo = (a, b) => assert.ok(Math.abs(a - b) <= 1e-9, `${a} ≠ ${b}`);
-
-function repositoryStorage(db) {
-  return {
-    sql: {
-      exec(query, ...args) {
-        if (!args.length && /^\s*(CREATE TABLE|ALTER TABLE)/i.test(query)) {
-          db.exec(query);
-          return { toArray: () => [] };
-        }
-        const statement = db.prepare(query);
-        if (statement.columns().length) return {
-          toArray: () => statement.all(...args).map(row => ({ ...row })),
-          one: () => {
-            const all = statement.all(...args);
-            assert.equal(all.length, 1);
-            return { ...all[0] };
-          },
-        };
-        statement.run(...args);
-        return { toArray: () => [] };
-      },
-    },
-    transactionSync(callback) {
-      db.exec("BEGIN");
-      try {
-        const result = callback();
-        db.exec("COMMIT");
-        return result;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-}
-
-function repository(db) {
-  return new SqliteRuntime(repositoryStorage(db));
-}
 
 function fresh(t) {
   const db = new DatabaseSync(":memory:");
@@ -160,7 +122,7 @@ test("T28: an artificial checkpoint changes only continuous state, not events or
 test("T01/T29: schema and seed are idempotent, duplicate and backwards targets do not commit", t => {
   const { store, db } = fresh(t);
   const initial = store.open(worldId, now);
-  assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'").get().count, 43);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'").get().count, 44);
   assert.equal(store.open(worldId, now).checkpoint.commitId, initial.checkpoint.commitId);
   assert.equal(db.prepare("SELECT count(*) AS count FROM runtime_configuration").get().count, 1);
   assert.equal(db.prepare("SELECT hydration_gain FROM component_nutrition_states WHERE entity_id='water_001'").get().hydration_gain, 0.25);
@@ -685,6 +647,35 @@ test("T31: failure after the activity writes rolls back the complete SQLite chec
   assert.ok(Object.keys(retried.state.learning.stats).length > 0);
   const other = fresh(t);
   equalSemantic(semantic(db, retried), semantic(other.db, reach(other.store, start + 250)));
+});
+
+test("v6 latest perception migration and erasure preserve the history-derived sample", t => {
+  const { store, db } = fresh(t);
+  const before = reach(store, start + 240);
+  db.exec("DROP TABLE agent_latest_perceptions; UPDATE schema_version SET version=5");
+  const updated = repository(db);
+  assert.deepEqual(updated.open(worldId, now).state.belief.activities, before.state.belief.activities);
+  assert.equal(db.prepare("SELECT version FROM schema_version").get().version, 6);
+  const latest = db.prepare("SELECT a.id FROM agent_activities a JOIN agent_latest_perceptions p ON a.agent_id=p.agent_id AND a.occurred_at=p.occurred_at AND a.sequence=p.sequence WHERE a.type='perception' LIMIT 1").get();
+  assert.ok(latest);
+  updated.eraseSources("milna", [latest.id]);
+  const after = updated.open(worldId, now).state.belief.activities;
+  db.exec("DROP TABLE agent_latest_perceptions; UPDATE schema_version SET version=5");
+  assert.deepEqual(repository(db).open(worldId, now).state.belief.activities, after);
+});
+
+test("stock-target fixtures refill only missing food and water portions", t => {
+  const { store, db } = fresh(t);
+  const { state, config } = initializeRuntime(0, runtimeSeed({ apple_001: 8, water_001: 4 }));
+  store.commit(worldId, null, config, state, start, "seed", now, 1, 0);
+  const next = reach(store, start + day);
+  for (const resource of config.resources) {
+    const remaining = Object.entries(next.state.execution.local.components.nutrition)
+      .filter(([id]) => id === resource.id || id.startsWith(resource.id + "_day_"))
+      .reduce((total, [, item]) => total + item.servings, 0);
+    assert.equal(remaining, resource.stockTarget);
+  }
+  assert.ok(db.prepare("SELECT SUM(servings) AS n FROM runtime_supplies WHERE occurred_at=?").get(start + day).n <= 12);
 });
 
 test("T32: seven days are processed in bounded, durable recovery batches", { timeout: 120000 }, t => {

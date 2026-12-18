@@ -1,3 +1,4 @@
+import { rebuildLatestPerceptions } from "./runtime-perception-storage.js";
 import { openMemory, type Highlight, type SkillTrace } from "../application/runtime-memory.js";
 import { isRemembered, memorySubjects, normalizeTags, rankMemories, rememberKnowledge, strengthenMemory, type KnowledgeMemory, type MemoryContent, type MemoryQuery, type RuntimeMemory } from "../domain/runtime-memory.js";
 import { daySeconds, worldTime, type WorldTime } from "../domain/time.js";
@@ -118,6 +119,7 @@ export function expireHistory(sql: SqlStorage, agentId: string, boundary: WorldT
   sql.exec("DELETE FROM memories WHERE agent_id=? AND expires_at<=?", agentId, boundary);
   sql.exec("DELETE FROM agent_state_history WHERE agent_id=? AND occurred_at<=?", agentId, boundary - 90 * daySeconds);
   sql.exec("DELETE FROM agent_activities WHERE agent_id=? AND type<>'summary' AND occurred_at<=?", agentId, boundary - 90 * daySeconds);
+  sql.exec("DELETE FROM agent_latest_perceptions WHERE agent_id=? AND occurred_at<=?", agentId, boundary - 90 * daySeconds);
   sql.exec("DELETE FROM agent_activities WHERE agent_id=? AND type='summary' AND occurred_at<=?", agentId, boundary - 365 * daySeconds);
   sql.exec("DELETE FROM messages WHERE agent_id=? AND occurred_at<=?", agentId, boundary - 30 * daySeconds);
 }
@@ -172,5 +174,6 @@ export function eraseSourceRecords(sql: SqlStorage, agentId: string, sourceIds: 
     sql.exec("DELETE FROM agent_activities WHERE agent_id=? AND id=?", agentId, id);
     sql.exec("DELETE FROM messages WHERE agent_id=? AND id=?", agentId, id);
   }
+  rebuildLatestPerceptions(sql, agentId);
   return erased;
 }

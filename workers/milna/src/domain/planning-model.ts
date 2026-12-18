@@ -81,7 +81,22 @@ function setFact(state: PredictedState, id: string, predicate: string, value: Fa
   } };
 }
 
-function locationPath(state: PredictedState, id: string): { room: string; confidence: number; parents: string[]; inside: string[] } | undefined {
+type LocationPath = { room: string; confidence: number; parents: string[]; inside: string[] };
+// Predicted fact maps are immutable. Many metrics and candidate operations
+// inspect the same positions while only the predicted body or time changes.
+const locationPaths = new WeakMap<PredictedState["facts"], Map<string, LocationPath | undefined>>();
+
+function locationPath(state: PredictedState, id: string): LocationPath | undefined {
+  let cached = locationPaths.get(state.facts);
+  if (!cached) {
+    cached = new Map();
+    locationPaths.set(state.facts, cached);
+  }
+  if (!cached.has(id)) cached.set(id, traceLocation(state, id));
+  return cached.get(id);
+}
+
+function traceLocation(state: PredictedState, id: string): LocationPath | undefined {
   const seen = new Set<string>();
   const parents: string[] = [];
   const inside: string[] = [];
@@ -191,12 +206,10 @@ export function metrics(input: CognitionInput, state: PredictedState): { values:
   const wetness = room && numeric(input, state, room, "environment.wetness");
   const hazard = room && numeric(input, state, room, "environment.hazard");
   const featureKeys = new Set<string>();
-  for (const id of Object.keys(state.facts)) {
-    if (visible(input, state, id) === undefined) continue;
-    for (const key of ["color", "shape", "pattern"]) {
-      const fact = state.facts[id][`appearance.${key}`];
-      if (typeof fact?.value === "string") featureKeys.add(`${key}:${fact.value}`);
-    }
+  for (const [id, fields] of Object.entries(state.facts)) {
+    const features = ["color", "shape", "pattern"].filter(key => typeof fields[`appearance.${key}`]?.value === "string");
+    if (!features.length || visible(input, state, id) === undefined) continue;
+    for (const key of features) featureKeys.add(`${key}:${fields[`appearance.${key}`].value}`);
   }
   const average = featureKeys.size
     ? [...featureKeys].reduce((sum, feature) => sum + (input.subjective.preferences[feature] ?? 0), 0) / featureKeys.size
@@ -273,7 +286,10 @@ export function predict(input: CognitionInput, state: PredictedState, op: Operat
         `space:${edge.to}`, edge.confidence);
       // Arrival already triggers perception. Expect a single opportunity to
       // explore a previously unchecked room, not one reward per stale object.
-      const novel = !state.facts[edge.to]?.["environment.temperature"]?.fresh && !state.explored.includes(edge.to);
+      // Last-known temperature means the room was already explored. Its
+      // current temperature is uncertain, but moving back and forth cannot
+      // repeatedly predict the reward for discovering that same room.
+      const novel = state.facts[edge.to]?.["environment.temperature"] === undefined && !state.explored.includes(edge.to);
       const viewed = Object.keys(next.facts).filter(id => visible(input, next, id) !== undefined);
       return {
         ...next,
@@ -345,7 +361,7 @@ export function predict(input: CognitionInput, state: PredictedState, op: Operat
       const newInformation = op.kind === "read"
         ? state.facts[op.targetId]?.["information.read"]?.value !== true
         : op.targetId === room
-          ? !state.facts[op.targetId]?.["environment.temperature"]?.fresh
+          ? state.facts[op.targetId]?.["environment.temperature"] === undefined
           : !state.facts[op.targetId]?.existence?.fresh || !state.facts[op.targetId]?.location?.fresh;
       // Seeing a book and reading its contents are different opportunities.
       const opportunity = op.kind === "read" ? `read:${op.targetId}` : op.targetId;

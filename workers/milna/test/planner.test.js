@@ -209,3 +209,22 @@ test("cognition decay composes across time splits using the specified half lives
   closeTo(whole.satisfaction.social, 0.47);
   closeTo(whole.satisfaction.exploration, split.satisfaction.exploration);
 });
+
+
+test("revisiting a known room does not repeatedly predict discovery", () => {
+  const subjective = seeded();
+  subjective.facts.push({ ...fact("kitchen", "environment.temperature", 18), freshness: "last_known" });
+  const input = inputFor(subjective);
+  const state = initialPrediction(input);
+  const arrival = predict(input, state, { kind: "move", actorId, destinationId: "kitchen" });
+  assert.ok(arrival.satisfaction.exploration < state.satisfaction.exploration);
+});
+
+test("scheduled sleep plans a bounded rest interval even at zero fatigue", () => {
+  const subjective = seeded();
+  subjective.ownBody = { energy: 0.8, fatigue: 0, hydration: 0.8, health: 1 };
+  const sleep = { ...schedule("bedroom"), id: "sleep", purpose: "sleep", status: "active", endsAt: at + 120 };
+  const decision = plan(inputFor(subjective, [sleep]));
+  assert.equal(decision.selected.goal.commitmentId, "sleep");
+  assert.deepEqual(decision.selected.plan, [{ kind: "rest", actorId, durationSec: 120 }]);
+});

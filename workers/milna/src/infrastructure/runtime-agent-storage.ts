@@ -163,7 +163,7 @@ function loadLearning(sql: SqlStorage, agentId: string): LearningState {
   };
 }
 
-export function loadAgent(sql: SqlStorage, worldId: string) {
+export function loadAgent(sql: SqlStorage, worldId: string, latestSamples = true) {
   const agent = sql.exec<Row>("SELECT * FROM agents WHERE world_id=?", worldId).one();
   const agentId = text(agent, "agent_id");
   const facts: BeliefFact[] = sql.exec<Row>("SELECT * FROM agent_belief_states WHERE agent_id=? ORDER BY subject_id,predicate", agentId).toArray().map(row => {
@@ -179,7 +179,9 @@ export function loadAgent(sql: SqlStorage, worldId: string) {
   });
   // Only the most recently recorded sample of each fact is needed for the next
   // sampling threshold. Full activities remain append-only in SQLite.
-  const activities = sql.exec<Row>(`WITH latest AS (
+  const activities = sql.exec<Row>(latestSamples
+    ? "SELECT details_json FROM agent_latest_perceptions WHERE agent_id=? ORDER BY occurred_at,sequence"
+    : `WITH latest AS (
     SELECT details_json, occurred_at, sequence, ROW_NUMBER() OVER (
       PARTITION BY json_extract(payload_json,'$.fact.subjectId'), json_extract(payload_json,'$.fact.predicate'),
         json_extract(details_json,'$.accepted')

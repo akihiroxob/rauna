@@ -23,6 +23,7 @@ export interface ResourceTemplate {
   physical: LocalWorld["components"]["physical"][string];
   nutrition: LocalWorld["components"]["nutrition"][string];
   appearance?: LocalWorld["components"]["appearance"][string];
+  stockTarget?: number;
 }
 
 export interface RuntimeConfig {
@@ -38,9 +39,25 @@ export interface RuntimeConfig {
   sensoryRewards: SensoryRewards;
 }
 
-export function runtimeSeed() {
+export function runtimeSeed(servings?: Readonly<Record<string, number>>) {
   const initial = openBreakfastWorld(climateSource, "water");
-  const local = initial.local;
+  // Optional quantities belong to a test scenario; the breakfast acceptance
+  // fixture keeps its original single apple and three portions of water.
+  const local = servings ? {
+    ...initial.local,
+    components: {
+      ...initial.local.components,
+      nutrition: Object.fromEntries(Object.entries(initial.local.components.nutrition).map(([id, nutrition]) => [
+        id, { ...nutrition, servings: servings[id] ?? nutrition.servings },
+      ])),
+      physical: Object.fromEntries(Object.entries(initial.local.components.physical).map(([id, physical]) => {
+        const original = initial.local.components.nutrition[id]?.servings;
+        const ratio = original && servings[id] !== undefined ? servings[id] / original : 1;
+        if (!Number.isSafeInteger(servings[id] ?? 1) || ratio <= 0) throw new Error("Invalid scenario supply");
+        return [id, { ...physical, massG: physical.massG * ratio, volumeCm3: physical.volumeCm3 * ratio }];
+      })),
+    },
+  } : initial.local;
   const routes = [
     { from: "kitchen", to: "school", distanceM: 120, traversable: true },
     { from: "school", to: "kitchen", distanceM: 120, traversable: true },
@@ -58,6 +75,7 @@ export function runtimeSeed() {
     resources: [breakfastSeed.world.apple.id, breakfastSeed.scenarios.longRun.dailyWater.id].map(id => ({
       id, destination: breakfastSeed.world.desk.id, entity: local.entities[id],
       physical: local.components.physical[id], nutrition: local.components.nutrition[id],
+      ...(servings?.[id] !== undefined ? { stockTarget: servings[id] } : {}),
       ...(local.components.appearance[id] ? { appearance: local.components.appearance[id] } : {}),
     })),
     knowledgeSources: local.knowledgeSources, sensoryRewards,

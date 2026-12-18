@@ -48,6 +48,7 @@ export interface Goal {
   deadline?: WorldTime;
   required?: "safety" | "schedule";
   commitmentId?: string;
+  minimumRestSeconds?: number;
 }
 
 export interface SelfAbilities {

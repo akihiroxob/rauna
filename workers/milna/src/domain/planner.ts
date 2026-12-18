@@ -6,7 +6,7 @@ import {
   type CognitionInput, type PredictedState,
 } from "./planning-model.js";
 import { worldTime, type WorldTime } from "./time.js";
-import { clamp, energyCritical, fatigueCritical } from "./world-laws.js";
+import { advanceBody, clamp, energyCritical, fatigueCritical } from "./world-laws.js";
 
 export const searchLimits = { width: 8, depth: 5, evaluations: 1000, seconds: 1800 } as const;
 
@@ -110,9 +110,14 @@ export function generateGoals(input: CognitionInput, state: PredictedState, star
         deadline,
       });
     } else if (active(commitment, input.subjective.at) && commitment.purpose === "sleep") {
+      // Use elapsed rest as part of the scheduled goal even after fatigue
+      // reaches zero. Each plan covers at most the normal prediction horizon.
+      const minimumRestSeconds = Math.min(searchLimits.seconds, commitment.endsAt - input.subjective.at);
+      const rested = advanceBody(state.body, minimumRestSeconds / 3600, "rest");
       goals.push({
         ...metricGoal("rest", start, weights), priority: commitment.importance,
-        required: "schedule", commitmentId: commitment.id, deadline: commitment.endsAt,
+        condition: { kind: "metric", key: "rest", atLeast: 1 - rested.fatigue },
+        minimumRestSeconds, required: "schedule", commitmentId: commitment.id, deadline: commitment.endsAt,
       });
     }
   }
@@ -148,11 +153,13 @@ function progress(input: CognitionInput, goal: Goal, start: Node, node: Node): n
 function satisfied(goal: Goal, node: Node): boolean {
   const condition = goal.condition;
   if (condition.kind === "fact") return node.state.facts[condition.subjectId]?.[condition.predicate]?.value === condition.value;
+  if (goal.minimumRestSeconds !== undefined && node.plan.reduce((seconds, op) => seconds + (op.kind === "rest" ? op.durationSec : 0), 0) < goal.minimumRestSeconds) return false;
   if (goal.required === "schedule" && goal.dimension === "rest" && !node.plan.some(op => op.kind === "rest")) return false;
   return node.values[condition.key] >= condition.atLeast - 1e-9;
 }
 
 function permits(input: CognitionInput, goal: Goal, state: PredictedState, op: Operation, body = state.body): boolean {
+  if (goal.minimumRestSeconds !== undefined) return op.kind === "rest";
   if (op.kind === "wait" || op.kind === "rest") return true;
   const foodOrSafety = goal.dimension === "nutrition" || goal.dimension === "safety";
   const room = roomOf(state, input.subjective.agentId);
@@ -170,16 +177,24 @@ function permits(input: CognitionInput, goal: Goal, state: PredictedState, op: O
   return true;
 }
 
+// Rest and wait reuse the same immutable fact map. Serialize its positions
+// once instead of sorting and serializing them at every beam-search node.
+const positionKeys = new WeakMap<PredictedState["facts"], string>();
+
 function stateKey(state: PredictedState): string {
   const round = (value: number) => Math.round(value * 1e6);
-  const positions = Object.keys(state.facts).sort(compareKey).map(id => {
-    const fields = state.facts[id];
-    const remaining = fields["nutrition.servings"]?.value;
-    return [id, fields.location?.value, fields.existence?.value,
-      typeof remaining === "number" ? round(remaining) : remaining];
-  });
-  return JSON.stringify([
-    positions, Object.values(state.body).map(round), Object.values(state.satisfaction).map(round),
+  let positions = positionKeys.get(state.facts);
+  if (positions === undefined) {
+    positions = JSON.stringify(Object.keys(state.facts).sort(compareKey).map(id => {
+      const fields = state.facts[id];
+      const remaining = fields["nutrition.servings"]?.value;
+      return [id, fields.location?.value, fields.existence?.value,
+        typeof remaining === "number" ? round(remaining) : remaining];
+    }));
+    positionKeys.set(state.facts, positions);
+  }
+  return positions + JSON.stringify([
+    Object.values(state.body).map(round), Object.values(state.satisfaction).map(round),
     state.seconds, [...state.explored].sort(compareKey),
   ]);
 }
@@ -256,6 +271,14 @@ function canImproveMetric(input: CognitionInput, goal: Goal, initial: PredictedS
   if (dimension === "social") return false;
   if ((dimension === "exploration" || dimension === "comfort") &&
       (energyCritical(initial.body.energy) || fatigueCritical(initial.body.fatigue))) return false;
+  if (dimension === "exploration") {
+    const room = roomOf(initial, input.subjective.agentId);
+    if (room && initial.facts[room]?.["environment.temperature"] === undefined ||
+        input.subjective.knownConnections.some(edge => initial.facts[edge.to]?.["environment.temperature"] === undefined)) return true;
+    return Object.entries(initial.facts).some(([id, fields]) => roomOf(initial, id) !== undefined &&
+      (evidence(input, initial, id, "information.present")?.value === true && fields["information.read"]?.value !== true ||
+       !fields.existence?.fresh || !fields.location?.fresh));
+  }
   if (dimension === "nutrition" || dimension === "safety") {
     const room = roomOf(initial, input.subjective.agentId);
     if (dimension === "safety" && room &&
@@ -269,7 +292,11 @@ function canImproveMetric(input: CognitionInput, goal: Goal, initial: PredictedS
 }
 
 export function plan(input: CognitionInput): Decision {
-  const initial = initialPrediction(input);
+  const predicted = initialPrediction(input);
+  // Already-confirmed absent objects remain in Belief and Memory, but no
+  // generated operation can use them. Keep them out of the search branches.
+  const initial = predicted && { ...predicted,
+    facts: Object.fromEntries(Object.entries(predicted.facts).filter(([, fields]) => fields.existence?.value !== false)) };
   const wait = { plan: [{ kind: "wait", actorId: input.subjective.agentId, durationSec: 60 } as const],
     status: "wait" as const, goal: null, expectedOutcome: null };
   if (!initial) return { metrics: null, needs: null, weights: null, goals: [], candidates: [], selected: wait,
@@ -326,7 +353,10 @@ export function plan(input: CognitionInput): Decision {
     for (let depth = 1; depth <= searchLimits.depth && beam.length && evaluations < searchLimits.evaluations; depth++) {
       const children = new Map<string, Node>();
       for (const node of beam) {
-        const operations = candidateOperations(input, node.state).sort((a, b) => compareKey(operationKey(a), operationKey(b)));
+        const operations = goal.minimumRestSeconds === undefined
+          ? candidateOperations(input, node.state)
+          : [{ kind: "rest", actorId: input.subjective.agentId, durationSec: goal.minimumRestSeconds } as const];
+        operations.sort((a, b) => compareKey(operationKey(a), operationKey(b)));
         for (const op of operations) {
           if (evaluations >= searchLimits.evaluations) break;
           const next = extend(node, op);
