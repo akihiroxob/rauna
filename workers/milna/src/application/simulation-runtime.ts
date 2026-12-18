@@ -6,20 +6,24 @@ import { createIntention, markStepStarted, settleStep, stepId, type Intention } 
 import { spaceOf, withRelations, type LocalWorld } from "../domain/local-world.js";
 import { advanceExecution, beginExecution, interruptOperation, startOperation, type ExecutionState, type OperationEvent } from "../domain/operation-execution.js";
 import { perceive } from "../domain/perception.js";
-import { generateGoals, plan } from "../domain/planner.js";
+import { generateGoals, plan, predictStepOutcome } from "../domain/planner.js";
+import { openLearning, type ExperienceEvaluation, type LearningState } from "../domain/experience-learning.js";
 import { initialPrediction, metrics, predict, type CognitionInput } from "../domain/planning-model.js";
 import { valuationWeights } from "../domain/cognition-state.js";
 import { subjectiveState } from "../domain/subjective-state.js";
 import { daySeconds, raunaDate, worldTime, type WorldTime } from "../domain/time.js";
 import { energyCritical, fatigueCritical } from "../domain/world-laws.js";
 import { climateSource, runtimeSeed, type RuntimeConfig } from "./runtime-config.js";
+import { learnBoundary } from "./runtime-learning.js";
 
 export interface RuntimeActivity {
+  id?: string;
   at: WorldTime;
-  type: "action" | "perception" | "decision";
+  type: "action" | "perception" | "decision" | "experience";
   kind: string;
   payload: Record<string, unknown>;
-  details?: OperationEvent | PerceptionRecord;
+  details?: OperationEvent | PerceptionRecord | ExperienceEvaluation;
+  fingerprint?: string;
 }
 
 export interface RuntimeSupply {
@@ -35,6 +39,7 @@ export interface RuntimeState {
   preferences: Readonly<Record<string, number>>;
   emotions: Emotion;
   satisfaction: Satisfaction;
+  learning: LearningState;
   commitments: readonly SettledCommitment[];
   evidence: readonly CommitmentEvidence[];
   retryAt: WorldTime | null;
@@ -206,9 +211,11 @@ function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: bool
   if (state.execution.running && state.intention) {
     const running = state.execution.running;
     const intention = state.intention;
+    const firstActivity = state.activities.length;
     const execution = interruptOperation(state.execution);
     state = appendAction({ ...state, execution }, execution.operationHistory.at(-1)!, intention, running.startedAt);
-    state = { ...state, intention: { ...intention, status: "suspended", stepStartedAt: null, stepEndsAt: null }, retryAt: null,
+    state = learnBoundary(state, firstActivity, intention.stepExpectedOutcome ?? null, config.sensoryRewards);
+    state = { ...state, intention: { ...intention, status: "suspended", stepStartedAt: null, stepEndsAt: null, stepExpectedOutcome: null }, retryAt: null,
       activities: [...state.activities, { at, type: "decision", kind: "interrupt", payload: {
         type: "decision", kind: "interrupt", intentionId: intention.id, goal: intention.goal, operations: intention.plan,
         score: 0, reason: safetyConflict ? "safety" : "schedule",
@@ -235,25 +242,29 @@ function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: bool
   }
   const intention = state.intention;
   if (!intention || intention.status !== "running") return state;
+  const firstActivity = state.activities.length;
+  const expected = predictStepOutcome(input, intention.plan[intention.currentStep]);
   const execution = startOperation(state.execution, stepId(intention), intention.plan[intention.currentStep]);
   const event = execution.operationHistory.at(-1);
   if (execution === state.execution || !event) throw new Error("Intention start did not produce an event");
   state = { ...state, execution };
   if (execution.running) {
-    return { ...appendAction(state, event, intention, at), intention: markStepStarted(intention, execution.running), retryAt: null };
+    return { ...appendAction(state, event, intention, at), intention: markStepStarted(intention, execution.running, expected), retryAt: null };
   }
-  return settleOperation(state, event, at);
+  return learnBoundary(settleOperation(state, event, at), firstActivity, expected, config.sensoryRewards);
 }
 
 export function initializeRuntime(): { config: RuntimeConfig; state: RuntimeState } {
   const { config, world, belief, emotions, satisfaction } = runtimeSeed();
   let state: RuntimeState = {
     execution: beginExecution(world), belief, intention: null, emotions, satisfaction,
+    learning: openLearning(belief.facts),
     preferences: config.prior.preferences, commitments: [], evidence: [], retryAt: null, replanPending: false, scheduleGoals: [], activities: [],
     supplies: config.resources.map(resource => ({ entityId: resource.id, at: world.at, servings: resource.nutrition.servings })),
   };
   state = scheduleAt(commitmentsForDay(state, config));
   state = observeAttendance(sample(state));
+  state = learnBoundary(state, 0, null, config.sensoryRewards);
   return { config, state: decideAndStart(state, config, false, false) };
 }
 
@@ -282,6 +293,8 @@ export function advanceRuntime(
     const end = worldTime(Math.min(genuine, target));
     const previousBody = subjectiveState(state.belief, config.prior, previousAt).ownBody;
     const previousRunning = state.execution.running;
+    const expected = state.intention?.stepExpectedOutcome ?? null;
+    const firstActivity = state.activities.length;
     const evidence = extendRest(state, end);
     const execution = advanceExecution(state.execution, end, config.climate, climateSource);
     state = { ...state, execution, evidence, ...decayCognition(state.emotions, state.satisfaction, end - previousAt) };
@@ -303,6 +316,7 @@ export function advanceRuntime(
     state = scheduleAt(state);
     const changed = state.commitments.some((item, index) => beforeSchedule[index]?.status !== item.status);
     state = observeAttendance(sample(state, completion));
+    state = learnBoundary(state, firstActivity, expected, config.sensoryRewards);
     const body = subjectiveState(state.belief, config.prior, end).ownBody;
     const urgent = energyCritical(body.energy ?? 1) && !energyCritical(previousBody.energy ?? 1) ||
       fatigueCritical(body.fatigue ?? 0) && !fatigueCritical(previousBody.fatigue ?? 0);

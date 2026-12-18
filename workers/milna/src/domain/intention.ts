@@ -14,6 +14,7 @@ export interface Intention {
   stepEndsAt: WorldTime | null;
   status: "running" | "suspended" | "completed" | "failed";
   expectedOutcome: ExpectedOutcome | null;
+  stepExpectedOutcome?: ExpectedOutcome | null;
   selection: "complete" | "partial" | "wait";
 }
 
@@ -21,7 +22,7 @@ export function createIntention(id: string, at: WorldTime, decision: Decision): 
   return {
     id, goal: decision.selected.goal, plan: decision.selected.plan.map(op => ({ ...op })),
     currentStep: 0, startedAt: at, stepStartedAt: null, stepEndsAt: null, status: "running",
-    expectedOutcome: decision.selected.expectedOutcome, selection: decision.selected.status,
+    expectedOutcome: decision.selected.expectedOutcome, stepExpectedOutcome: null, selection: decision.selected.status,
   };
 }
 
@@ -29,18 +30,18 @@ export function stepId(intention: Intention): string {
   return `${intention.id}:${intention.currentStep}`;
 }
 
-export function markStepStarted(intention: Intention, running: RunningOperation): Intention {
+export function markStepStarted(intention: Intention, running: RunningOperation, expected: ExpectedOutcome | null = null): Intention {
   if (intention.status !== "running" || running.id !== stepId(intention) || intention.stepStartedAt !== null) return intention;
-  return { ...intention, stepStartedAt: running.startedAt, stepEndsAt: running.endsAt };
+  return { ...intention, stepStartedAt: running.startedAt, stepEndsAt: running.endsAt, stepExpectedOutcome: expected };
 }
 
 export function settleStep(intention: Intention, event: OperationEvent): Intention {
   if (intention.status !== "running" || event.id !== stepId(intention) || event.status === "started") return intention;
   if (event.status === "failed") {
-    return { ...intention, status: "failed", stepStartedAt: null, stepEndsAt: null };
+    return { ...intention, status: "failed", stepStartedAt: null, stepEndsAt: null, stepExpectedOutcome: null };
   }
   const currentStep = intention.currentStep + 1;
-  return { ...intention, currentStep, stepStartedAt: null, stepEndsAt: null,
+  return { ...intention, currentStep, stepStartedAt: null, stepEndsAt: null, stepExpectedOutcome: null,
     status: currentStep === intention.plan.length ? "completed" : "running" };
 }
 

@@ -82,6 +82,9 @@ curl 'http://localhost:8796/demo/runtime'
 curl 'http://localhost:8796/demo/runtime/activities?limit=100&offset=0'
 ```
 
+状態の `subjective.preferences` で好み、`cognition.emotions` で感情、`cognition.satisfaction` で充足度を確認できる。
+`cognition.statistics` には特徴ごとの経験回数、平均報酬、最後の経験時刻が入る。Activity 一覧で `type` が `experience` の行を探すと、原因の Activity ID、知覚、予測、特徴ごとの報酬を確認できる。
+
 時刻を進めたあと Worker を停止して再起動すると、最後のコミットから続けられる。生活世界と既存の会話デモは同じ Worker 内の別の Durable Object に保存する。
 
 定期処理を試すときは、次のコマンドで Worker を起動する。`RUNTIME_REAL_START_MS` は朝7時に対応する現実の UTC ミリ秒。この値から経過秒数を計算し、アクセス時と Cron の両方で世界の時刻を補完する。下の例ではコマンド実行時の1分前を朝7時とする。

@@ -204,6 +204,36 @@ function expectedOutcome(input: CognitionInput, initial: PredictedState, node: N
   return { confidence: node.state.confidence, metrics: node.values, expectedFacts };
 }
 
+// Record the expectation for the individual operation at its actual start.
+// Comparing a step with the outcome of a whole plan would create false surprise.
+export function predictStepOutcome(input: CognitionInput, operation: Operation): ExpectedOutcome | null {
+  const initial = initialPrediction(input);
+  const predicted = initial && predict(input, initial, operation);
+  if (!initial || !predicted) return null;
+  const forecast = metrics(input, predicted);
+  const state = { ...predicted, confidence: Math.min(predicted.confidence, forecast.confidence) };
+  const outcome = expectedOutcome(input, initial, {
+    state, plan: [operation], key: operationKey(operation), values: forecast.values, score: 0, progress: 0, rank: 0,
+  });
+  const observedAt = worldTime(input.subjective.at + state.seconds);
+  const expectedFacts = [...outcome.expectedFacts];
+  for (const [key, value] of Object.entries(state.body)) {
+    expectedFacts.push({
+      subjectId: input.subjective.agentId, predicate: `body.${key}`, value, observedAt,
+      source: "inference", confidence: state.confidence,
+    });
+  }
+  if (operation.kind === "consume") {
+    const taste = evidence(input, initial, operation.targetId, "nutrition.taste") ??
+      evidence(input, initial, operation.targetId, "nutrition.expectedTaste");
+    if (typeof taste?.value === "string") expectedFacts.push({
+      subjectId: operation.targetId, predicate: "nutrition.taste", value: taste.value, observedAt,
+      confidence: Math.min(state.confidence, taste.confidence), source: "inference",
+    });
+  }
+  return { ...outcome, expectedFacts };
+}
+
 function candidate(input: CognitionInput, goal: Goal, initial: PredictedState, node: Node, status: PlanCandidate["status"]): PlanCandidate {
   return { goal, plan: node.plan, durationSec: node.state.seconds, score: node.score, progress: node.progress,
     status, expectedOutcome: expectedOutcome(input, initial, node) };

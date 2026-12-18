@@ -17,7 +17,7 @@ export class MilnaRuntime extends DurableObject {
       subjective: subjectiveState(state.belief, { ...config.prior, preferences: state.preferences }, checkpoint.simulatedTo),
       region: state.execution.region, local: state.execution.local,
       running: state.execution.running, intention: state.intention, commitments: state.commitments,
-      cognition: { emotions: state.emotions, satisfaction: state.satisfaction },
+      cognition: { emotions: state.emotions, satisfaction: state.satisfaction, statistics: state.learning.stats },
     };
   }
 

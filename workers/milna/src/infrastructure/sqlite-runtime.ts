@@ -1,11 +1,12 @@
 import { initializeRuntime, type RuntimeState } from "../application/simulation-runtime.js";
-import { runtimeRulesVersion, type RuntimeConfig } from "../application/runtime-config.js";
+import { previousRuntimeRulesVersion, runtimeRulesVersion, type RuntimeConfig } from "../application/runtime-config.js";
 import type { RegionState } from "../domain/global-world.js";
 import { realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
-import { loadAgent, saveAgent } from "./runtime-agent-storage.js";
+import { ensureAgent, loadAgent, saveAgent, saveLearning } from "./runtime-agent-storage.js";
 import { loadLocal, saveLocal } from "./runtime-local-storage.js";
 import { bool, json, number, text, type Row } from "./runtime-sqlite-rows.js";
 import migrate from "./runtime-migrations/0001-runtime.js";
+import migrateLearning from "./runtime-migrations/0002-learning.js";
 
 type Storage = Pick<DurableObjectStorage, "sql" | "transactionSync">;
 export type RuntimeTrigger = "seed" | "batch" | "device_open" | "recovery";
@@ -35,8 +36,12 @@ export class SqliteRuntime {
       if (!versions.length) {
         migrate(sql);
         sql.exec("INSERT INTO schema_version VALUES (1)");
-      } else if (versions.length !== 1 || number(versions[0], "version") !== 1) {
+      } else if (versions.length !== 1 || ![1, 2].includes(number(versions[0], "version"))) {
         throw new Error("Unsupported runtime schema");
+      }
+      if (!versions.length || number(versions[0], "version") === 1) {
+        migrateLearning(sql);
+        sql.exec("UPDATE schema_version SET version=2");
       }
     });
   }
@@ -51,7 +56,7 @@ export class SqliteRuntime {
 
   private checkpoint(worldId: string, row: Row): RuntimeCheckpoint {
     const rulesVersion = text(row, "rules_version");
-    if (rulesVersion !== runtimeRulesVersion || row.phase !== "settled") throw new Error("Unsupported runtime checkpoint");
+    if (![previousRuntimeRulesVersion, runtimeRulesVersion].includes(rulesVersion) || row.phase !== "settled") throw new Error("Unsupported runtime checkpoint");
     const simulatedTo = worldTime(number(row, "simulated_to"));
     const requestedTarget = worldTime(number(row, "requested_target"));
     if (requestedTarget < simulatedTo) throw new Error("Runtime target precedes cursor");
@@ -134,8 +139,10 @@ export class SqliteRuntime {
       for (const supply of state.supplies) {
         sql.exec("INSERT INTO runtime_supplies VALUES (?,?,?,?)", supply.entityId, supply.at, supply.servings, commitId);
       }
-      saveAgent(sql, worldId, state);
+      ensureAgent(sql, worldId, state);
       this.appendActivities(state, commitId);
+      saveAgent(sql, state);
+      saveLearning(sql, state, commitId);
       sql.exec(`INSERT INTO runtime_state (world_id,commit_id,requested_target,retry_at,replan_pending,schedule_goals_json,evidence_json)
         VALUES (?,?,?,?,?,?,?) ON CONFLICT(world_id) DO UPDATE SET commit_id=excluded.commit_id,
         requested_target=excluded.requested_target,retry_at=excluded.retry_at,replan_pending=excluded.replan_pending,
@@ -164,20 +171,27 @@ export class SqliteRuntime {
         operations.clear();
       }
       sequence++;
-      const id = `${agentId}:${at}:${sequence}`;
+      const id = activity.id ?? `${agentId}:${at}:${sequence}`;
       const operationId = activity.payload.operationId;
       if (activity.type === "action" && typeof operationId === "string") operations.set(operationId, id);
-      const cause = typeof activity.payload.causeOperationId === "string" ? operations.get(activity.payload.causeOperationId) : undefined;
+      let cause = typeof activity.payload.causeOperationId === "string" ? operations.get(activity.payload.causeOperationId) : undefined;
       const detail = activity.details;
-      const locationId = detail && !("operation" in detail) ? detail.fact.locationId : activity.payload.locationId;
+      const locationId = detail && "agentId" in detail && "fact" in detail ? detail.fact.locationId : activity.payload.locationId;
+      if (activity.type === "experience") {
+        if (!detail || !("experience" in detail) || detail.experience.id !== id ||
+            !activity.fingerprint || state.learning.newReceipts[id] !== activity.fingerprint) {
+          throw new Error("Experience receipt mismatch");
+        }
+        cause = detail.experience.causeActivityIds[0];
+      }
       sql.exec(`INSERT INTO agent_activities
-        (id,agent_id,occurred_at,sequence,type,kind,location_id,target_id,subject_label,payload_json,schema_version,cause_activity_id,details_json,commit_id)
-        VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?)`,
+        (id,agent_id,occurred_at,sequence,type,kind,location_id,target_id,subject_label,payload_json,schema_version,cause_activity_id,details_json,commit_id,experience_fingerprint)
+        VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)`,
       id, agentId, at, sequence, activity.type, activity.kind,
       typeof locationId === "string" ? locationId : null,
       detail && "operation" in detail && "targetId" in detail.operation ? detail.operation.targetId : null,
       typeof activity.payload.subjectLabel === "string" ? activity.payload.subjectLabel : null,
-      JSON.stringify(activity.payload), cause ?? null, detail ? JSON.stringify(detail) : null, commitId);
+      JSON.stringify(activity.payload), cause ?? null, detail ? JSON.stringify(detail) : null, commitId, activity.fingerprint ?? null);
     }
   }
 

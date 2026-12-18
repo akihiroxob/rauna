@@ -3,6 +3,7 @@ import { validateObservation, type BeliefFact, type BeliefState, type FactValue,
 import type { Emotion, Satisfaction } from "../domain/cognition-state.js";
 import type { SettledCommitment } from "../domain/commitments.js";
 import { stepId, type Intention } from "../domain/intention.js";
+import type { LearningState } from "../domain/experience-learning.js";
 import type { RunningOperation } from "../domain/operation-execution.js";
 import type { Operation } from "../domain/operations.js";
 import type { ExpectedOutcome } from "../domain/planner.js";
@@ -70,6 +71,7 @@ function saveIntention(sql: SqlStorage, agentId: string, intention: Intention | 
     current_step: intention.currentStep, started_at: intention.startedAt, step_started_at: intention.stepStartedAt,
     step_ends_at: intention.stepEndsAt, status: intention.status, selection: intention.selection,
     expected_outcome_json: intention.expectedOutcome === null ? null : JSON.stringify(intention.expectedOutcome),
+    step_expected_outcome_json: intention.stepExpectedOutcome == null ? null : JSON.stringify(intention.stepExpectedOutcome),
   }]);
   syncRows(sql, "agent_plan_operations", ["intention_id", "step"], intention.plan.map((operation, step) => {
     const { kind, ...args } = operation;
@@ -91,6 +93,7 @@ function loadIntention(sql: SqlStorage): { intention: Intention | null; running:
     plan: ops.map(decodeOperation),
     status: text(row, "status") as Intention["status"], selection: text(row, "selection") as Intention["selection"],
     expectedOutcome: row.expected_outcome_json === null ? null : json<ExpectedOutcome>(row, "expected_outcome_json"),
+    stepExpectedOutcome: row.step_expected_outcome_json === null ? null : json<ExpectedOutcome>(row, "step_expected_outcome_json"),
   };
   if (intention.currentStep > intention.plan.length || intention.status === "running" && intention.currentStep >= intention.plan.length) {
     throw new Error("Stored intention cursor is outside its plan");
@@ -101,12 +104,16 @@ function loadIntention(sql: SqlStorage): { intention: Intention | null; running:
   return { intention, running };
 }
 
-export function saveAgent(sql: SqlStorage, worldId: string, state: RuntimeState) {
+export function ensureAgent(sql: SqlStorage, worldId: string, state: RuntimeState) {
   const agentId = state.belief.agentId;
-  const at = state.execution.at;
   syncRows(sql, "agents", ["agent_id"], [{
     agent_id: agentId, entity_id: agentId, personality_key: "milna-personality-v1", world_id: worldId,
   }]);
+}
+
+export function saveAgent(sql: SqlStorage, state: RuntimeState) {
+  const agentId = state.belief.agentId;
+  const at = state.execution.at;
   syncRows(sql, "agent_belief_states", ["agent_id", "subject_id", "predicate"], state.belief.facts.map(fact => {
     const { agentId: owner, ...observation } = fact;
     if (owner !== agentId) throw new Error("Belief agent mismatch");
@@ -128,6 +135,32 @@ export function saveAgent(sql: SqlStorage, worldId: string, state: RuntimeState)
     missed_reason: item.missedReason ?? null,
   })));
   saveIntention(sql, agentId, state.intention);
+}
+
+export function saveLearning(sql: SqlStorage, state: RuntimeState, commitId: number) {
+  const agentId = state.belief.agentId;
+  syncRows(sql, "experience_stats", ["agent_id", "feature_key"], Object.entries(state.learning.stats).map(([key, stat]) => ({
+    agent_id: agentId, feature_key: key, count: stat.count, mean: stat.mean, last_occurred_at: stat.lastOccurredAt,
+  })));
+  for (const [key, at] of Object.entries(state.learning.newSeen)) {
+    sql.exec("INSERT INTO agent_seen_observations VALUES (?,?,?)", agentId, key, at);
+  }
+  for (const entry of state.learning.history) {
+    sql.exec("INSERT INTO agent_state_history VALUES (?,?,?,?,?,?,?,?,?)", entry.id, agentId, entry.occurredAt,
+      entry.stateType, entry.stateKey, entry.before, entry.after, entry.activityId, commitId);
+  }
+}
+
+function loadLearning(sql: SqlStorage, agentId: string): LearningState {
+  return {
+    stats: Object.fromEntries(sql.exec<Row>("SELECT * FROM experience_stats WHERE agent_id=?", agentId).toArray().map(row => [
+      text(row, "feature_key"), { count: number(row, "count"), mean: number(row, "mean"), lastOccurredAt: worldTime(number(row, "last_occurred_at")) },
+    ])),
+    receipts: Object.fromEntries(sql.exec<Row>("SELECT id,experience_fingerprint FROM agent_activities WHERE agent_id=? AND type='experience'", agentId)
+      .toArray().map(row => [text(row, "id"), text(row, "experience_fingerprint")])),
+    seen: new Set(sql.exec<Row>("SELECT fact_key FROM agent_seen_observations WHERE agent_id=?", agentId).toArray().map(row => text(row, "fact_key"))),
+    history: [], newReceipts: {}, newSeen: {},
+  };
 }
 
 export function loadAgent(sql: SqlStorage, worldId: string) {
@@ -176,5 +209,5 @@ export function loadAgent(sql: SqlStorage, worldId: string) {
       purpose: text(row, "purpose"), importance: number(row, "importance"), status: text(row, "status") as SettledCommitment["status"],
       ...(row.missed_reason !== null ? { missedReason: text(row, "missed_reason") as SettledCommitment["missedReason"] } : {}),
     }));
-  return { belief, preferences, emotions, satisfaction, commitments, ...loadIntention(sql) };
+  return { belief, preferences, emotions, satisfaction, commitments, learning: loadLearning(sql, agentId), ...loadIntention(sql) };
 }

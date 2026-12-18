@@ -27,6 +27,8 @@ function linkedTo(operation: Completed | undefined, subject: string, predicate: 
     case "observe":
       return subject === action.targetId;
     case "consume":
+      return subject === action.actorId && predicate.startsWith("body.") ||
+        subject === action.targetId && (predicate === "existence" || predicate === "location");
     case "rest":
       return subject === action.actorId && predicate.startsWith("body.");
     default:
