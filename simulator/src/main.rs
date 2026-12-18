@@ -161,6 +161,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             SystemTime::now()
         };
 
+        let shows_mic = matches!(scene, MainScene::Room(_)) && room::Preview::shows_mic(wall_time);
+        navigation.set_mic(shows_mic);
         navigation.set_messages_context(inbox.has_unread(), messages.is_detail());
         let release = mouse.update(&window, &mut navigation);
         let message_contact = navigation.message_contact();
@@ -304,7 +306,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if inbox.has_unread() {
                 messages::envelope(&mut screen);
             }
-            if matches!(scene, MainScene::Room(_)) {
+            if shows_mic {
                 ui::draw_mic(&mut screen);
             }
         } else if current == Screen::Connecting {

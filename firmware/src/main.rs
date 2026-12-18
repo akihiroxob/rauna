@@ -168,6 +168,13 @@ fn main() {
         previous_time = now;
         let battery_percent = battery.as_mut().and_then(|sensor| sensor.update(now));
         let wall_time = clock_synced.load(Ordering::Relaxed).then(SystemTime::now);
+        let room_state = wall_time.filter(|_| !demo).map_or(
+            RoomState {
+                occupancy: Occupancy::Present,
+                night: false,
+            },
+            RoomState::at,
+        );
 
         let (
             screen,
@@ -182,6 +189,7 @@ fn main() {
             link,
         ) = {
             let mut nav = navigation.lock().unwrap();
+            nav.set_mic(room_state.shows_mic());
             nav.set_messages_context(inbox.has_unread(), inbox_view.is_detail());
             if !wifi_available {
                 if let Some(request) = nav.wifi().request() {
@@ -332,25 +340,18 @@ fn main() {
             if let Some((talk, next)) = talk.as_mut().zip(talk_update) {
                 talk.overlay = next;
             }
-            let state = wall_time.filter(|_| !demo).map_or(
-                RoomState {
-                    occupancy: Occupancy::Present,
-                    night: false,
-                },
-                RoomState::at,
-            );
-            let updated = room.draw(state, dt_ms).expect("Room rendering failed");
+            let updated = room.draw(room_state, dt_ms).expect("Room rendering failed");
             // 重ねる表示が変わったら、その下の部屋も含めて描き直す。
-            let next_overlay = Some((talk.is_some(), inbox.has_unread()));
+            let next_overlay = Some((talk.is_some(), inbox.has_unread(), room_state.shows_mic()));
             let rows = if room_overlay != next_overlay || talk_changed {
                 0..HEIGHT
             } else {
                 updated
             };
             room_overlay = next_overlay;
-            if previous_room_state != Some(state) {
-                println!("Room: {:?}", state.occupancy);
-                previous_room_state = Some(state);
+            if previous_room_state != Some(room_state) {
+                println!("Room: {:?}", room_state.occupancy);
+                previous_room_state = Some(room_state);
                 frames = 0;
                 stats_time = Instant::now();
             }
@@ -358,6 +359,7 @@ fn main() {
                 let overlay = talk.as_ref().map_or(
                     Overlay::Room {
                         unread: inbox.has_unread(),
+                        mic: room_state.shows_mic(),
                     },
                     |talk| Overlay::Talk(&talk.overlay),
                 );

@@ -80,7 +80,7 @@ impl Circle {
     }
 }
 
-/// マイクを押せる範囲。見た目は直径58 px で、部屋と返答で共用する。
+/// マイクを押せる範囲。見た目は直径58 px。
 pub const MIC: Circle = Circle {
     x: 233,
     y: 400,

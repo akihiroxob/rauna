@@ -55,6 +55,10 @@ impl Preview {
         self.lid_closed
     }
 
+    pub fn shows_mic(time: SystemTime) -> bool {
+        RoomState::at(time).shows_mic()
+    }
+
     pub fn draw(
         &mut self,
         time: SystemTime,

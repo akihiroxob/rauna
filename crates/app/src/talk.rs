@@ -18,7 +18,7 @@ use crate::{
     preview::draw_tinted_mask,
     ui::{DISPLAY_SIZE, Release, Screen, Setting},
 };
-use art::{Backdrop, CORAL, Circle, DIM, GOLD, INK, MIC, MUTED};
+use art::{Backdrop, CORAL, Circle, DIM, GOLD, INK, MUTED};
 
 const SIZE: usize = DISPLAY_SIZE as usize;
 const FRAME: Duration = Duration::from_millis(125);
@@ -39,8 +39,6 @@ const fn arrow(x: i32, y: i32) -> Circle {
 }
 const NEXT: Circle = arrow(347, 386);
 const PREVIOUS: Circle = arrow(119, 386);
-/// 最後のページではマイクを避けて上に置く。
-const LAST_PREVIOUS: Circle = arrow(119, 353);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -291,16 +289,9 @@ impl View {
             }
             Phase::Reply { lines, page } => {
                 let last = (lines.len() - 1) / LINES_PER_PAGE;
-                let previous = if *page == last {
-                    LAST_PREVIOUS
-                } else {
-                    PREVIOUS
-                };
                 if art::back_tapped(release) {
                     self.leave(Screen::Main);
-                } else if *page == last && MIC.tapped(release) {
-                    self.record_if(online, now);
-                } else if *page > 0 && previous.tapped(release) {
+                } else if *page > 0 && PREVIOUS.tapped(release) {
                     *page -= 1;
                     self.dirty = true;
                 } else if *page < last && NEXT.tapped(release) {
@@ -487,11 +478,10 @@ fn draw_reply(backdrop: &mut Backdrop, lines: &[String], page: usize) -> Vec<u8>
         let number = format!("{} / {pages}", page + 1);
         let width = number.len() * 9;
         let x = (SIZE - width) / 2;
-        let y = if page + 1 == pages { 344 } else { 377 };
         // 部屋の明るさによらず読めるように、濃い地を敷く。
-        let plate = Rect(x - 8, y - 2, width + 16, 20);
+        let plate = Rect(x - 8, 375, width + 16, 20);
         rounded(&mut frame, plate, 10, 0x1963, 0, 0..SIZE);
-        draw_digits::<10>(&mut frame, (x, y), PAGE, &number, MUTED, |_| 9);
+        draw_digits::<10>(&mut frame, (x, 377), PAGE, &number, MUTED, |_| 9);
     }
     frame
 }

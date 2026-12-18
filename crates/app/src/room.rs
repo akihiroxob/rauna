@@ -21,6 +21,11 @@ pub struct RoomState {
 }
 
 impl RoomState {
+    /// 留守の間と、起こさないように就寝中は、マイクを出さない。
+    pub fn shows_mic(self) -> bool {
+        self.occupancy == Occupancy::Present
+    }
+
     pub fn at(time: SystemTime) -> Self {
         let Some(local) = unix_minute(time).and_then(japan_time_at) else {
             return Self {
@@ -92,5 +97,20 @@ mod tests {
         assert_eq!(occupancy("2026-12-15T15:32:00+09:00"), Present);
         assert_eq!(occupancy("2026-12-17T09:00:00+09:00"), Present);
         assert_eq!(occupancy("2026-12-31T09:00:00+09:00"), Present);
+    }
+
+    #[test]
+    fn the_microphone_is_hidden_while_milna_is_out_or_asleep() {
+        for (occupancy, shown) in [
+            (Occupancy::Present, true),
+            (Occupancy::Sleeping, false),
+            (Occupancy::Empty, false),
+        ] {
+            let state = RoomState {
+                occupancy,
+                night: false,
+            };
+            assert_eq!(state.shows_mic(), shown);
+        }
     }
 }

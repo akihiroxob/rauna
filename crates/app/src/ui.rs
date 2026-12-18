@@ -78,6 +78,8 @@ pub struct Navigation {
     release: Option<Release>,
     unread_envelope: bool,
     message_detail: bool,
+    /// 部屋にマイクを出しているか。出していない間はタップも受け付けない。
+    mic: bool,
     /// 接続できない画面から開いた Wi-Fi 設定は、戻るときに接続を確かめ直す。
     wifi_for_connection: bool,
 }
@@ -159,6 +161,10 @@ impl Navigation {
         })
     }
 
+    pub fn set_mic(&mut self, shown: bool) {
+        self.mic = shown;
+    }
+
     pub fn set_messages_context(&mut self, unread: bool, detail: bool) {
         self.unread_envelope = unread;
         self.message_detail = detail;
@@ -225,7 +231,7 @@ impl Navigation {
                     };
                     let next = if opens_inbox {
                         Some(Screen::Messages)
-                    } else if self.screen == Screen::Main && MIC.tapped(release) {
+                    } else if self.screen == Screen::Main && self.mic && MIC.tapped(release) {
                         Some(Screen::Talk)
                     } else if self.screen == Screen::Messages && self.message_detail {
                         // A detail view owns its pointer gestures, including keyboard flicks.
@@ -530,6 +536,16 @@ mod tests {
         nav.set_messages_context(true, false);
         gesture(&mut nav, (445, 233), (233, 233));
         assert_eq!(nav.screen(), Screen::Main);
+    }
+
+    #[test]
+    fn the_microphone_opens_the_conversation_only_while_shown() {
+        let mut nav = Navigation::default();
+        gesture(&mut nav, (MIC.x, MIC.y), (MIC.x, MIC.y));
+        assert_eq!(nav.screen(), Screen::Main);
+        nav.set_mic(true);
+        gesture(&mut nav, (MIC.x, MIC.y), (MIC.x, MIC.y));
+        assert_eq!(nav.screen(), Screen::Talk);
     }
 
     #[test]

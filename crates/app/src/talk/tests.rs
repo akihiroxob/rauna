@@ -111,7 +111,7 @@ fn errors_offer_only_the_actions_that_can_work() {
 }
 
 #[test]
-fn every_reply_line_is_reachable_before_the_next_microphone() {
+fn every_reply_line_is_reachable_and_the_bubble_has_no_microphone() {
     let now = Instant::now();
     let mut view = sent(now);
     let reply = "朝はリンゴを食べたよ。".repeat(11);
@@ -139,11 +139,14 @@ fn every_reply_line_is_reachable_before_the_next_microphone() {
         _ => panic!("Reply was replaced"),
     };
     let last = page(&view);
-    view.release(at(LAST_PREVIOUS.x, LAST_PREVIOUS.y), true, now);
+    view.release(at(PREVIOUS.x, PREVIOUS.y), true, now);
     assert_eq!(page(&view), last - 1);
     view.release(at(NEXT.x, NEXT.y), true, now);
-    view.release(at(MIC.x, MIC.y), true, now);
-    assert_eq!(commands(&mut view), [Command::Record]);
+    assert_eq!(page(&view), last);
+    view.release(at(art::MIC.x, art::MIC.y), true, now);
+    assert!(commands(&mut view).is_empty());
+    view.release(press(BACK), true, now);
+    assert_eq!(commands(&mut view), [Command::Leave(Screen::Main)]);
 }
 
 #[test]
