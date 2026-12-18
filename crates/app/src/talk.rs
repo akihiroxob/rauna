@@ -40,6 +40,7 @@ const LINES_PER_PAGE: usize = 3;
 const fn arrow(x: i32, y: i32) -> Circle {
     Circle { x, y, radius: 34 }
 }
+/// 最後のページでは、同じ場所が「とじる」になる。
 const NEXT: Circle = arrow(347, 386);
 const PREVIOUS: Circle = arrow(119, 386);
 
@@ -319,14 +320,16 @@ impl View {
             }
             Phase::Reply { lines, page } => {
                 let last = (lines.len() - 1) / LINES_PER_PAGE;
-                if art::back_tapped(release) {
-                    self.leave(Screen::Main);
-                } else if *page > 0 && PREVIOUS.tapped(release) {
+                if *page > 0 && PREVIOUS.tapped(release) {
                     *page -= 1;
                     self.turned_page(now);
-                } else if *page < last && NEXT.tapped(release) {
-                    *page += 1;
-                    self.turned_page(now);
+                } else if NEXT.tapped(release) {
+                    if *page < last {
+                        *page += 1;
+                        self.turned_page(now);
+                    } else {
+                        self.leave(Screen::Main);
+                    }
                 }
             }
             Phase::Failed(Failure::Offline) => {

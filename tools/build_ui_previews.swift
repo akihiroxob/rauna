@@ -536,6 +536,11 @@ let tallBubble = try bubble("V05-b")
 let next = try voiceGroup(readVoice("V05-b"), id: "next-page")
 let previous = try #"<g transform="translate(0 33)">\#(voiceGroup(readVoice("V05-c"), id: "previous-page"))</g>"#
 let continued = try voiceText("つづき", y: 424, size: 14, color: "#a5c4b0")
+// 読み終えたら、次へ進む矢印と同じ場所のボタンで閉じる。
+let close = try replacing(next, [
+    (#"<path [^>]*d="[^"]*"[^>]*(/>|></path>)"#,
+     ##"<path d="M340 379 L354 393 M354 379 L340 393" stroke="#d1be94" stroke-width="2" fill="none" stroke-linecap="round"/>"##),
+]) + voiceText("とじる", y: 424, size: 14, color: "#a5c4b0")
 let micButton = try voiceGroup(readVoice("V05-a"), id: "mic") + micLabel
 
 func waiting(height: Int, drop: Int) throws -> String {
@@ -554,11 +559,11 @@ func waiting(height: Int, drop: Int) throws -> String {
 for (name, content) in [
     ("voice_waiting", try waiting(height: 93, drop: 0)),
     ("voice_waiting_long", try waiting(height: 121, drop: 18)),
-    ("voice_reply", shortBubble + voiceBack),
-    ("voice_reply_tall", tallBubble + voiceBack),
-    ("voice_reply_first", tallBubble + next + continued + voiceBack),
-    ("voice_reply_middle", tallBubble + previous + next + continued + voiceBack),
-    ("voice_reply_last", tallBubble + previous + voiceBack),
+    ("voice_reply", shortBubble + close),
+    ("voice_reply_tall", tallBubble + close),
+    ("voice_reply_first", tallBubble + next + continued),
+    ("voice_reply_middle", tallBubble + previous + next + continued),
+    ("voice_reply_last", tallBubble + previous + close),
 ] {
     try compress(renderOverlay(content)).write(
         to: output.appendingPathComponent(name + ".rgb565.zlib"), options: .atomic

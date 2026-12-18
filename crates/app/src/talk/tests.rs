@@ -131,6 +131,7 @@ fn every_reply_line_is_reachable_and_the_bubble_has_no_microphone() {
         if page + 1 == pages {
             break;
         }
+        assert!(commands(&mut view).is_empty());
         view.release(at(NEXT.x, NEXT.y), true, now);
     }
     assert_eq!(read, reply);
@@ -143,9 +144,12 @@ fn every_reply_line_is_reachable_and_the_bubble_has_no_microphone() {
     assert_eq!(page(&view), last - 1);
     view.release(at(NEXT.x, NEXT.y), true, now);
     assert_eq!(page(&view), last);
-    view.release(at(art::MIC.x, art::MIC.y), true, now);
-    assert!(commands(&mut view).is_empty());
-    view.release(press(BACK), true, now);
+    for elsewhere in [at(art::MIC.x, art::MIC.y), press(BACK)] {
+        view.release(elsewhere, true, now);
+        assert!(commands(&mut view).is_empty());
+    }
+    // 最後のページでは、次へ進む矢印の場所で閉じる。
+    view.release(at(NEXT.x, NEXT.y), true, now);
     assert_eq!(commands(&mut view), [Command::Leave(Screen::Main)]);
 }
 
