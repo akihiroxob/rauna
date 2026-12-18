@@ -9,6 +9,8 @@ import migrate from "./runtime-migrations/0001-runtime.js";
 import migrateLearning from "./runtime-migrations/0002-learning.js";
 import migrateMemory from "./runtime-migrations/0003-memory.js";
 import migrateConversation from "./runtime-migrations/0004-conversation.js";
+import migrateModelMetrics from "./runtime-migrations/0005-model-metrics.js";
+import type { ModelCall } from "../application/structured-model.js";
 import { eraseSourceRecords, expireHistory, loadMemory, saveMemory, searchMemory } from "./runtime-memory-storage.js";
 import { rememberKnowledge, normalizeTags, type MemoryQuery, type RuntimeMemory } from "../domain/runtime-memory.js";
 import { stableId } from "../domain/experience-learning.js";
@@ -47,7 +49,7 @@ export class SqliteRuntime {
       if (!versions.length) {
         migrate(sql);
         sql.exec("INSERT INTO schema_version VALUES (1)");
-      } else if (versions.length !== 1 || ![1, 2, 3, 4].includes(number(versions[0], "version"))) {
+      } else if (versions.length !== 1 || ![1, 2, 3, 4, 5].includes(number(versions[0], "version"))) {
         throw new Error("Unsupported runtime schema");
       }
       if (!versions.length || number(versions[0], "version") === 1) {
@@ -61,6 +63,10 @@ export class SqliteRuntime {
       if (!versions.length || number(versions[0], "version") <= 3) {
         migrateConversation(sql);
         sql.exec("UPDATE schema_version SET version=4");
+      }
+      if (!versions.length || number(versions[0], "version") <= 4) {
+        migrateModelMetrics(sql);
+        sql.exec("UPDATE schema_version SET version=5");
       }
     });
   }
@@ -279,22 +285,22 @@ export class SqliteRuntime {
     checkLease(this.storage.sql, worldId, lease, now);
     const stored = this.open(worldId, now);
     const { state, config } = stored;
-    const { message, recent } = conversationMessages(this.storage.sql, lease.event);
+    const { message, recent, sender } = conversationMessages(this.storage.sql, lease.event);
     const running = state.execution.running;
     const subjective = subjectiveState(state.belief, { ...config.prior, preferences: state.preferences }, lease.event.at);
     // The current Belief store may still retain static claims. Conversational
     // recall must respect the lifetime of testimony memories even before their
     // next physical cleanup, and cannot resurrect them via the Belief DTO.
-    const facts = subjective.facts.filter(fact => fact.source !== "testimony" || this.storage.sql.exec<Row>(`SELECT 1 FROM memories m
+    const facts = subjective.facts.filter(fact => (!fact.subjectId.startsWith("person:") || fact.subjectId === `person:${sender}`) && (fact.source !== "testimony" || this.storage.sql.exec<Row>(`SELECT 1 FROM memories m
       JOIN memory_subjects s ON s.memory_id=m.id WHERE m.agent_id=? AND m.type='knowledge' AND s.subject_id=?
       AND (m.expires_at IS NULL OR m.expires_at>?) AND json_extract(m.content_json,'$.predicate')=?
       AND json_extract(m.content_json,'$.source')='testimony'
       AND json_extract(m.content_json,'$.value') IS json_extract(?,'$.value')
       AND json_type(m.content_json,'$.value')=json_type(?,'$.value') LIMIT 1`,
       state.belief.agentId, fact.subjectId, lease.event.at, fact.predicate,
-      JSON.stringify({ value: fact.value }), JSON.stringify({ value: fact.value })).toArray().length > 0);
+      JSON.stringify({ value: fact.value }), JSON.stringify({ value: fact.value })).toArray().length > 0));
     return {
-      turnId: lease.event.id, message, recent, at: lease.event.at, date: raunaDate(lease.event.at),
+      turnId: lease.event.id, counterpartId: sender, message, recent, at: lease.event.at, date: raunaDate(lease.event.at),
       activities: recentActivities(this.storage.sql, state.belief.agentId, lease.event.at),
       subjective: { ...subjective, facts },
       personality: config.personality, emotions: state.emotions, satisfaction: state.satisfaction,
@@ -306,6 +312,7 @@ export class SqliteRuntime {
   conversationMemories(worldId: string, lease: ConversationLease, queries: readonly MemoryQuery[], now: RealTime) {
     checkLease(this.storage.sql, worldId, lease, now);
     const result = new Map<string, RuntimeMemory>();
+    const { sender } = conversationMessages(this.storage.sql, lease.event);
     for (const query of queries.slice(0, 4)) {
       if (!query || typeof query !== "object" || query.tags && (!Array.isArray(query.tags) || query.tags.length > 20 ||
           query.tags.some(tag => typeof tag !== "string" || tag.length > 128)) ||
@@ -313,12 +320,33 @@ export class SqliteRuntime {
           query.type !== undefined && !["experience","knowledge","skill"].includes(query.type) ||
           [query.from, query.to].some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0)) ||
           query.from !== undefined && query.to !== undefined && query.from >= query.to) continue;
-      for (const memory of this.memories(lease.event.agentId, query, lease.event.at)) {
+      const request = query.subject === "相手" ? { ...query, subject: `person:${sender}` } : query;
+      if (request.subject?.startsWith("person:") && request.subject !== `person:${sender}`) continue;
+      for (const memory of searchMemory(this.storage.sql, lease.event.agentId, request, lease.event.at, sender)) {
+        const subjects = memory.content.type === "knowledge" ? [memory.content.subject] :
+          memory.content.type === "experience" ? memory.content.subjects : [];
+        if (subjects.some(subject => subject.startsWith("person:") && subject !== `person:${sender}`)) continue;
         if (result.size >= 8) break;
         result.set(memory.id, memory);
       }
     }
     return [...result.values()];
+  }
+
+  modelCalls(worldId: string, lease: ConversationLease, now: RealTime): ModelCall[] {
+    const row = checkLease(this.storage.sql, worldId, lease, now);
+    return json<ModelCall[]>(row, "model_calls_json");
+  }
+
+  recordModelCall(worldId: string, lease: ConversationLease, call: ModelCall, now: RealTime, index?: number): number {
+    return this.storage.transactionSync(() => {
+      const calls = this.modelCalls(worldId, lease, now);
+      const position = index ?? calls.length;
+      if (index !== undefined && calls[index]?.status !== "started") throw new Error("Model call already completed");
+      calls[position] = call;
+      this.storage.sql.exec("UPDATE pending_events SET model_calls_json=? WHERE id=?", JSON.stringify(calls), lease.event.id);
+      return position;
+    });
   }
 
   completeConversation(worldId: string, lease: ConversationLease, context: ConversationContext, reply: RuntimeReply, claims: readonly TestimonyClaim[], now: RealTime) {

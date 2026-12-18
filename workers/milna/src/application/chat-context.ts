@@ -6,7 +6,7 @@ const activityLimit = 8;
 const memoryLimit = 5;
 
 // The agreed character description is recorded in worldbuilding/daily-life/README.md.
-const milnaProfile = {
+export const milnaProfile = {
   name: "ミルナ", firstPerson: "わたし", age: 8,
   personality: "好奇心旺盛で少し負けず嫌い",
   interests: ["読書", "森林観察", "工作"],

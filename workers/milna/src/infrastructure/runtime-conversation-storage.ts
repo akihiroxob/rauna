@@ -206,7 +206,8 @@ export function finishConversation(sql: SqlStorage, worldId: string, lease: Conv
 
 function decodeMessage(row: Row): ConversationMessage {
   return { id: text(row, "id"), direction: text(row, "direction") as ConversationMessage["direction"],
-    at: worldTime(number(row, "occurred_at")), text: text(row, "content") };
+    at: worldTime(number(row, "occurred_at")), text: text(row, "content"),
+    ...(row.used_fact_ids_json !== null ? { usedFactIds: json<string[]>(row, "used_fact_ids_json") } : {}) };
 }
 
 export function conversationMessages(sql: SqlStorage, event: PendingConversation) {

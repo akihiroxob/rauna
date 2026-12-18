@@ -1,5 +1,5 @@
 import { advanceRuntime, resumeConversationBoundary, runtimeBudget } from "../application/simulation-runtime.js";
-import { scriptedRuntimeConversation, validatedReply, type RuntimeConversationAdapter } from "../application/runtime-conversation.js";
+import { scriptedRuntimeConversation, validatedReply, type RuntimeConversationAdapter, type RuntimeReply, type TestimonyClaim } from "../application/runtime-conversation.js";
 import { realTime, type WorldTime } from "../domain/time.js";
 import { ConversationConflict } from "./runtime-conversation-storage.js";
 import type { RuntimeTrigger, SqliteRuntime } from "./sqlite-runtime.js";
@@ -39,13 +39,23 @@ export async function driveRuntime(repository: SqliteRuntime, worldId: string, t
         // invocation must not leave a durable processing lease unscheduled.
         await beforeReply?.(lease.expiresAt);
         let context = repository.conversationContext(worldId, lease, now());
-        let raw: unknown;
+        let final: { reply: RuntimeReply; claims: TestimonyClaim[] } | undefined;
         if (!lease.exhausted) {
           try {
-            raw = await withDeadline(async () => {
+            final = await withDeadline(async () => {
+              const lookup = (queries: Parameters<SqliteRuntime["conversationMemories"]>[2]) =>
+                repository.conversationMemories(worldId, lease, queries, now());
+              if ("generate" in adapter) {
+                const generated = await adapter.generate(context, lookup, {
+                  start: call => repository.recordModelCall(worldId, lease, call, now()),
+                  finish: (index, call) => { repository.recordModelCall(worldId, lease, call, now(), index); },
+                });
+                context = generated.context;
+                return generated;
+              }
               const queries = await adapter.memoryQueries?.(context) ?? [];
-              context = { ...context, memories: repository.conversationMemories(worldId, lease, queries, now()) };
-              return adapter.reply(context);
+              context = { ...context, memories: lookup(queries) };
+              return validatedReply(context, await adapter.reply(context));
             });
           } catch (error) {
             if (error instanceof ConversationConflict) throw error;
@@ -53,11 +63,16 @@ export async function driveRuntime(repository: SqliteRuntime, worldId: string, t
               repository.releaseConversation(worldId, lease, now());
               continue;
             }
-            // The second attempt failed. The structured record fallback is
-            // generated from the same frozen context and saved as the reply.
+            // The second attempt failed. Fall back to the frozen record.
           }
         }
-        const { reply, claims } = validatedReply(context, raw);
+        const { reply, claims } = final ?? validatedReply(context, undefined);
+        const calls = repository.modelCalls(worldId, lease, now());
+        if (calls.length) {
+          const last = calls.at(-1)!;
+          reply.model = { provider: last.provider, name: last.model, calls };
+          if (!final) reply.fallbackReason = "model_unavailable";
+        }
         repository.completeConversation(worldId, lease, context, reply, claims, now());
       } catch (error) {
         if (!(error instanceof ConversationConflict && error.code === "STALE_CONVERSATION_LEASE")) throw error;

@@ -6,7 +6,7 @@ const modeNames: Record<ChatMode, string> = {
   runtime: "生活シミュレーション · 会話テスト",
 };
 
-export const chatPage = (mode: ChatMode) => `<!doctype html>
+export const chatPage = (mode: ChatMode, model?: string) => `<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -34,7 +34,7 @@ label { display: block; margin-bottom: .35rem; }
 <body data-remember-conversation="${mode === "ollama"}">
 <main>
 <header><h1>ミルナとの会話</h1></header>
-<p>${modeNames[mode]}</p>
+<p>${modeNames[mode]}${mode === "runtime" && model ? " · " + model.replace(/[^a-zA-Z0-9@/_:.-]/g, "") : ""}</p>
 <p id="world-clock" aria-live="polite"></p>
 <button type="button" id="advance">${mode === "runtime" ? "8分進める" : "一日の終わりまで進める"}</button>
 <button type="button" id="morning">翌朝まで進める</button>
@@ -280,7 +280,10 @@ async function sendDraft(draft) {
     input.value = "";
     await history();
     await world();
-    status.textContent = "";
+    const calls = result.reply?.model?.calls ?? [];
+    status.textContent = calls.length ? result.reply.model.name + " · " + calls.length + "回 · " +
+      (calls.reduce((sum, call) => sum + (call.durationMs ?? 0), 0) / 1000).toFixed(1) + "秒" +
+      (result.reply.source === "fallback" ? " · 記録に基づく返答" : "") : "";
   } catch (error) {
     if (["REQUEST_EXPIRED", "REQUEST_CONFLICT", "ERASED"].includes(error.message)) {
       localStorage.removeItem(draftKey);

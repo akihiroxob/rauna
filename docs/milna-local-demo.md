@@ -121,7 +121,16 @@ curl 'http://localhost:8796/demo/runtime/memories?type=skill'
 3. 「今日は何してた？」と聞いて行動の実績を確認する。
 4. 「桜は春に咲くよ」と伝え、「桜はいつ咲くの？」と聞く。伝えた知識を根拠に返答する。
 
-ブラウザを開き直すと、同じ端末 ID と会話 ID に保存した発言と返答を表示する。送信中に画面を閉じた場合も同じリクエスト ID で結果を取得できる。本番モデルを接続する前のテスト用応答なので、自由な質問への自然な会話は P0-5b で試す。
+ブラウザを開き直すと、同じ端末 ID と会話 ID に保存した発言と返答を表示する。送信中に画面を閉じた場合も同じリクエスト ID で結果を取得できる。
+
+モデルを接続する場合は、起動コマンドを次のどちらかに変える。Ollama は Mac で起動済みのモデルを使う。Workers AI は Cloudflare のアカウントに接続して実際の推論を行う。検証には新しい保存先を指定する。
+
+```sh
+npm --prefix workers/milna run dev:ollama -- --port 8796 --persist-to /tmp/rauna-milna-ollama
+npm --prefix workers/milna run dev:workers-ai -- --port 8796 --persist-to /tmp/rauna-milna-workers-ai
+```
+
+同じ [生活 Runtime の会話画面](http://localhost:8796/demo/runtime/chat) にモデル名と各返答に使った呼び出し回数・モデル処理時間が出る。モデルが事実を取り違えた場合は生活記録に基づく返答を表示する。実測では Workers AI の Gemma 4 が、Mac の qwen3:4b より速く、相手の好みの記銘と想起もできた。 [会話モデルの比較](milna-model-comparison.md)
 
 状態取得時の `phase` が `conversation_barrier` の間は生活の次の行動を待たせている。`settled` に戻ると世界の進行を再開する。会話画面は処理済み時刻を表示する。音声認識や実機の認証は後続の作業で接続する。
 

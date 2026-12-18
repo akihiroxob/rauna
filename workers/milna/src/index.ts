@@ -16,11 +16,12 @@ import { readConversationInput, validRequestAge } from "./application/runtime-co
 import { runtimeWorldId } from "./application/runtime-config.js";
 import { worldTime } from "./domain/time.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
+import { runtimeModelName, type RuntimeModelEnv } from "./infrastructure/runtime-model-config.js";
 import { MilnaRuntime } from "./infrastructure/milna-runtime.js";
 
 export { MilnaWorld, MilnaRuntime };
 
-type Bindings = {
+type Bindings = RuntimeModelEnv & {
   WORLDS: DurableObjectNamespace<MilnaWorld>;
   RUNTIME: DurableObjectNamespace<MilnaRuntime>;
   LOCAL_DEMO?: string;
@@ -151,7 +152,7 @@ app.get("/demo/runtime/memories", async context => {
   }));
 });
 
-app.get("/demo/runtime/chat", context => context.html(chatPage("runtime")));
+app.get("/demo/runtime/chat", context => context.html(chatPage("runtime", runtimeModelName(context.env))));
 app.get("/demo/runtime/chat.js", context => {
   context.header("Content-Type", "text/javascript; charset=utf-8");
   return context.body(runtimeChatScript);

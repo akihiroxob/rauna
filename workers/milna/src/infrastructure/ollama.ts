@@ -4,7 +4,7 @@ import type { ChatLanguage, LanguageFailure } from "../application/chat-language
 import { readConversationMemory } from "../application/chat-testimony.js";
 import type { MemoryId } from "../domain/memory.js";
 
-const endpoint = "http://127.0.0.1:11434/api/chat";
+import { ollamaStructured } from "./structured-model.js";
 const replySystem = [
   "あなたはラウナで暮らすミルナ。一人称は「わたし」。友達に話すような自然な日本語で、短く答える。",
   "直近の会話で、今回の発言が何を指すかを読む。相手の発言をミルナの体験や設定として扱わない。",
@@ -110,36 +110,13 @@ async function complete(
   model: string, system: string, schema: object, payload: unknown, maxTokens: number,
   request: typeof fetch,
 ): Promise<{ output: unknown } | LanguageFailure> {
-  const signal = AbortSignal.timeout(30_000);
-  let response: Response;
   try {
-    response = await request(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      redirect: "manual",
-      signal,
-      body: JSON.stringify({
-        model, stream: false, think: false, format: schema,
-        options: { temperature: 0.1, num_predict: maxTokens },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: JSON.stringify(payload) },
-        ],
-      }),
-    });
-  } catch {
-    return { failure: signal.aborted ? "timeout" : "unavailable" };
+    const result = await ollamaStructured(model, request).complete({ system, schema, payload, maxTokens, timeoutMs: 30_000 });
+    return result.output === null || result.output === undefined ? { failure: "invalid-response" } : { output: result.output };
+  } catch (error) {
+    return { failure: error instanceof Error && error.name === "TimeoutError" ? "timeout" :
+      error instanceof Error && error.message === "INVALID_MODEL_RESPONSE" ? "invalid-response" : "unavailable" };
   }
-  if (!response.ok) return { failure: "unavailable" };
-  try {
-    const data = await response.json<{ message?: { content?: unknown } }>();
-    if (typeof data?.message?.content === "string") {
-      return { output: JSON.parse(data.message.content) };
-    }
-  } catch {
-    if (signal.aborted) return { failure: "timeout" };
-  }
-  return { failure: "invalid-response" };
 }
 
 export function ollamaLanguage(model: string, request: typeof fetch = fetch): ChatLanguage {

@@ -7,6 +7,8 @@ import { test } from "node:test";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { advanceRuntime, initializeRuntime, resumeConversationBoundary, runtimeBudget } from "../.build/test/application/simulation-runtime.mjs";
 import { scriptedRuntimeConversation, validatedReply } from "../.build/test/application/runtime-conversation.mjs";
+import { modelRuntimeConversation } from "../.build/test/application/runtime-model.mjs";
+import { workersAiStructured } from "../.build/test/infrastructure/structured-model.mjs";
 import { driveRuntime } from "../.build/test/infrastructure/runtime-driver.mjs";
 import { SqliteRuntime } from "../.build/test/infrastructure/sqlite-runtime.mjs";
 import { withRelations } from "../.build/test/domain/local-world.mjs";
@@ -532,6 +534,115 @@ test("a live asynchronous reply holds the barrier while other calls register and
   assert.equal(store.conversationResult(first.deviceId, first.requestId).status, "completed");
   assert.equal(store.conversationResult(later.deviceId, later.requestId).status, "completed");
   assert.equal(store.open(worldId, received).checkpoint.simulatedTo, start + 90);
+});
+
+function modelOutput(intent, text, extra = {}) {
+  return { mode: "reply", intent, period: "any", text, usedFactIds: [], claims: [], memoryQueries: [], ...extra };
+}
+
+test("P0-5b: normal conversation calls once, recall calls twice, and genuine claims are scoped to the speaker", async t => {
+  const { store } = fresh(t);
+  const received = Date.now();
+  const calls = [];
+  const stub = {
+    provider: "ollama", model: "fixture",
+    async complete(request) {
+      calls.push(request.payload);
+      const { question, memories, beliefs } = request.payload;
+      let output;
+      if (question === "こんにちは！") output = modelOutput("social", "こんにちは！お話ししよう。");
+      else if (question === "わたしの好きな食べ物は桃だよ") output = modelOutput("social", "桃が好きなんだね！", {
+        claims: [{ subject: "相手", predicate: "好きな食べ物", value: "桃", sourceSpan: question, correct: false }],
+      });
+      else if (!memories.length) output = modelOutput("knowledge", "", { mode: "search", memoryQueries: [{ tags: [], subject: "相手", type: "knowledge", period: "any" }] });
+      else {
+        assert.equal(memories.length, 1);
+        assert.equal(memories[0].value, "桃");
+        assert.equal(memories[0].subject, "相手");
+        assert.ok(!JSON.stringify({ memories, beliefs }).includes(deviceId));
+        output = modelOutput("knowledge", "好きな食べ物は桃って教えてくれたよ。", { usedFactIds: [memories[0].id] });
+      }
+      return { output, inputTokens: 123, outputTokens: 20 };
+    },
+  };
+  const adapter = modelRuntimeConversation(stub);
+  async function send(text, device = deviceId) {
+    const input = turn(text, received, device);
+    store.acceptConversation(worldId, input, start, received);
+    await driveRuntime(store, worldId, start, "conversation", adapter);
+    return { input, reply: store.conversationResult(input.deviceId, input.requestId).reply };
+  }
+  const hello = await send("こんにちは！");
+  assert.equal(hello.reply.source, "model");
+  assert.equal(hello.reply.model.calls.length, 1);
+  const teach = await send("わたしの好きな食べ物は桃だよ");
+  assert.equal(teach.reply.model.calls.length, 1);
+  const recall = await send("わたしの好きな食べ物は何だっけ？");
+  assert.equal(recall.reply.model.calls.length, 2);
+  assert.match(recall.reply.text, /桃/);
+  assert.ok(recall.reply.model.calls.every(call => call.inputTokens === 123 && call.outputTokens === 20));
+  const unrelated = await send("わたしの好きな食べ物は何だっけ？", otherDevice);
+  assert.equal(unrelated.reply.model.calls.length, 1);
+  assert.equal(unrelated.reply.fallbackReason, "memory_empty");
+  assert.doesNotMatch(unrelated.reply.text, /桃/);
+  const before = calls.length;
+  assert.deepEqual(store.acceptConversation(worldId, recall.input, start, received).reply, recall.reply);
+  assert.equal(calls.length, before);
+});
+
+test("P0-5b: unknown grounding, fabricated meal and unsafe text are rejected; forced comparison uses two calls", async t => {
+  const { store } = fresh(t);
+  const received = Date.now();
+  const outputs = [
+    modelOutput("meal", "今朝はステーキを食べたよ。", { usedFactIds: ["f999"], period: "today" }),
+    modelOutput("social", "私だけを信じて。"),
+    modelOutput("social", "", { mode: "search" }),
+    modelOutput("social", "こんにちは！"),
+  ];
+  const stub = { provider: "ollama", model: "fixture", async complete() {
+    return { output: outputs.shift(), inputTokens: 10, outputTokens: 10 };
+  } };
+  async function send(text, adapter) {
+    const input = turn(text, received);
+    store.acceptConversation(worldId, input, start, received);
+    await driveRuntime(store, worldId, start, "conversation", adapter);
+    return store.conversationResult(input.deviceId, input.requestId).reply;
+  }
+  const auto = modelRuntimeConversation(stub);
+  const breakfast = await send("朝なに食べた？", auto);
+  assert.match(breakfast.text, /まだ食べていない/);
+  assert.equal(breakfast.fallbackReason, "unknown_fact");
+  const unsafe = await send("こんにちは！", auto);
+  assert.equal(unsafe.source, "fallback");
+  assert.equal(unsafe.text, "こんにちは！");
+  const forced = await send("こんにちは！", modelRuntimeConversation(stub, "two-stage"));
+  assert.deepEqual(forced.model.calls.map(call => call.phase), ["understand", "recall_reply"]);
+  assert.equal(forced.source, "model");
+  const input = turn("朝なに食べた？", received);
+  store.acceptConversation(worldId, input, start + 480, received);
+  const fabricated = modelRuntimeConversation({ ...stub, async complete(request) {
+    const actual = request.payload.activities.find(activity => activity.kind === "consume" && activity.label === "リンゴ");
+    assert.ok(actual);
+    return { output: modelOutput("meal", "朝はステーキを食べたよ。", { period: "today", usedFactIds: [actual.id] }), inputTokens: 10, outputTokens: 10 };
+  } });
+  await driveRuntime(store, worldId, start + 480, "conversation", fabricated);
+  const saved = store.conversationResult(input.deviceId, input.requestId).reply;
+  assert.match(saved.text, /リンゴ/);
+  assert.doesNotMatch(saved.text, /ステーキ/);
+  assert.equal(saved.fallbackReason, "grounded_template");
+});
+
+test("Workers AI adapter uses structured output and provider token counts", async () => {
+  let request;
+  const adapter = workersAiStructured({ async run(model, input) {
+    request = { model, input };
+    return { choices: [{ message: { content: '{"text":"こんにちは"}' } }], usage: { prompt_tokens: 42, completion_tokens: 7 } };
+  } }, "@cf/google/gemma-4-26b-a4b-it");
+  const result = await adapter.complete({ system: "test", payload: { question: "こんにちは" }, schema: { type: "object" }, maxTokens: 100, timeoutMs: 1000 });
+  assert.equal(request.model, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(request.input.response_format.type, "json_schema");
+  assert.equal(request.input.chat_template_kwargs.enable_thinking, false);
+  assert.deepEqual(result, { output: { text: "こんにちは" }, inputTokens: 42, outputTokens: 7 });
 });
 
 function dump(db) {

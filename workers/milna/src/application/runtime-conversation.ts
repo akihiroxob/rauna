@@ -6,6 +6,7 @@ import type { Emotion, Personality, Satisfaction } from "../domain/cognition-sta
 import { rememberExperience, type MemoryQuery, type RuntimeMemory, type KnowledgeMemory } from "../domain/runtime-memory.js";
 import type { SubjectiveState } from "../domain/subjective-state.js";
 import { daySeconds, raunaDate, worldTime, type WorldTime } from "../domain/time.js";
+import type { ModelCall, ModelCallRecorder, StructuredModel } from "./structured-model.js";
 import type { RuntimeActivity, RuntimeState } from "./simulation-runtime.js";
 
 export interface ConversationInput {
@@ -46,6 +47,7 @@ export interface ConversationMessage {
   direction: "incoming" | "outgoing";
   text: string;
   at: WorldTime;
+  usedFactIds?: readonly string[];
 }
 
 export interface ConversationActivity {
@@ -64,6 +66,7 @@ export interface ConversationActivity {
 
 export interface ConversationContext {
   turnId: string;
+  counterpartId?: string;
   message: ConversationMessage;
   recent: readonly ConversationMessage[];
   at: WorldTime;
@@ -91,21 +94,33 @@ export interface ConversationDraft {
   claims: TestimonyClaim[];
 }
 
-export interface RuntimeConversationAdapter {
+export interface ScriptedConversationAdapter {
   // Optional memory lookup is the only preparatory model call. Ordinary
   // conversation gets recent messages, recent Activity and current state.
   memoryQueries?(context: ConversationContext): Promise<readonly MemoryQuery[]>;
   reply(context: ConversationContext): Promise<unknown>;
 }
 
+export interface ModelConversationAdapter {
+  generate(context: ConversationContext, lookup: (queries: readonly MemoryQuery[]) => readonly RuntimeMemory[],
+    recorder: ModelCallRecorder): Promise<{ context: ConversationContext; reply: RuntimeReply; claims: TestimonyClaim[] }>;
+}
+
+export type RuntimeConversationAdapter = ScriptedConversationAdapter | ModelConversationAdapter;
+
 export interface RuntimeReply {
   text: string;
   usedFactIds: string[];
-  source: "record" | "fallback";
+  source: "record" | "fallback" | "model";
+  fallbackReason?: string;
+  model?: { provider: StructuredModel["provider"]; name: string; calls: readonly ModelCall[] };
 }
 
-function recordReply(context: ConversationContext): ConversationDraft {
+export function recordReply(context: ConversationContext): ConversationDraft {
   const question = context.message.text;
+  if (["こんにちは！", "こんにちは", "おはよう！", "おはよう", "こんばんは！", "こんばんは"].includes(question)) {
+    return { text: question.endsWith("！") ? question : question + "！", usedFactIds: [], claims: [] };
+  }
   const intent = knownQuestion(question);
   const today = Math.floor(context.at / daySeconds) * daySeconds;
   const meals = context.activities.filter(item => item.type === "action" && item.kind === "consume" && item.status === "completed");
@@ -148,7 +163,7 @@ function recordReply(context: ConversationContext): ConversationDraft {
   return { text: "うん、話してくれてありがとう。", usedFactIds: [], claims: [] };
 }
 
-export const scriptedRuntimeConversation: RuntimeConversationAdapter = {
+export const scriptedRuntimeConversation: ScriptedConversationAdapter = {
   async memoryQueries(context) {
     if (context.message.text === "桜はいつ咲くの？") return [{ subject: "桜", type: "knowledge" }];
     if (context.message.text === "一昨日なに食べた？") {
@@ -168,7 +183,7 @@ export const scriptedRuntimeConversation: RuntimeConversationAdapter = {
   },
 };
 
-function readClaim(value: unknown, text: string, at: WorldTime, messageId: string): TestimonyClaim | undefined {
+export function readClaim(value: unknown, text: string, at: WorldTime, messageId: string): TestimonyClaim | undefined {
   if (typeof value !== "object" || !value) return;
   const claim = value as Partial<TestimonyClaim>;
   if (typeof claim.subject !== "string" || !claim.subject.trim() || claim.subject.length > 128 ||
@@ -179,7 +194,8 @@ function readClaim(value: unknown, text: string, at: WorldTime, messageId: strin
   const fact: Observation = { subjectId: claim.subject, predicate: claim.predicate, value: claim.value,
     confidence: .7, observedAt: at, source: "testimony", sourceRef: messageId };
   try { validateObservation(fact); } catch { return; }
-  return { subject: claim.subject, predicate: claim.predicate, value: claim.value, sourceSpan: claim.sourceSpan, correct: claim.correct };
+  const subject = ["私", "わたし", "僕", "ぼく", "俺", "相手"].includes(claim.subject.trim()) ? "相手" : claim.subject;
+  return { subject, predicate: claim.predicate, value: claim.value, sourceSpan: claim.sourceSpan, correct: claim.correct };
 }
 
 export function validatedReply(context: ConversationContext, raw: unknown): { reply: RuntimeReply; claims: TestimonyClaim[] } {
@@ -207,8 +223,9 @@ export function validatedReply(context: ConversationContext, raw: unknown): { re
 export function learnConversation(state: RuntimeState, context: ConversationContext, claims: readonly TestimonyClaim[], sender: string) {
   const at = context.at;
   const agentId = state.belief.agentId;
+  const subject = (claim: TestimonyClaim) => claim.subject === "相手" || claim.subject.startsWith("person:") ? `person:${sender}` : claim.subject;
   const facts: Observation[] = claims.map(claim => ({
-    subjectId: claim.subject, predicate: claim.predicate, value: claim.value, observedAt: at,
+    subjectId: subject(claim), predicate: claim.predicate, value: claim.value, observedAt: at,
     confidence: .7, source: "testimony", sourceRef: context.message.id,
   }));
   const belief = updateBelief(state.belief, facts.map(observation => ({ observation })));
@@ -232,12 +249,12 @@ export function learnConversation(state: RuntimeState, context: ConversationCont
     payload: { type: "experience", kind: "conversation", experience: evaluation.experience }, details: evaluation, fingerprint: next.learning.newReceipts[experienceId] };
   const memory = rememberExperience(evaluation, 1, {
     type: "experience", occurredAt: at, summary: "会話した", sourceIds: [experienceId, ...evaluation.experience.causeActivityIds],
-    observedFeatures: [], targetLabels: [], subjects: claims.map(claim => claim.subject),
+    observedFeatures: [], targetLabels: [], subjects: claims.map(subject),
     observed: facts.map(fact => ({ fact, label: fact.subjectId })),
   }, ["conversation"]);
   const knowledge: { content: KnowledgeMemory; correct: boolean }[] = claims.map(claim => ({
     correct: claim.correct === true,
-    content: { type: "knowledge", subject: claim.subject, predicate: claim.predicate, value: claim.value, confidence: .7,
+    content: { type: "knowledge", subject: subject(claim), predicate: claim.predicate, value: claim.value, confidence: .7,
       source: "testimony", acquiredAt: at, learnedFrom: sender, sourceIds: [context.message.id, experienceId] },
   }));
   return {

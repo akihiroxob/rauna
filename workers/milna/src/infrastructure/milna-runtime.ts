@@ -3,14 +3,15 @@ import type { MemoryQuery } from "../domain/runtime-memory.js";
 import { runtimeWorldId } from "../application/runtime-config.js";
 import { ConversationConflict } from "./runtime-conversation-storage.js";
 import { driveRuntime } from "./runtime-driver.js";
-import { scriptedRuntimeConversation, type ConversationInput } from "../application/runtime-conversation.js";
+import { runtimeConversationAdapter, type RuntimeModelEnv } from "./runtime-model-config.js";
+import type { ConversationInput } from "../application/runtime-conversation.js";
 import { subjectiveState } from "../domain/subjective-state.js";
 import { realTime, worldTime } from "../domain/time.js";
 import { SqliteRuntime, type RuntimeTrigger, type StoredRuntime } from "./sqlite-runtime.js";
 
 // The new life simulation has its own SQLite-backed world. The existing chat
 // demo keeps its previous storage and API until the conversation integration.
-export class MilnaRuntime extends DurableObject {
+export class MilnaRuntime extends DurableObject<RuntimeModelEnv> {
   private readonly repository = new SqliteRuntime(this.ctx.storage);
 
   private present(stored: StoredRuntime, processedEvents = 0) {
@@ -33,7 +34,7 @@ export class MilnaRuntime extends DurableObject {
   }
 
   async advance(targetSeconds: number, trigger: RuntimeTrigger) {
-    const { stored, processedEvents } = await driveRuntime(this.repository, runtimeWorldId, worldTime(targetSeconds), trigger, scriptedRuntimeConversation,
+    const { stored, processedEvents } = await driveRuntime(this.repository, runtimeWorldId, worldTime(targetSeconds), trigger, runtimeConversationAdapter(this.env),
       expiresAt => this.ensureAlarmAt(expiresAt + 100));
     await this.scheduleIfNeeded(stored);
     return this.present(stored, processedEvents);

@@ -57,12 +57,16 @@ export function saveMemory(sql: SqlStorage, memory: RuntimeMemory, explicitUpdat
   for (const subject of new Set(memorySubjects(memory.content))) sql.exec("INSERT INTO memory_subjects VALUES (?,?)", memory.id, subject);
 }
 
-export function searchMemory(sql: SqlStorage, agentId: string, query: MemoryQuery, at: WorldTime): RuntimeMemory[] {
+export function searchMemory(sql: SqlStorage, agentId: string, query: MemoryQuery, at: WorldTime, counterpart?: string): RuntimeMemory[] {
   const tags = normalizeTags(query.tags ?? []);
   const tagList = tags.map(() => "?").join(",");
   const matchCount = tags.length ? `(SELECT count(*) FROM memory_tags t WHERE t.memory_id=m.id AND t.tag IN (${tagList}))` : "0";
   const filters = ["m.agent_id=?", "m.created_at<=?", "(m.expires_at IS NULL OR m.expires_at>?)"];
   const args: SqlStorageValue[] = [agentId, at, at];
+  if (counterpart) {
+    filters.push("NOT EXISTS(SELECT 1 FROM memory_subjects s WHERE s.memory_id=m.id AND substr(s.subject_id,1,7)='person:' AND s.subject_id<>?)");
+    args.push(`person:${counterpart}`);
+  }
   if (query.type) { filters.push("m.type=?"); args.push(query.type); }
   if (query.from !== undefined) { filters.push("COALESCE(m.occurred_at,m.created_at)>=?"); args.push(query.from); }
   if (query.to !== undefined) { filters.push("COALESCE(m.occurred_at,m.created_at)<?"); args.push(query.to); }
