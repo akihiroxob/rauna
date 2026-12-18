@@ -18,7 +18,7 @@ use rauna_app::inbox::{Inbox, bitmap};
 use rauna_app::levels::Level;
 use rauna_app::preview;
 use rauna_app::room::{Attire, Occupancy, RoomState};
-use rauna_app::sleep::IdleTimer;
+use rauna_app::sleep::{IdleTimer, Lid};
 use rauna_app::ui::{Navigation, Screen, Setting};
 use rauna_renderer::{HEIGHT, room::Room};
 
@@ -58,6 +58,15 @@ fn main() {
             false
         }
     };
+    // USB から設定を書き込む版は、途中で接続が切れないように眠らない。
+    let can_sleep = watches_inputs && !cfg!(feature = "inbox-provision");
+    if can_sleep && sleep::lid_contact() {
+        // 蓋が閉じたままなら、画面を点けずに眠り直す。
+        println!("Lid is closed");
+        if let Err(error) = sleep::enter(None, true) {
+            println!("Deep sleep could not start: {error}");
+        }
+    }
 
     let (settings_store, initial, wifi_initial) = match settings::open() {
         Ok((store, levels, wifi)) => (Some(store), levels, wifi),
@@ -173,6 +182,7 @@ fn main() {
     let mut frames = 0u32;
     let mut previous_room_state = None;
     let mut idle = IdleTimer::new(Instant::now());
+    let mut lid = Lid::new(false);
 
     loop {
         let now = Instant::now();
@@ -449,21 +459,25 @@ fn main() {
         if let Some((sync, store)) = inbox_sync.as_mut().zip(settings_store.as_ref()) {
             sync.checkpoint(store, &mut inbox);
         }
+        let sending = inbox_sync
+            .as_ref()
+            .is_some_and(inbox_client::Sync::is_sending);
         let active = touched
+            || sending
             || sleep::power_button_pressed()
-            || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake())
-            || inbox_sync
-                .as_ref()
-                .is_some_and(inbox_client::Sync::is_sending);
-        // USB から設定を書き込む版は、途中で接続が切れないように眠らない。
-        if idle.expired(active, now) && watches_inputs && !cfg!(feature = "inbox-provision") {
-            println!("Entering deep sleep");
+            || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake());
+        let expired = idle.expired(active, now);
+        let lid_closed = can_sleep && lid.update(sleep::lid_contact(), now);
+        // 蓋を閉じたら録音中でも眠る。LINE の送信だけは終わるまで待つ。
+        if can_sleep && (expired || lid_closed && !sending) {
+            println!("Entering deep sleep: lid closed={lid_closed}");
             // 録音を終えてマイクを閉じ、NVS への書き込みが終わるのを待つ。
             talk = None;
             let _saving = settings_store.as_ref().map(|store| store.lock().unwrap());
-            if let Err(error) = sleep::enter(&mut display) {
+            if let Err(error) = sleep::enter(Some(&mut display), lid_closed) {
                 println!("Deep sleep could not start: {error}");
                 idle = IdleTimer::new(now);
+                lid = Lid::new(false);
             }
         }
         previous_clock = clock;

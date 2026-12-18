@@ -154,7 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let time = room.update(&mut window);
             if room.lid_closed() {
                 lid_was_closed = true;
-                idle = IdleTimer::new(now);
+                asleep = true;
                 if let Some(talk) = &mut talk {
                     talk.view.lid_closed();
                 }
@@ -175,7 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dimmed.fill(0);
             }
             if asleep {
-                if !window.get_mouse_down(MouseButton::Left) {
+                if !lid_was_closed && !window.get_mouse_down(MouseButton::Left) {
                     window.update_with_buffer(&dimmed, WIDTH, HEIGHT)?;
                     continue;
                 }
