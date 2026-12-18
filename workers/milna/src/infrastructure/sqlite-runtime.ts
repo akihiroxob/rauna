@@ -91,11 +91,11 @@ export class SqliteRuntime {
     };
   }
 
-  open(worldId: string, now: RealTime): StoredRuntime {
+  open(worldId: string, now: RealTime, seedDayOffset = 0): StoredRuntime {
     const row = this.current(worldId);
     if (!row) {
       // Pure initialization and planning happen before the short SQL transaction.
-      const { config, state } = initializeRuntime();
+      const { config, state } = initializeRuntime(seedDayOffset);
       this.commit(worldId, null, config, state, state.execution.at, "seed", now, 1, 0);
       return this.open(worldId, now);
     }

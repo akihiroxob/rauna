@@ -11,6 +11,7 @@ import { acceptWebhook } from "./line-webhook.js";
 type WorkerEnv = {
   Bindings: {
     DB: D1Database;
+    MILNA?: Fetcher;
     LINE_CHANNEL_SECRET?: string;
     LINE_DESTINATION?: string;
     LINE_CHANNEL_ACCESS_TOKEN?: string;
@@ -87,6 +88,30 @@ app.post("/v1/messages", requireDevice, limitOutgoingBody, async (context) => {
   });
   return context.body(null, status);
 });
+
+// The gateway owns device authentication. Forward only the authenticated
+// identity and explicitly supported Milna paths through a private binding.
+const forwardMilna = createMiddleware<WorkerEnv>(async context => {
+  const service = context.env.MILNA;
+  if (!service) return context.json({ code: "MILNA_UNAVAILABLE" }, 503);
+  const url = new URL(context.req.url);
+  const headers = new Headers({ "X-Rauna-Device-Id": context.var.deviceId });
+  for (const name of ["Content-Type", "X-Request-Id", "X-Conversation-Id"]) {
+    const value = context.req.header(name);
+    if (value) headers.set(name, value);
+  }
+  const response = await service.fetch(new Request("https://milna.internal" + url.pathname + url.search, {
+    method: context.req.method, headers, body: context.req.method === "POST" ? context.req.raw.body : null,
+  }));
+  return new Response(response.body, { status: response.status, headers: {
+    "Content-Type": response.headers.get("Content-Type") ?? "application/json", "Cache-Control": "no-store",
+  } });
+});
+app.get("/v1/rauna/session", requireDevice, forwardMilna);
+app.post("/v1/rauna/chat", requireDevice, bodyLimit({ maxSize: 4096 }), forwardMilna);
+app.get("/v1/rauna/chat/:requestId", requireDevice, forwardMilna);
+app.post("/v1/rauna/voice", requireDevice, bodyLimit({ maxSize: 480044 }), forwardMilna);
+app.get("/v1/rauna/voice/:requestId", requireDevice, forwardMilna);
 
 app.notFound((context) => context.json({ code: "NOT_FOUND" }, 404));
 app.onError((_error, context) => {

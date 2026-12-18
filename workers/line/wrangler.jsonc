@@ -22,7 +22,21 @@
           "database_name": "rauna-line",
           "database_id": "e197b787-2c3b-43c2-b936-6432680e3cb5"
         }
+      ],
+      "services": [
+        {
+          "binding": "MILNA",
+          "service": "rauna-milna",
+          "entrypoint": "MilnaDeviceService"
+        }
       ]
     }
-  }
+  },
+  "services": [
+    {
+      "binding": "MILNA",
+      "service": "rauna-milna",
+      "entrypoint": "MilnaDeviceService"
+    }
+  ]
 }

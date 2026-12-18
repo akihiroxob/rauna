@@ -349,3 +349,5 @@ export default {
     }
   },
 };
+
+export { MilnaDeviceService } from "./infrastructure/milna-device-service.js";

@@ -269,8 +269,15 @@ function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: bool
   return finishSkillTrace(learnBoundary(settleOperation(state, event, at), firstActivity, expected, config.sensoryRewards), false);
 }
 
-export function initializeRuntime(): { config: RuntimeConfig; state: RuntimeState } {
-  const { config, world, belief, emotions, satisfaction } = runtimeSeed();
+export function initializeRuntime(dayOffset = 0): { config: RuntimeConfig; state: RuntimeState } {
+  const seed = runtimeSeed();
+  if (!Number.isSafeInteger(dayOffset) || dayOffset < 0 || dayOffset % daySeconds !== 0) throw new Error("Invalid seed day");
+  const { config, emotions, satisfaction } = seed;
+  const initialRegion = seed.world.region;
+  const region = { ...initialRegion, occurredAt: worldTime(initialRegion.occurredAt + dayOffset),
+    nextWeatherAt: initialRegion.nextWeatherAt === null ? null : worldTime(initialRegion.nextWeatherAt + dayOffset) };
+  const world = { ...seed.world, at: worldTime(seed.world.at + dayOffset), region, regionHistory: [region] };
+  const belief = { ...seed.belief, facts: seed.belief.facts.map(fact => ({ ...fact, observedAt: worldTime(fact.observedAt + dayOffset) })) };
   let state: RuntimeState = {
     execution: beginExecution(world), belief, intention: null, emotions, satisfaction,
     activityBase: { at: world.at, sequence: 0, decisions: 0 }, conversationBoundary: null,

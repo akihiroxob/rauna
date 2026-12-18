@@ -6,7 +6,9 @@ import { driveRuntime } from "./runtime-driver.js";
 import { runtimeConversationAdapter, type RuntimeModelEnv } from "./runtime-model-config.js";
 import type { ConversationInput } from "../application/runtime-conversation.js";
 import { subjectiveState } from "../domain/subjective-state.js";
-import { realTime, worldTime } from "../domain/time.js";
+import { breakfastSeed } from "../config/breakfast-seed.js";
+import { spaceOf } from "../domain/local-world.js";
+import { daySeconds, WORLD_EPOCH_MS, realTime, worldTime } from "../domain/time.js";
 import { SqliteRuntime, type RuntimeTrigger, type StoredRuntime } from "./sqlite-runtime.js";
 
 // The new life simulation has its own SQLite-backed world. The existing chat
@@ -54,7 +56,41 @@ export class MilnaRuntime extends DurableObject<RuntimeModelEnv> {
     if (scheduled === null || scheduled <= Date.now() || scheduled > desired) await this.ctx.storage.setAlarm(desired);
   }
 
+  private deviceTarget(now: number) {
+    const target = worldTime(Math.max(breakfastSeed.startsAt, Math.floor((now - WORLD_EPOCH_MS) / 1000)));
+    const dayOffset = Math.max(0, Math.floor((target - breakfastSeed.startsAt) / daySeconds) * daySeconds);
+    this.repository.open(runtimeWorldId, realTime(now), dayOffset);
+    return target;
+  }
+
+  async deviceSession() {
+    await this.ctx.storage.put("device-clock", true);
+    const worldNow = this.deviceTarget(Date.now());
+    await this.ensureAlarmAt(Date.now() + 30 * 60_000);
+    await this.advance(worldNow, "device_open");
+    const stored = this.repository.open(runtimeWorldId, realTime(Date.now()));
+    await this.ensureAlarmAt(Date.now() + 30 * 60_000);
+    const { state, checkpoint } = stored;
+    const location = spaceOf(state.execution.local, state.belief.agentId);
+    const sleeping = state.execution.running?.operation.kind === "rest" &&
+      state.commitments.some(item => item.purpose === "sleep" && item.status === "active" && item.locationId === location);
+    return { worldNow, cursor: checkpoint.simulatedTo, caughtUp: checkpoint.phase === "settled" && checkpoint.simulatedTo >= worldNow,
+      location, activity: sleeping ? "sleep" : state.execution.running?.operation.kind ?? "idle",
+      emotions: state.emotions, phase: checkpoint.phase };
+  }
+
+  async deviceChat(input: ConversationInput) {
+    await this.ctx.storage.put("device-clock", true);
+    const result = await this.chat(input, this.deviceTarget(Date.now()));
+    await this.ensureAlarmAt(Date.now() + 30 * 60_000);
+    return result;
+  }
+
   async alarm() {
+    if (await this.ctx.storage.get("device-clock")) {
+      await this.deviceSession();
+      return;
+    }
     const stored = this.repository.open(runtimeWorldId, realTime(Date.now()));
     if (stored.checkpoint.simulatedTo < stored.checkpoint.requestedTarget ||
         stored.checkpoint.phase === "conversation_barrier" || this.repository.nextConversation(runtimeWorldId)) {
