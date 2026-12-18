@@ -19,7 +19,7 @@ const ASLEEP: (i32, i32) = (19, 160);
 const ASLEEP_SIZE: usize = 138;
 
 enum Model {
-    Awake(Milna),
+    Awake(Box<Milna>),
     Asleep(Renderer),
 }
 
@@ -72,7 +72,7 @@ impl Room {
             // Each viewer owns tile buffers and ESP32 render workers.
             self.model = None;
             let model = match state.occupancy {
-                Occupancy::Present => Some(Model::Awake(Milna::new(COLOR_KEY)?)),
+                Occupancy::Present => Some(Model::Awake(Box::new(Milna::new(COLOR_KEY)?))),
                 Occupancy::Sleeping => {
                     let mut model = Renderer::at_size(&MILNA_SLEEP.0, ASLEEP_SIZE)?;
                     model.set_background(COLOR_KEY);

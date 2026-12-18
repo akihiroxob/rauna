@@ -2,7 +2,7 @@
 
 import copy
 import json
-from math import pi, sin
+from math import cos, pi, radians, sin
 from pathlib import Path
 import struct
 import sys
@@ -17,6 +17,14 @@ A3D_TOOLS = Path.home() / "Workspace" / "rauna-3d-lab" / "a3d" / "tools"
 
 # 変換後の番号は GLB に入っている順番で決まる。
 CLIPS = ["idle", "call", "happy", "curious", "wave", "walk", "thinking", "notice_hello"]
+# 続けて繰り返せる区間だけを使う。始まりと終わりは描画側の補間でつなぐ。
+HOBBIES = {
+    "read_book": (30, 175),
+    "draw_picture": (31, 193),
+    "window_watch": (30, 180),
+}
+PROPS = ["book", "drawing", "pencil"]
+PALETTE = 16
 # walk の1周期。前進は部屋の中の位置で表すので取り除く。
 STROLL = ("stroll", "walk", 20 / 30, 56.5 / 30)
 SIZE = 256
@@ -89,40 +97,130 @@ def mouths(texture):
     return bytes(data)
 
 
+def to_gltf(point):
+    x, y, z = point
+    return x, z, -y
+
+
+def quaternion(degrees):
+    """rig.json と同じ Rz Ry Rx の回転を、glTF の座標で表す。"""
+    (cx, sx), (cy, sy), (cz, sz) = (
+        (cos(radians(value) / 2), sin(radians(value) / 2)) for value in degrees
+    )
+    w = cx * cy * cz + sx * sy * sz
+    axis = (
+        sx * cy * cz - cx * sy * sz,
+        cx * sy * cz + sx * cy * sz,
+        cx * cy * sz - sx * sy * cz,
+    )
+    return (*to_gltf(axis), w)
+
+
+def add_props(scene, hobbies):
+    """Add the hand-held props as rigid nodes that are shown only in their clips."""
+    from a3d_scene import (
+        ANIM_ROTATION, ANIM_SCALE, ANIM_TRANSLATION, Channel, Material, Mesh, Node, Texture,
+    )
+
+    data = json.loads((SOURCE / "props.json").read_text())
+    vertices = {
+        name: [tuple(data["meshes"][name][at:at + 6]) for at in range(0, len(data["meshes"][name]), 6)]
+        for name in PROPS
+    }
+    colors = sorted({vertex[3:] for mesh in vertices.values() for vertex in mesh})
+    pixels = [encode(color) for color in colors] + [0] * (PALETTE**2 - len(colors))
+    # 面の陰影は色に入っているので、法線を持たせずそのままの色で描く。
+    scene.textures.append(
+        Texture("props", PALETTE, PALETTE, pixels=struct.pack(f"<{PALETTE**2}H", *pixels))
+    )
+    scene.materials.append(Material("props", texture_index=len(scene.textures) - 1))
+    for name in PROPS:
+        unique = sorted(set(vertices[name]))
+        index_of = {vertex: index for index, vertex in enumerate(unique)}
+        cells = [divmod(colors.index(vertex[3:]), PALETTE) for vertex in unique]
+        scene.meshes.append(Mesh(
+            name,
+            positions=[to_gltf(vertex[:3]) for vertex in unique],
+            texcoords=[((x + 0.5) / PALETTE, (y + 0.5) / PALETTE) for y, x in cells],
+            indices=[index_of[vertex] for vertex in vertices[name]],
+            material_index=len(scene.materials) - 1,
+        ))
+        node = len(scene.nodes)
+        hidden = (0.0, 0.0, 0.0)
+        # 大きさ0でも位置は全体の範囲に入るので、体の中に置く。
+        scene.nodes.append(Node(
+            name, mesh_index=len(scene.meshes) - 1, translation=(0.0, 1.2, 0.0), scale=hidden,
+        ))
+        for clip in scene.clips:
+            start, end = hobbies.get(clip.name, (0, 0))
+            frames = data["tracks"].get(clip.name, [])[start:end + 1]
+            poses = [item for frame in frames for item in frame if item["mesh"] == name]
+            if not poses:
+                clip.channels.append(Channel(node, ANIM_SCALE, times=[0.0], values=[hidden]))
+                continue
+            if len(poses) != len(frames) or any(pose["scale"] != 1 for pose in poses):
+                raise SystemExit(f"{name} is not held throughout {clip.name}")
+            times = [index / data["fps"] for index in range(len(poses))]
+            clip.channels += [
+                Channel(node, ANIM_SCALE, times=[0.0], values=[(1.0, 1.0, 1.0)]),
+                Channel(node, ANIM_TRANSLATION, times=times, values=[to_gltf(pose["pos"]) for pose in poses]),
+                Channel(node, ANIM_ROTATION, times=times, values=[quaternion(pose["rot"]) for pose in poses]),
+            ]
+
+
 def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(A3D_TOOLS))
     from a3d_gltf import convert
     from a3d_scene import ANIM_ROTATION, ANIM_TRANSLATION, build_container
 
-    scene = convert(HANDOFF / "glb" / "lod2" / "home.glb", clips=CLIPS, max_texture=SIZE)
-    if [clip.name for clip in scene.clips] != CLIPS:
-        raise SystemExit("The converter changed the clip order")
+    scene = convert(HANDOFF / "glb" / "lod2" / "home.glb", clips=[*CLIPS, *HOBBIES], max_texture=SIZE)
+    if {clip.name for clip in scene.clips} != {*CLIPS, *HOBBIES}:
+        raise SystemExit("The converter dropped a clip")
     stroll_name, walk, start, end = STROLL
-    stroll = copy.deepcopy(scene.clips[CLIPS.index(walk)])
+    clips = {clip.name: clip for clip in scene.clips}
+    stroll = copy.deepcopy(clips[walk])
     stroll.name = stroll_name
     trim(stroll, start, end, ANIM_ROTATION)
     root, = (channel for channel in stroll.channels if channel.path == ANIM_TRANSLATION)
     root.values = [(x, y, 0.0) for x, y, _ in root.values]
     scene.clips.append(stroll)
-    (ROOT / "assets" / "MilnaHome.a3d").write_bytes(build_container(scene))
-
-    source_texture, = scene.textures
-    texture = struct.unpack(f"<{SIZE * SIZE}H", source_texture.pixels)
 
     rig = json.loads((SOURCE / "rig.json").read_text())
+    fps = rig["motion_fps"]
+    for name, (start, end) in HOBBIES.items():
+        trim(clips[name], start / fps, end / fps, ANIM_ROTATION)
+    # 窓のほうを向く回転は、部屋での体の向きとして描画側で付ける。
+    turn, = (
+        channel for channel in clips["window_watch"].channels
+        if channel.path == ANIM_ROTATION and scene.nodes[channel.target_node].name == "Root"
+    )
+    turn.times, turn.values = [0.0], [(0.0, 0.0, 0.0, 1.0)]
+    source_texture, = scene.textures
+    add_props(scene, HOBBIES)
+    (ROOT / "assets" / "MilnaHome.a3d").write_bytes(build_container(scene))
+
+    texture = struct.unpack(f"<{SIZE * SIZE}H", source_texture.pixels)
+
     patch = json.loads((SOURCE / "manifest.json").read_text())["patch"][str(SIZE)]
     tracks = []
-    for name in CLIPS:
+    for name in [clip.name for clip in scene.clips]:
+        if name == stroll_name:
+            tracks.append((name, stroll.duration_ms, [(0, "neutral")]))
+            continue
         clip = rig["clips"][name]
+        if name in HOBBIES:
+            (face,) = {sample["face"] for sample in clip["samples"][slice(*HOBBIES[name])]}
+            tracks.append((name, clips[name].duration_ms, [(0, face)]))
+            continue
         track = []
         for index, sample in enumerate(clip["samples"]):
             face = sample.get("face", "neutral")
             if not track or track[-1][1] != face:
                 track.append((round(index * 1000 / rig["motion_fps"]), face))
         tracks.append((name, round(clip["duration"] * 1000), track))
-    tracks.append((stroll_name, stroll.duration_ms, [(0, "neutral")]))
-    faces = ["neutral"] + sorted({face for _, _, track in tracks for _, face in track} - {"neutral"})
+    used = {face for _, _, track in tracks for _, face in track}
+    faces = ["neutral"] + sorted(used - {"neutral"})
 
     left, top, width, height = patch["rect"]
     mouth_left, mouth_top, mouth_width, _ = MOUTH

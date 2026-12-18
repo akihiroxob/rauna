@@ -10,6 +10,9 @@ pub enum Clip {
     Walk,
     Thinking,
     NoticeHello,
+    ReadBook,
+    DrawPicture,
+    WindowWatch,
     Stroll,
 }
 
@@ -17,19 +20,21 @@ pub enum Clip {
 pub enum Face {
     Neutral,
     Closed,
+    Down,
     Half,
     Happy,
     Right,
     Thinking,
+    Up,
 }
 
 pub const FACE_RECT: [usize; 4] = [56, 32, 147, 56];
-pub const FACES: usize = 6;
+pub const FACES: usize = 8;
 pub const MOUTH_RECT: [usize; 4] = [119, 83, 18, 20];
 pub const MOUTHS: usize = 6;
 
 /// 動きごとの長さと、表情が変わる時刻。単位はミリ秒。
-pub const CLIPS: [(f32, &[(u16, Face)]); 9] = [
+pub const CLIPS: [(f32, &[(u16, Face)]); 12] = [
     (
         5000.0,
         &[
@@ -105,6 +110,24 @@ pub const CLIPS: [(f32, &[(u16, Face)]); 9] = [
             (433, Face::Neutral),
             (1367, Face::Happy),
             (2500, Face::Neutral),
+        ],
+    ),
+    (
+        4833.0,
+        &[
+            (0, Face::Down),
+        ],
+    ),
+    (
+        5400.0,
+        &[
+            (0, Face::Down),
+        ],
+    ),
+    (
+        5000.0,
+        &[
+            (0, Face::Up),
         ],
     ),
     (

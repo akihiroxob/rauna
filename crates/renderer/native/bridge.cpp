@@ -30,6 +30,7 @@ using TileCallback = void (*)(
 struct Pose {
     float translation[3];
     float rotation[4];
+    float scale[3];
 };
 
 struct Renderer {
@@ -70,7 +71,17 @@ void render_fade_pose(Renderer& renderer, float dt_ms) {
         for (uint32_t node = 0; node < renderer.fade_from.size(); ++node) {
             const auto& from = renderer.fade_from[node];
             Pose to{};
-            scene.nodeTR(node, to.translation, to.rotation);
+            scene.nodeTRS(node, to.translation, to.rotation, to.scale);
+            const bool appears = from.scale[0] == 0.0f;
+            for (int axis = 0; axis < 3; ++axis) {
+                to.scale[axis] = from.scale[axis]
+                    + (to.scale[axis] - from.scale[axis]) * amount;
+            }
+            scene.setNodeScale(node, to.scale);
+            // A hidden prop grows in the hand, not from where it was last held.
+            if (appears) {
+                continue;
+            }
             for (int axis = 0; axis < 3; ++axis) {
                 to.translation[axis] = from.translation[axis]
                     + (to.translation[axis] - from.translation[axis]) * amount;
@@ -285,7 +296,7 @@ int renderer_fade_to_clip(void* handle, uint32_t index, uint32_t fade_ms) {
     renderer->fade_from.resize(scene.nodeCount());
     for (uint32_t node = 0; node < scene.nodeCount(); ++node) {
         auto& pose = renderer->fade_from[node];
-        scene.nodeTR(node, pose.translation, pose.rotation);
+        scene.nodeTRS(node, pose.translation, pose.rotation, pose.scale);
     }
     if (!renderer->viewer.selectClip(index)) {
         return 0;

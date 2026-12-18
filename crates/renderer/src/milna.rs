@@ -1,6 +1,9 @@
 //! 起きているミルナの居場所・動き・表情・口を、振る舞いに合わせて選ぶ。
 
-use std::f32::consts::PI;
+use std::{
+    f32::consts::{PI, TAU},
+    hash::{BuildHasher, RandomState},
+};
 
 use rauna_app::room::Acting;
 
@@ -20,25 +23,56 @@ const MOUTH_PIXELS: &[u8; MOUTH_BYTES * MOUTHS] =
 
 /// 口の開きが一段変わる量。`mouths.bin` は0から始まる等間隔の段階を持つ。
 const MOUTH_STEP: f32 = 0.14;
+const BLINK_MS: f32 = 4300.0;
 const FADE_MS: u32 = 280;
 const REST_FADE_MS: u32 = 450;
-/// 体の向き。0は部屋での斜めの向きで、増えるとこちらへ回る。
+/// 体の向き。0は左手前を向き、増えると本人の左へ回る。
 const FACING: f32 = 0.40;
-const COMING: f32 = 0.25;
-const LEAVING: f32 = COMING + PI;
+/// 画面の真下へ歩くときの向き。
+const TOWARD_VIEWER: f32 = 0.50;
 const TURN_MS: f32 = 220.0;
 
-const WALK_MS: f32 = 3400.0;
-/// 呼ばれたあと、何もなければ奥へ戻るまでの時間。
+/// 床の奥行きは画面では縮んで見えるので、縦の移動を長く数える。
+const DEPTH: f32 = 2.6;
+const WALK_PER_MS: f32 = 0.05;
+/// 呼ばれたあと、何もなければ自分の過ごし方に戻るまでの時間。
 const STAY_MS: f32 = 20_000.0;
+/// 一つのことを続ける時間。
+const HOBBY_MS: f32 = 30_000.0;
 
 /// モデルを描く正方形の一辺。
 pub const SIZE: usize = 234;
 /// 等倍のとき、正方形の中心から足元までの長さ。
 const FOOT: f32 = 75.0;
-/// 足元の位置と大きさ。奥と手前の間をまっすぐ歩く。
-const FAR: [f32; 3] = [292.0, 338.0, 0.80];
-const NEAR: [f32; 3] = [250.0, 402.0, 1.16];
+/// 呼ばれたときと会話中に立つ、足元の位置。
+const NEAR: [f32; 2] = [250.0, 402.0];
+
+/// 一人で過ごす場所と、そこですること。
+struct Hobby {
+    place: [f32; 2],
+    turn: f32,
+    clip: Clip,
+}
+
+const HOBBIES: [Hobby; 3] = [
+    Hobby {
+        place: [196.0, 350.0],
+        turn: 0.30,
+        clip: Clip::ReadBook,
+    },
+    // 窓の前で、外を見上げる。
+    Hobby {
+        place: [236.0, 318.0],
+        turn: 2.80,
+        clip: Clip::WindowWatch,
+    },
+    Hobby {
+        place: [300.0, 340.0],
+        turn: 0.0,
+        clip: Clip::DrawPicture,
+    },
+];
+
 /// 描画が止まっていた間の動きを、一度に飛ばさない。
 const MAX_STEP_MS: f32 = 250.0;
 
@@ -48,18 +82,20 @@ const GREETING: &[Clip] = &[Clip::NoticeHello, Clip::Wave, Clip::Happy];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
-    /// 奥で一人で過ごしている。
-    Alone,
+    /// 一人で過ごしている。次のことを始めるまでの残り時間を持つ。
+    Busy(f32),
+    /// 次に過ごす場所へ歩いている。
+    Strolling,
     Coming,
     Greeting,
-    /// 手前で待っている。奥へ戻るまでの残り時間を持つ。
+    /// 手前で待っている。自分の過ごし方に戻るまでの残り時間を持つ。
     Here(f32),
-    Leaving,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Motion {
     Idle,
+    Hobby,
     Walk,
     Greet,
     Think,
@@ -88,8 +124,9 @@ pub struct Milna {
     renderer: Renderer,
     _model: Model,
     stage: Stage,
-    /// 0が奥、1が手前。
-    nearness: f32,
+    hobby: usize,
+    /// 画面での足元の位置。
+    place: [f32; 2],
     scale: f32,
     turn: f32,
     motion: Motion,
@@ -112,11 +149,13 @@ impl Milna {
         renderer.set_background(background);
         // 距離は最初の描画で決まり、先に向きを変えると合わせ直されない。
         renderer.render(0.0, |_, _, _| {})?;
+        let hobby = RandomState::new().hash_one(0) as usize % HOBBIES.len();
         Ok(Self {
             renderer,
             _model: model,
-            stage: Stage::Alone,
-            nearness: 0.0,
+            stage: Stage::Busy(HOBBY_MS),
+            hobby,
+            place: HOBBIES[hobby].place,
             scale: 1.0,
             turn: 0.0,
             motion: Motion::Idle,
@@ -130,10 +169,10 @@ impl Milna {
         })
     }
 
-    /// 部屋に触れて呼ぶ。奥にいれば歩いてきて、手前にいれば応える。
+    /// 部屋に触れて呼ぶ。離れていれば手を止めて歩いてきて、手前にいれば応える。
     pub fn call(&mut self) {
         self.stage = match self.stage {
-            Stage::Alone | Stage::Leaving => Stage::Coming,
+            Stage::Busy(_) | Stage::Strolling => Stage::Coming,
             Stage::Here(_) => Stage::Greeting,
             stage => stage,
         };
@@ -148,15 +187,17 @@ impl Milna {
         let motion = match (acting, self.stage) {
             (Acting::Thinking, _) => Motion::Think,
             (Acting::Talking, _) => Motion::Talk,
-            (_, Stage::Coming | Stage::Leaving) => Motion::Walk,
+            (_, Stage::Coming | Stage::Strolling) => Motion::Walk,
             (_, Stage::Greeting) => Motion::Greet,
-            _ => Motion::Idle,
+            (_, Stage::Busy(_)) => Motion::Hobby,
+            (_, Stage::Here(_)) => Motion::Idle,
         };
         self.choose_clip(motion)?;
         self.draw_face()?;
         self.dt_ms = dt_ms;
 
-        let [x, foot, scale] = std::array::from_fn(|i| FAR[i] + (NEAR[i] - FAR[i]) * self.nearness);
+        let [x, foot] = self.place;
+        let scale = scale_at(foot);
         self.renderer.zoom(self.scale / scale);
         self.scale = scale;
         let half = SIZE as f32 / 2.0;
@@ -176,34 +217,47 @@ impl Milna {
         if acting != Acting::Resting {
             // 会話の前には録音などの画面があり、その間に手前まで来たことにする。
             if !matches!(self.stage, Stage::Here(_)) {
-                self.nearness = 1.0;
+                self.place = NEAR;
                 self.turn_to(FACING);
             }
             self.stage = Stage::Here(STAY_MS);
         }
-        let direction = match self.stage {
-            Stage::Alone => 0.0,
-            Stage::Coming => COMING,
-            Stage::Leaving => LEAVING,
-            Stage::Greeting | Stage::Here(_) => FACING,
+        let hobby = &HOBBIES[self.hobby];
+        let target = match self.stage {
+            Stage::Coming => Some(NEAR),
+            Stage::Strolling => Some(hobby.place),
+            Stage::Busy(_) | Stage::Greeting | Stage::Here(_) => None,
         };
-        self.turn_to(self.turn + (direction - self.turn) * dt_ms / (dt_ms + TURN_MS));
+        let path = target.map(|[x, foot]| [x - self.place[0], (foot - self.place[1]) * DEPTH]);
+        let direction = match (path, self.stage) {
+            (Some([right, near]), _) => TOWARD_VIEWER + right.atan2(near),
+            (None, Stage::Busy(_)) => hobby.turn,
+            (None, _) => FACING,
+        };
+        let turn = nearest_turn(direction - self.turn);
+        self.turn_to(self.turn + turn * dt_ms / (dt_ms + TURN_MS));
 
-        // 進む向きに体が向くまでは、その場で足踏みしながら回る。
-        let step = (direction - self.turn).cos().max(0.0) * dt_ms / WALK_MS;
+        if let (Some(target), Some([right, near])) = (target, path) {
+            // 進む向きに体が向くまでは、その場で足踏みしながら回る。
+            let ahead = nearest_turn(direction - self.turn).cos().max(0.0);
+            let step = ahead * dt_ms * WALK_PER_MS;
+            let left = right.hypot(near);
+            if left > step {
+                let part = step / left;
+                for (place, target) in self.place.iter_mut().zip(target) {
+                    *place += (target - *place) * part;
+                }
+            } else {
+                self.place = target;
+                self.stage = if self.stage == Stage::Coming {
+                    Stage::Greeting
+                } else {
+                    Stage::Busy(HOBBY_MS)
+                };
+            }
+            return;
+        }
         match self.stage {
-            Stage::Coming => {
-                self.nearness = (self.nearness + step).min(1.0);
-                if self.nearness == 1.0 {
-                    self.stage = Stage::Greeting;
-                }
-            }
-            Stage::Leaving => {
-                self.nearness = (self.nearness - step).max(0.0);
-                if self.nearness == 0.0 {
-                    self.stage = Stage::Alone;
-                }
-            }
             Stage::Greeting if self.motion == Motion::Greet && self.clip_ends() => {
                 self.stage = Stage::Here(STAY_MS);
             }
@@ -211,11 +265,23 @@ impl Milna {
                 self.stage = if left > dt_ms {
                     Stage::Here(left - dt_ms)
                 } else {
-                    Stage::Leaving
+                    self.next_hobby()
                 };
             }
-            Stage::Alone | Stage::Greeting | Stage::Here(_) => {}
+            Stage::Busy(left) => {
+                self.stage = if left > dt_ms {
+                    Stage::Busy(left - dt_ms)
+                } else {
+                    self.next_hobby()
+                };
+            }
+            _ => {}
         }
+    }
+
+    fn next_hobby(&mut self) -> Stage {
+        self.hobby = (self.hobby + 1) % HOBBIES.len();
+        Stage::Strolling
     }
 
     fn turn_to(&mut self, turn: f32) {
@@ -233,6 +299,7 @@ impl Milna {
         let changed = motion != self.motion;
         let clips = match motion {
             Motion::Idle => &[Clip::Idle],
+            Motion::Hobby => std::slice::from_ref(&HOBBIES[self.hobby].clip),
             Motion::Walk => &[Clip::Stroll],
             Motion::Greet => GREETING,
             Motion::Think => THINKING,
@@ -257,7 +324,7 @@ impl Milna {
         }
         self.clip_ms = 0.0;
         // 小数の定数から選ぶと Xtensa のコンパイラーが失敗するので、整数で渡す。
-        let fade = if motion == Motion::Idle {
+        let fade = if matches!(motion, Motion::Idle | Motion::Hobby) {
             REST_FADE_MS
         } else {
             FADE_MS
@@ -277,6 +344,12 @@ impl Milna {
             Face::Thinking
         } else {
             track[next.max(1) - 1].1
+        };
+        // 繰り返す区間にはまばたきが入っていない。
+        let face = match (self.motion, (self.clock_ms % BLINK_MS) as u32) {
+            (Motion::Hobby | Motion::Walk, 0..70 | 170..240) => Face::Half,
+            (Motion::Hobby | Motion::Walk, 70..170) => Face::Closed,
+            _ => face,
         };
         let opening = match self.motion {
             Motion::Talk => talking_mouth(self.clock_ms / 1000.0),
@@ -312,6 +385,16 @@ impl Milna {
             _ => Ok(()),
         }
     }
+}
+
+/// 手前ほど大きく見せる。部屋の遠近に合わせて、縦の位置だけで決める。
+fn scale_at(foot: f32) -> f32 {
+    1.16 + (foot - NEAR[1]) * 0.0056
+}
+
+/// 同じ向きになる回り方のうち、短いほう。
+fn nearest_turn(angle: f32) -> f32 {
+    (angle + PI).rem_euclid(TAU) - PI
 }
 
 /// B18.4 のビューアの話す口。0が閉じた状態で、最大は約0.7。
@@ -360,28 +443,50 @@ mod tests {
     }
 
     #[test]
-    fn a_call_brings_milna_near_and_she_returns_when_left_alone() {
+    fn milna_walks_from_one_hobby_to_the_next() {
         let mut milna = Milna::new(BACKGROUND).unwrap();
-        let far = height(&frame(&mut milna, Acting::Resting, 0.0));
-        run(&mut milna, Acting::Resting, 30.0);
-        assert_eq!(milna.stage, Stage::Alone);
-        milna.call();
-        run(&mut milna, Acting::Resting, 1.0);
-        assert_eq!((milna.stage, milna.clip), (Stage::Coming, Clip::Stroll));
-        run(&mut milna, Acting::Resting, 8.0);
-        assert!(matches!(milna.stage, Stage::Here(_)));
-        let near = height(&frame(&mut milna, Acting::Resting, 0.0));
-        assert!(near * 4 > far * 5, "{far}, {near}");
-        // もう一度触れると応えて、戻るまでの時間を数え直す。
-        run(&mut milna, Acting::Resting, 10.0);
-        milna.call();
-        run(&mut milna, Acting::Resting, 0.1);
-        assert_eq!(milna.motion, Motion::Greet);
-        run(&mut milna, Acting::Resting, 15.0);
-        assert!(matches!(milna.stage, Stage::Here(_)));
-        run(&mut milna, Acting::Resting, 20.0);
-        assert_eq!((milna.stage, milna.nearness), (Stage::Alone, 0.0));
-        assert_eq!(height(&frame(&mut milna, Acting::Resting, 0.0)), far);
+        let mut seen = Vec::new();
+        for _ in &HOBBIES {
+            run(&mut milna, Acting::Resting, 2.0);
+            assert!(matches!(milna.stage, Stage::Busy(_)));
+            let hobby = &HOBBIES[milna.hobby];
+            assert_eq!((milna.place, milna.clip), (hobby.place, hobby.clip));
+            seen.push(milna.hobby);
+            milna.stage = Stage::Busy(0.0);
+            run(&mut milna, Acting::Resting, 0.5);
+            assert_eq!((milna.stage, milna.clip), (Stage::Strolling, Clip::Stroll));
+            run(&mut milna, Acting::Resting, 8.0);
+        }
+        seen.sort();
+        assert_eq!(seen, [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_call_interrupts_any_hobby_and_milna_resumes_one_when_left_alone() {
+        for (hobby, start) in HOBBIES.iter().enumerate() {
+            let mut milna = Milna::new(BACKGROUND).unwrap();
+            milna.hobby = hobby;
+            milna.place = start.place;
+            run(&mut milna, Acting::Resting, 2.0);
+            let far = height(&frame(&mut milna, Acting::Resting, 0.0));
+            milna.call();
+            run(&mut milna, Acting::Resting, 1.0);
+            assert_eq!((milna.stage, milna.clip), (Stage::Coming, Clip::Stroll));
+            run(&mut milna, Acting::Resting, 8.0);
+            assert!(matches!(milna.stage, Stage::Here(_)));
+            let near = height(&frame(&mut milna, Acting::Resting, 0.0));
+            assert!(near > far, "{far}, {near}");
+            // もう一度触れると応えて、戻るまでの時間を数え直す。
+            run(&mut milna, Acting::Resting, 10.0);
+            milna.call();
+            run(&mut milna, Acting::Resting, 0.1);
+            assert_eq!(milna.motion, Motion::Greet);
+            run(&mut milna, Acting::Resting, 15.0);
+            assert!(matches!(milna.stage, Stage::Here(_)));
+            run(&mut milna, Acting::Resting, 16.0);
+            assert!(matches!(milna.stage, Stage::Busy(_)));
+            assert_ne!(milna.hobby, hobby);
+        }
     }
 
     #[test]
@@ -389,7 +494,7 @@ mod tests {
         let mut milna = Milna::new(BACKGROUND).unwrap();
         for acting in [Acting::Thinking, Acting::Talking, Acting::Attending] {
             run(&mut milna, acting, 60.0);
-            assert_eq!((milna.stage, milna.nearness), (Stage::Here(STAY_MS), 1.0));
+            assert_eq!((milna.stage, milna.place), (Stage::Here(STAY_MS), NEAR));
         }
         run(&mut milna, Acting::Resting, 10.0);
         assert!(matches!(milna.stage, Stage::Here(_)));
