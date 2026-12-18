@@ -126,6 +126,12 @@ test("the local physics preview shows the seeded world without advancing the cha
     assert.equal(preview.region.occurredAt, 25320);
     assert.equal(preview.rngState, 12345);
     assert.equal(preview.local.components.nutrition.apple_001.servings, 1);
+    const breakfast = await (await worker.dispatchFetch(host + "/demo/world/physics?scenario=breakfast&at=25391")).json();
+    assert.equal(breakfast.local.entities.apple_001.exists, false);
+    assert.equal(breakfast.operationHistory.at(-1).status, "completed");
+    const water = await (await worker.dispatchFetch(host + "/demo/world/physics?scenario=water&at=25391")).json();
+    assert.equal(water.local.components.nutrition.water_001.servings, 2);
+    assert.equal(water.local.components.body.milna.hydration, 1);
     assert.deepEqual(await (await worker.dispatchFetch(host + "/demo/world")).json(), initial);
     assert.equal((await worker.dispatchFetch(host + "/demo/world/physics?at=NaN")).status, 400);
   } finally {

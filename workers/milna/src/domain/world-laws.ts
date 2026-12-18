@@ -3,7 +3,7 @@ import { spaceOf, type Body, type LocalWorld } from "./local-world.js";
 
 export type Motion = "idle" | "move" | "rest";
 
-function clamp(value: number): number {
+export function clamp(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 

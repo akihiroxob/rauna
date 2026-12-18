@@ -34,6 +34,18 @@ curl 'http://localhost:8796/demo/world/physics?at=27000'
 
 `regionHistory` は地域の天候履歴、`local.environments.garden.wetness` は庭の湿り気、`local.components.body.milna` はミルナの身体の値。プレビューの計算はその場で終わる。保存済みのデモを進める操作は、上の `/demo/advance` を使う。
 
+### 操作の完了前後を見る
+
+朝食の試験は台所への移動、リンゴの把持、摂取を順に実行する。7時3分10秒では食べている途中で、7時3分11秒には食べ終わる。水の試験ではリンゴを食べる代わりに水を1単位飲む。
+
+```sh
+curl 'http://localhost:8796/demo/world/physics?scenario=breakfast&at=25390'
+curl 'http://localhost:8796/demo/world/physics?scenario=breakfast&at=25391'
+curl 'http://localhost:8796/demo/world/physics?scenario=water&at=25391'
+```
+
+`running` に実行中の操作、`operationHistory` に開始・完了・失敗の記録が入る。食べ終えたリンゴは `local.entities.apple_001.exists` が false になる。水を飲み終えると `local.components.nutrition.water_001.servings` は3から2に減る。
+
 ## テストする
 
 ```sh

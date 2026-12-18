@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=browser --external:cloudflare:workers --format=esm --outfile=.build/worker.mjs",
-    "test": "npm run build && esbuild src/application/breakfast-world.ts src/domain/local-world.ts src/domain/time.ts src/domain/world-physics.ts src/infrastructure/migrations/index.ts --bundle --format=esm --outdir=.build/test --out-extension:.js=.mjs && node --test",
+    "test": "npm run build && esbuild src/application/breakfast-world.ts src/domain/local-world.ts src/domain/operation-execution.ts src/domain/time.ts src/domain/world-physics.ts src/infrastructure/migrations/index.ts --bundle --format=esm --outdir=.build/test --out-extension:.js=.mjs && node --test",
     "dev": "wrangler dev --local --var LOCAL_DEMO:1",
     "dev:ollama": "wrangler dev --local --ip 127.0.0.1 --var LOCAL_DEMO:1 --var MILNA_OLLAMA_MODEL:qwen3:4b"
   },
