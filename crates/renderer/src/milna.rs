@@ -5,7 +5,7 @@ use std::{
     hash::{BuildHasher, RandomState},
 };
 
-use rauna_app::room::{Acting, Attire};
+use rauna_app::room::{Acting, Attire, Pastime};
 
 use crate::{AlignedAsset, MILNA_HOME, Renderer, renderer_fade_to_clip, renderer_patch_texture};
 use motion::{CLIPS, FACE_RECT, FACES, Face, MOUTH_RECT, MOUTHS};
@@ -52,6 +52,8 @@ const WALK_PER_MS: f32 = 0.05;
 const STAY_MS: f32 = 20_000.0;
 /// 一つのことを続ける時間。
 const HOBBY_MS: f32 = 30_000.0;
+/// 予定になっていることを続ける時間。合間に少しだけほかのことをする。
+const PLAN_MS: f32 = 90_000.0;
 
 /// モデルを描く正方形の一辺。
 pub const SIZE: usize = 234;
@@ -65,26 +67,54 @@ struct Hobby {
     place: [f32; 2],
     turn: f32,
     clip: Clip,
+    ms: f32,
 }
 
-const HOBBIES: [Hobby; 3] = [
-    Hobby {
-        place: [196.0, 350.0],
-        turn: 0.30,
-        clip: Clip::ReadBook,
-    },
-    // 窓の前で、外を見上げる。
-    Hobby {
-        place: [236.0, 318.0],
-        turn: 2.80,
-        clip: Clip::WindowWatch,
-    },
-    Hobby {
-        place: [300.0, 340.0],
-        turn: 0.0,
-        clip: Clip::DrawPicture,
-    },
-];
+const READ: Hobby = Hobby {
+    place: [196.0, 350.0],
+    turn: 0.30,
+    clip: Clip::ReadBook,
+    ms: HOBBY_MS,
+};
+/// 窓の前で、外を見上げる。
+const WINDOW: Hobby = Hobby {
+    place: [236.0, 318.0],
+    turn: 2.80,
+    clip: Clip::WindowWatch,
+    ms: HOBBY_MS,
+};
+const DRAW: Hobby = Hobby {
+    place: [300.0, 340.0],
+    turn: 0.0,
+    clip: Clip::DrawPicture,
+    ms: HOBBY_MS,
+};
+const STUDY: Hobby = Hobby {
+    place: [300.0, 340.0],
+    turn: 0.0,
+    clip: Clip::Study,
+    ms: PLAN_MS,
+};
+const SNACK: Hobby = Hobby {
+    place: [248.0, 352.0],
+    turn: 0.30,
+    clip: Clip::EatSnack,
+    ms: HOBBY_MS,
+};
+
+/// 過ごし方ごとに、順番にすること。予定があれば、それを先頭に置く。
+fn hobbies(pastime: Pastime) -> &'static [Hobby] {
+    const LONG_READ: Hobby = Hobby {
+        ms: PLAN_MS,
+        ..READ
+    };
+    match pastime {
+        Pastime::Free => &[READ, WINDOW, DRAW],
+        Pastime::Reading => &[LONG_READ, WINDOW],
+        Pastime::Studying => &[STUDY, WINDOW],
+        Pastime::Afternoon => &[READ, SNACK, DRAW, WINDOW],
+    }
+}
 
 /// 描画が止まっていた間の動きを、一度に飛ばさない。
 const MAX_STEP_MS: f32 = 250.0;
@@ -137,6 +167,7 @@ pub struct Milna {
     renderer: Renderer,
     _model: Model,
     stage: Stage,
+    pastime: Pastime,
     hobby: usize,
     /// 画面での足元の位置。
     place: [f32; 2],
@@ -153,7 +184,7 @@ pub struct Milna {
 }
 
 impl Milna {
-    pub fn new(background: u16, attire: Attire) -> Result<Self, &'static str> {
+    pub fn new(background: u16, attire: Attire, pastime: Pastime) -> Result<Self, &'static str> {
         let asset: &[u8] = match attire {
             Attire::Home => &MILNA_HOME.0,
             Attire::Pajamas => &PAJAMAS.0,
@@ -171,13 +202,20 @@ impl Milna {
         renderer.set_background(background);
         // 距離は最初の描画で決まり、先に向きを変えると合わせ直されない。
         renderer.render(0.0, |_, _, _| {})?;
-        let hobby = RandomState::new().hash_one(0) as usize % HOBBIES.len();
+        let hobbies = hobbies(pastime);
+        let hobby = match pastime {
+            Pastime::Reading | Pastime::Studying => 0,
+            Pastime::Free | Pastime::Afternoon => {
+                RandomState::new().hash_one(0) as usize % hobbies.len()
+            }
+        };
         Ok(Self {
             renderer,
             _model: model,
-            stage: Stage::Busy(HOBBY_MS),
+            stage: Stage::Busy(hobbies[hobby].ms),
+            pastime,
             hobby,
-            place: HOBBIES[hobby].place,
+            place: hobbies[hobby].place,
             scale: 1.0,
             turn: 0.0,
             motion: Motion::Idle,
@@ -198,6 +236,25 @@ impl Milna {
             Stage::Here(_) => Stage::Greeting,
             stage => stage,
         };
+    }
+
+    /// 次の予定の時刻になったら、していたことをやめて移る。
+    pub fn follow(&mut self, pastime: Pastime) {
+        if pastime == self.pastime {
+            return;
+        }
+        self.pastime = pastime;
+        if matches!(self.stage, Stage::Busy(_) | Stage::Strolling) {
+            self.hobby = 0;
+            self.stage = Stage::Strolling;
+        } else {
+            // こちらにいる間は、離れるときに最初のことから始める。
+            self.hobby = hobbies(pastime).len() - 1;
+        }
+    }
+
+    fn hobby(&self) -> &'static Hobby {
+        &hobbies(self.pastime)[self.hobby]
     }
 
     /// 時間を進めて、描く正方形の左上を返す。
@@ -244,7 +301,7 @@ impl Milna {
             }
             self.stage = Stage::Here(STAY_MS);
         }
-        let hobby = &HOBBIES[self.hobby];
+        let hobby = self.hobby();
         let target = match self.stage {
             Stage::Coming => Some(NEAR),
             Stage::Strolling => Some(hobby.place),
@@ -274,7 +331,7 @@ impl Milna {
                 self.stage = if self.stage == Stage::Coming {
                     Stage::Greeting
                 } else {
-                    Stage::Busy(HOBBY_MS)
+                    Stage::Busy(hobby.ms)
                 };
             }
             return;
@@ -302,7 +359,7 @@ impl Milna {
     }
 
     fn next_hobby(&mut self) -> Stage {
-        self.hobby = (self.hobby + 1) % HOBBIES.len();
+        self.hobby = (self.hobby + 1) % hobbies(self.pastime).len();
         Stage::Strolling
     }
 
@@ -318,15 +375,16 @@ impl Milna {
     }
 
     fn choose_clip(&mut self, motion: Motion) -> Result<(), &'static str> {
-        let changed = motion != self.motion;
         let clips = match motion {
             Motion::Idle => &[Clip::Idle],
-            Motion::Hobby => std::slice::from_ref(&HOBBIES[self.hobby].clip),
+            Motion::Hobby => std::slice::from_ref(&self.hobby().clip),
             Motion::Walk => &[Clip::Stroll],
             Motion::Greet => GREETING,
             Motion::Think => THINKING,
             Motion::Talk => TALKING,
         };
+        // 同じ場所で次のことを始めるときは、歩かずに動きだけが変わる。
+        let changed = motion != self.motion || clips.len() == 1 && clips[0] != self.clip;
         if !changed {
             if clips.len() == 1 {
                 self.clip_ms %= CLIPS[self.clip as usize].0;
@@ -369,6 +427,7 @@ impl Milna {
         };
         // 繰り返す区間にはまばたきが入っていない。
         let face = match (self.motion, (self.clock_ms % BLINK_MS) as u32) {
+            _ if face == Face::Happy => face,
             (Motion::Hobby | Motion::Walk, 0..70 | 170..240) => Face::Half,
             (Motion::Hobby | Motion::Walk, 70..170) => Face::Closed,
             _ => face,
@@ -376,6 +435,7 @@ impl Milna {
         let opening = match self.motion {
             Motion::Talk => talking_mouth(self.clock_ms / 1000.0),
             Motion::Greet => greeting_mouth(self.clip_ms / 1000.0),
+            Motion::Hobby if self.clip == Clip::EatSnack => eating_mouth(self.clip_ms / 1000.0),
             _ => 0.0,
         };
         let mouth = ((opening / MOUTH_STEP).round() as usize).min(MOUTHS - 1);
@@ -431,6 +491,19 @@ fn greeting_mouth(seconds: f32) -> f32 {
     0.45 * (PI * progress).sin().powi(2)
 }
 
+/// B18.4 のビューアで、おやつをかじって噛む口。動きの始まりを省いた分だけ早い。
+fn eating_mouth(seconds: f32) -> f32 {
+    const BITE: f32 = 2.3;
+    let after = seconds - BITE;
+    let open = ((after + 0.45) / 0.65).clamp(0.0, 1.0);
+    let bite = 0.62 * (PI * open).sin().powi(2);
+    if !(0.2..1.2).contains(&after) {
+        return bite;
+    }
+    let chew = 0.10 + 0.20 * (after * 17.0).sin().powi(2);
+    chew * ((1.2 - after) * 5.0).min(1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,9 +540,7 @@ mod tests {
     #[test]
     fn every_outfit_is_different_and_the_same_size_on_screen() {
         let shown = |attire| {
-            let mut milna = Milna::new(BACKGROUND, attire).unwrap();
-            milna.hobby = 0;
-            milna.place = HOBBIES[0].place;
+            let mut milna = Milna::new(BACKGROUND, attire, Pastime::Reading).unwrap();
             run(&mut milna, Acting::Resting, 2.0);
             frame(&mut milna, Acting::Resting, 0.0)
         };
@@ -488,56 +559,104 @@ mod tests {
         }
     }
 
+    const PASTIMES: [Pastime; 4] = [
+        Pastime::Free,
+        Pastime::Reading,
+        Pastime::Studying,
+        Pastime::Afternoon,
+    ];
+
     #[test]
     fn milna_walks_from_one_hobby_to_the_next() {
-        let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
-        let mut seen = Vec::new();
-        for _ in &HOBBIES {
-            run(&mut milna, Acting::Resting, 2.0);
-            assert!(matches!(milna.stage, Stage::Busy(_)));
-            let hobby = &HOBBIES[milna.hobby];
-            assert_eq!((milna.place, milna.clip), (hobby.place, hobby.clip));
-            seen.push(milna.hobby);
-            milna.stage = Stage::Busy(0.0);
-            run(&mut milna, Acting::Resting, 0.5);
-            assert_eq!((milna.stage, milna.clip), (Stage::Strolling, Clip::Stroll));
-            run(&mut milna, Acting::Resting, 8.0);
+        for pastime in PASTIMES {
+            let mut milna = Milna::new(BACKGROUND, Attire::Home, pastime).unwrap();
+            let mut seen = Vec::new();
+            for _ in hobbies(pastime) {
+                run(&mut milna, Acting::Resting, 2.0);
+                assert!(matches!(milna.stage, Stage::Busy(_)));
+                let hobby = milna.hobby();
+                assert_eq!((milna.place, milna.clip), (hobby.place, hobby.clip));
+                seen.push(milna.hobby);
+                milna.stage = Stage::Busy(0.0);
+                run(&mut milna, Acting::Resting, 0.5);
+                assert_eq!((milna.stage, milna.clip), (Stage::Strolling, Clip::Stroll));
+                run(&mut milna, Acting::Resting, 8.0);
+            }
+            seen.sort();
+            assert!(seen.into_iter().eq(0..hobbies(pastime).len()));
         }
-        seen.sort();
-        assert_eq!(seen, [0, 1, 2]);
+    }
+
+    #[test]
+    fn milna_starts_the_next_plan_when_its_time_comes() {
+        let mut milna = Milna::new(BACKGROUND, Attire::Home, Pastime::Free).unwrap();
+        // 絵を描く場所は、勉強する場所と同じ。
+        milna.hobby = 2;
+        milna.place = milna.hobby().place;
+        run(&mut milna, Acting::Resting, 2.0);
+        milna.follow(Pastime::Studying);
+        run(&mut milna, Acting::Resting, 10.0);
+        assert_eq!(milna.clip, Clip::Study);
+
+        // こちらに来ている間は、そのまま残る。
+        milna.call();
+        run(&mut milna, Acting::Resting, 10.0);
+        milna.follow(Pastime::Reading);
+        run(&mut milna, Acting::Resting, 1.0);
+        assert!(matches!(milna.stage, Stage::Here(_)));
+        run(&mut milna, Acting::Resting, 30.0);
+        assert_eq!(milna.clip, Clip::ReadBook);
     }
 
     #[test]
     fn a_call_interrupts_any_hobby_and_milna_resumes_one_when_left_alone() {
-        for (hobby, start) in HOBBIES.iter().enumerate() {
-            let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
-            milna.hobby = hobby;
-            milna.place = start.place;
-            run(&mut milna, Acting::Resting, 2.0);
-            let far = height(&frame(&mut milna, Acting::Resting, 0.0));
-            milna.call();
-            run(&mut milna, Acting::Resting, 1.0);
-            assert_eq!((milna.stage, milna.clip), (Stage::Coming, Clip::Stroll));
-            run(&mut milna, Acting::Resting, 8.0);
-            assert!(matches!(milna.stage, Stage::Here(_)));
-            let near = height(&frame(&mut milna, Acting::Resting, 0.0));
-            assert!(near > far, "{far}, {near}");
-            // もう一度触れると応えて、戻るまでの時間を数え直す。
-            run(&mut milna, Acting::Resting, 10.0);
-            milna.call();
-            run(&mut milna, Acting::Resting, 0.1);
-            assert_eq!(milna.motion, Motion::Greet);
-            run(&mut milna, Acting::Resting, 15.0);
-            assert!(matches!(milna.stage, Stage::Here(_)));
-            run(&mut milna, Acting::Resting, 16.0);
-            assert!(matches!(milna.stage, Stage::Busy(_)));
-            assert_ne!(milna.hobby, hobby);
+        for pastime in PASTIMES {
+            for (hobby, start) in hobbies(pastime).iter().enumerate() {
+                let mut milna = Milna::new(BACKGROUND, Attire::Home, pastime).unwrap();
+                milna.hobby = hobby;
+                milna.place = start.place;
+                run(&mut milna, Acting::Resting, 2.0);
+                let far = height(&frame(&mut milna, Acting::Resting, 0.0));
+                milna.call();
+                run(&mut milna, Acting::Resting, 1.0);
+                assert_eq!((milna.stage, milna.clip), (Stage::Coming, Clip::Stroll));
+                run(&mut milna, Acting::Resting, 8.0);
+                assert!(matches!(milna.stage, Stage::Here(_)));
+                let near = height(&frame(&mut milna, Acting::Resting, 0.0));
+                assert!(near > far, "{far}, {near}");
+                // もう一度触れると応えて、戻るまでの時間を数え直す。
+                run(&mut milna, Acting::Resting, 10.0);
+                milna.call();
+                run(&mut milna, Acting::Resting, 0.1);
+                assert_eq!(milna.motion, Motion::Greet);
+                run(&mut milna, Acting::Resting, 15.0);
+                assert!(matches!(milna.stage, Stage::Here(_)));
+                run(&mut milna, Acting::Resting, 16.0);
+                assert!(matches!(milna.stage, Stage::Busy(_)));
+                assert_ne!(milna.hobby, hobby);
+            }
         }
     }
 
     #[test]
+    fn the_mouth_opens_for_a_bite_and_closes_before_the_next() {
+        let mut milna = Milna::new(BACKGROUND, Attire::Home, Pastime::Afternoon).unwrap();
+        milna.hobby = 1;
+        milna.place = milna.hobby().place;
+        run(&mut milna, Acting::Resting, 0.1);
+        assert_eq!((milna.clip, milna.mouth), (Clip::EatSnack, 0));
+        let mut widest = 0;
+        for _ in 0..(CLIPS[Clip::EatSnack as usize].0 / 33.0) as usize {
+            milna.advance(Acting::Resting, 33.0).unwrap();
+            widest = widest.max(milna.mouth);
+        }
+        assert!(widest >= 4);
+        assert_eq!(milna.mouth, 0);
+    }
+
+    #[test]
     fn a_conversation_is_held_nearby_and_never_walks_off() {
-        let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
+        let mut milna = Milna::new(BACKGROUND, Attire::Home, Pastime::Free).unwrap();
         for acting in [Acting::Thinking, Acting::Talking, Acting::Attending] {
             run(&mut milna, acting, 60.0);
             assert_eq!((milna.stage, milna.place), (Stage::Here(STAY_MS), NEAR));
@@ -548,7 +667,7 @@ mod tests {
 
     #[test]
     fn behaviour_changes_fade_from_the_pose_on_screen() {
-        let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
+        let mut milna = Milna::new(BACKGROUND, Attire::Home, Pastime::Free).unwrap();
         let mut previous = Vec::new();
         let mut current = Acting::Attending;
         for acting in [Acting::Thinking, Acting::Talking, Acting::Attending] {
@@ -569,10 +688,10 @@ mod tests {
 
     #[test]
     fn a_conversation_faces_the_viewer_whether_or_not_milna_was_called() {
-        let mut called = Milna::new(BACKGROUND, Attire::Home).unwrap();
+        let mut called = Milna::new(BACKGROUND, Attire::Home, Pastime::Free).unwrap();
         called.call();
         run(&mut called, Acting::Resting, 12.0);
-        let mut opened = Milna::new(BACKGROUND, Attire::Home).unwrap();
+        let mut opened = Milna::new(BACKGROUND, Attire::Home, Pastime::Free).unwrap();
         for milna in [&mut called, &mut opened] {
             run(milna, Acting::Attending, 2.0);
             // 同じ瞬間の姿勢で比べる。
@@ -586,7 +705,7 @@ mod tests {
 
     #[test]
     fn the_mouth_moves_only_while_talking_and_then_closes() {
-        let mut milna = Milna::new(BACKGROUND, Attire::Home).unwrap();
+        let mut milna = Milna::new(BACKGROUND, Attire::Home, Pastime::Free).unwrap();
         for acting in [Acting::Resting, Acting::Thinking, Acting::Attending] {
             for _ in 0..300 {
                 milna.advance(acting, 33.0).unwrap();

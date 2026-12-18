@@ -17,7 +17,7 @@ use rauna_app::connect::{self, Link};
 use rauna_app::inbox::{Inbox, bitmap};
 use rauna_app::levels::Level;
 use rauna_app::preview;
-use rauna_app::room::{Attire, Occupancy, RoomState};
+use rauna_app::room::{Attire, Occupancy, Pastime, RoomState};
 use rauna_app::sleep::{IdleTimer, Lid};
 use rauna_app::ui::{Navigation, Screen, Setting};
 use rauna_renderer::{HEIGHT, room::Room};
@@ -196,6 +196,7 @@ fn main() {
             RoomState {
                 occupancy: Occupancy::Present,
                 attire: Attire::Home,
+                pastime: Pastime::Free,
                 night: false,
             },
             RoomState::at,

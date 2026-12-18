@@ -2,7 +2,7 @@
 
 import copy
 import json
-from math import cos, pi, radians, sin
+from math import cos, hypot, pi, radians, sin
 from pathlib import Path
 import struct
 import sys
@@ -23,8 +23,12 @@ HOBBIES = {
     "read_book": (30, 175),
     "draw_picture": (31, 193),
     "window_watch": (30, 180),
+    "study": (33, 197),
+    "eat_snack": (27, 134),
 }
-PROPS = ["book", "drawing", "pencil"]
+# 始まりと終わりの姿勢が離れている動きは、終わりの数秒を始まりの姿勢へ寄せる。
+CLOSE = {"study": 0.3, "eat_snack": 0.4}
+PROPS = ["book", "drawing", "pencil", "notebook", "snack"]
 PALETTE = 16
 # walk の1周期。前進は部屋の中の位置で表すので取り除く。
 STROLL = ("stroll", "walk", 20 / 30, 56.5 / 30)
@@ -159,14 +163,37 @@ def add_props(scene, hobbies):
             if not poses:
                 clip.channels.append(Channel(node, ANIM_SCALE, times=[0.0], values=[hidden]))
                 continue
-            if len(poses) != len(frames) or any(pose["scale"] != 1 for pose in poses):
+            if len(poses) != len(frames):
                 raise SystemExit(f"{name} is not held throughout {clip.name}")
             times = [index / data["fps"] for index in range(len(poses))]
+            sizes = [(pose["scale"],) * 3 for pose in poses]
+            fixed = len(set(sizes)) == 1
             clip.channels += [
-                Channel(node, ANIM_SCALE, times=[0.0], values=[(1.0, 1.0, 1.0)]),
+                Channel(
+                    node, ANIM_SCALE,
+                    times=times[:1] if fixed else times, values=sizes[:1] if fixed else sizes,
+                ),
                 Channel(node, ANIM_TRANSLATION, times=times, values=[to_gltf(pose["pos"]) for pose in poses]),
                 Channel(node, ANIM_ROTATION, times=times, values=[quaternion(pose["rot"]) for pose in poses]),
             ]
+
+
+def close_loop(clip, seconds, rotation_path):
+    """Ease the last seconds of a clip into its first pose, so that it can repeat."""
+    end = clip.duration_ms / 1000
+    for channel in clip.channels:
+        if len(channel.times) < 2:
+            continue
+        first = channel.values[0]
+        for index, time in enumerate(channel.times):
+            amount = smoothstep(end - seconds, end, time)
+            value = channel.values[index]
+            rotation = channel.path == rotation_path
+            if rotation and sum(x * y for x, y in zip(value, first)) < 0:
+                value = tuple(-x for x in value)
+            value = mix(value, first, amount)
+            length = hypot(*value) if rotation else 1.0
+            channel.values[index] = tuple(x / length for x in value)
 
 
 def face_outward(mesh):
@@ -216,6 +243,8 @@ def build(outfit):
     turn.times, turn.values = [0.0], [(0.0, 0.0, 0.0, 1.0)]
     source_texture, = scene.textures
     add_props(scene, HOBBIES)
+    for name, seconds in CLOSE.items():
+        close_loop(clips[name], seconds, ANIM_ROTATION)
     (ROOT / "assets" / f"Milna{variant(outfit)}.a3d").write_bytes(build_container(scene))
     return source_texture.pixels, [(clip.name, clip.duration_ms) for clip in scene.clips]
 
@@ -253,16 +282,17 @@ def main():
             tracks.append((name, duration, [(0, "neutral")]))
             continue
         clip = rig["clips"][name]
+        samples = clip["samples"]
         if name in HOBBIES:
-            (face,) = {sample["face"] for sample in clip["samples"][slice(*HOBBIES[name])]}
-            tracks.append((name, duration, [(0, face)]))
-            continue
+            samples = samples[slice(*HOBBIES[name])]
+        else:
+            duration = round(clip["duration"] * 1000)
         track = []
-        for index, sample in enumerate(clip["samples"]):
+        for index, sample in enumerate(samples):
             face = sample.get("face", "neutral")
             if not track or track[-1][1] != face:
                 track.append((round(index * 1000 / rig["motion_fps"]), face))
-        tracks.append((name, round(clip["duration"] * 1000), track))
+        tracks.append((name, duration, track))
     used = {face for _, _, track in tracks for _, face in track}
     faces = ["neutral"] + sorted(used - {"neutral"})
 

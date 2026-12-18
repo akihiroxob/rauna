@@ -26,6 +26,16 @@ pub enum Attire {
     Dress,
 }
 
+/// 部屋での過ごし方。予定がないときは `Free`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pastime {
+    Free,
+    Reading,
+    Studying,
+    /// 休日の、おやつのあと。
+    Afternoon,
+}
+
 /// 日課で決まる服の種類。季節と日付で `Attire` を選ぶ。
 #[derive(Clone, Copy)]
 enum Clothes {
@@ -74,6 +84,7 @@ pub enum Acting {
 pub struct RoomState {
     pub occupancy: Occupancy,
     pub attire: Attire,
+    pub pastime: Pastime,
     pub night: bool,
 }
 
@@ -88,6 +99,7 @@ impl RoomState {
             return Self {
                 occupancy: Occupancy::Present,
                 attire: Attire::Home,
+                pastime: Pastime::Free,
                 night: false,
             };
         };
@@ -100,7 +112,7 @@ impl RoomState {
         let events = schedule::SCHEDULES[if vacation { 7 } else { weekday }];
         let minute = (local.hour() * 60 + local.minute()) as u16;
         let next = events.partition_point(|&(start, ..)| start <= minute);
-        let (_, occupancy, clothes) = events[next - 1];
+        let (_, occupancy, clothes, pastime) = events[next - 1];
         let month = match rauna {
             RaunaDay::Month { month, .. } => Some(month),
             RaunaDay::YearEnd(_) | RaunaDay::ExtraDay => None,
@@ -108,6 +120,7 @@ impl RoomState {
         Self {
             occupancy,
             attire: clothes.on(month, local.num_days_from_ce()),
+            pastime,
             night: !(6..18).contains(&local.hour()),
         }
     }
@@ -176,6 +189,27 @@ mod tests {
     }
 
     #[test]
+    fn pastime_follows_the_plans_in_the_room() {
+        use Pastime::*;
+        for (local, pastime) in [
+            ("2026-12-14T07:35:00+09:00", Free),
+            ("2026-12-14T15:14:00+09:00", Free),
+            ("2026-12-14T15:36:00+09:00", Studying),
+            ("2026-12-14T16:05:00+09:00", Studying),
+            ("2026-12-14T20:34:00+09:00", Free),
+            ("2026-12-14T20:35:00+09:00", Reading),
+            ("2026-12-19T09:10:00+09:00", Reading),
+            ("2026-12-19T15:30:00+09:00", Afternoon),
+            ("2026-12-20T15:40:00+09:00", Afternoon),
+            ("2026-12-31T15:40:00+09:00", Afternoon),
+        ] {
+            let state = state(local);
+            assert_eq!(state.occupancy, Occupancy::Present, "{local}");
+            assert_eq!(state.pastime, pastime, "{local}");
+        }
+    }
+
+    #[test]
     fn occupancy_follows_the_school_day_across_boundaries() {
         use Occupancy::*;
         assert_eq!(occupancy("2026-12-14T06:59:00+09:00"), Sleeping);
@@ -206,6 +240,7 @@ mod tests {
             let state = RoomState {
                 occupancy,
                 attire: Attire::Home,
+                pastime: Pastime::Free,
                 night: false,
             };
             assert_eq!(state.shows_mic(), shown);

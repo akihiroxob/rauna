@@ -77,9 +77,11 @@ impl Room {
             // Each viewer owns tile buffers and ESP32 render workers.
             self.model = None;
             let model = match state.occupancy {
-                Occupancy::Present => {
-                    Some(Model::Awake(Box::new(Milna::new(COLOR_KEY, state.attire)?)))
-                }
+                Occupancy::Present => Some(Model::Awake(Box::new(Milna::new(
+                    COLOR_KEY,
+                    state.attire,
+                    state.pastime,
+                )?))),
                 Occupancy::Sleeping => {
                     let mut model = Renderer::at_size(&MILNA_SLEEP.0, ASLEEP_SIZE)?;
                     model.set_background(COLOR_KEY);
@@ -90,7 +92,10 @@ impl Room {
             self.model = model.map(|model| (state.occupancy, state.attire, model));
         }
         let ((left, top), size) = match &mut self.model {
-            Some((_, _, Model::Awake(milna))) => (milna.advance(acting, dt_ms)?, milna::SIZE),
+            Some((_, _, Model::Awake(milna))) => {
+                milna.follow(state.pastime);
+                (milna.advance(acting, dt_ms)?, milna::SIZE)
+            }
             Some((_, _, Model::Asleep(_))) => (ASLEEP, ASLEEP_SIZE),
             None => ((0, 0), 0),
         };
