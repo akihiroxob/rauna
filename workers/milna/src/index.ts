@@ -7,11 +7,12 @@ import { Hono } from "hono";
 import { knownQuestion } from "./application/language.js";
 import { requestsOlderMemory } from "./application/chat-context.js";
 import { readRecent } from "./application/understanding.js";
-import { chatPage, chatScript } from "./http/chat-page.js";
+import { chatPage, chatScript, runtimeChatScript } from "./http/chat-page.js";
 import { ollamaLanguage } from "./infrastructure/ollama.js";
 import { DEMO_END, DEMO_START } from "./application/world.js";
 import { previewBreakfastOperations, previewBreakfastSubjective, previewBreakfastWorld } from "./application/breakfast-world.js";
 import { planningStart, previewPlanning } from "./application/planning-preview.js";
+import { readConversationInput, validRequestAge } from "./application/runtime-conversation.js";
 import { runtimeWorldId } from "./application/runtime-config.js";
 import { worldTime } from "./domain/time.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
@@ -148,6 +149,43 @@ app.get("/demo/runtime/memories", async context => {
   return context.json(await context.env.RUNTIME.getByName(runtimeWorldId).memories({
     tags, subject, type, from: from === undefined ? undefined : worldTime(from), to: to === undefined ? undefined : worldTime(to),
   }));
+});
+
+app.get("/demo/runtime/chat", context => context.html(chatPage("runtime")));
+app.get("/demo/runtime/chat.js", context => {
+  context.header("Content-Type", "text/javascript; charset=utf-8");
+  return context.body(runtimeChatScript);
+});
+app.post("/demo/runtime/chat", async context => {
+  const body = await context.req.json<{ targetSeconds?: unknown }>().catch(() => null);
+  const input = readConversationInput(body);
+  const manual = body?.targetSeconds;
+  if (!input || manual !== undefined && (typeof manual !== "number" || !Number.isSafeInteger(manual) || manual < DEMO_START)) {
+    return context.json({ code: "INVALID_CONVERSATION" }, 400);
+  }
+  const now = Date.now();
+  const target = runtimeTarget(context.env, now) ?? (typeof manual === "number" ? manual : undefined);
+  const result = await context.env.RUNTIME.getByName(runtimeWorldId).chat(input, target);
+  if (!result) return context.json({ code: "CONVERSATION_NOT_FOUND" }, 404);
+  if ("code" in result) return context.json(result, 409);
+  return context.json(result, result.status === "completed" || result.status === "failed" ? 200 : 202);
+});
+
+app.get("/demo/runtime/chat/result", async context => {
+  const deviceId = context.req.query("deviceId");
+  const requestId = context.req.query("requestId");
+  const input = readConversationInput({ deviceId, conversationId: deviceId, requestId, text: "status" });
+  if (!input) return context.json({ code: "INVALID_CONVERSATION" }, 400);
+  const result = await context.env.RUNTIME.getByName(runtimeWorldId).chatResult(input.deviceId, input.requestId);
+  if (result) return context.json(result);
+  return validRequestAge(input.requestId, Date.now()) ? context.json({ code: "CONVERSATION_NOT_FOUND" }, 404) : context.json({ code: "REQUEST_EXPIRED" }, 409);
+});
+app.get("/demo/runtime/chat/history", async context => {
+  const deviceId = context.req.query("deviceId");
+  const conversationId = context.req.query("conversationId");
+  const uuid4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!deviceId || !conversationId || !uuid4.test(deviceId) || !uuid4.test(conversationId)) return context.json({ code: "INVALID_CONVERSATION" }, 400);
+  return context.json({ messages: await context.env.RUNTIME.getByName(runtimeWorldId).chatHistory(deviceId.toLowerCase(), conversationId.toLowerCase()) });
 });
 
 app.post("/demo/advance", async (context) => {

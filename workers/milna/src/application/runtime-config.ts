@@ -11,7 +11,8 @@ import { breakfastClimate, breakfastPrior, openBreakfastBelief, openBreakfastWor
 
 export const previousRuntimeRulesVersion = "milna-runtime-v1";
 export const learningRuntimeRulesVersion = "milna-runtime-v2";
-export const runtimeRulesVersion = "milna-runtime-v3";
+export const memoryRuntimeRulesVersion = "milna-runtime-v3";
+export const runtimeRulesVersion = "milna-runtime-v4";
 export const runtimeWorldId = "milna-runtime-demo";
 export const climateSource = { kind: "climate" } as const;
 

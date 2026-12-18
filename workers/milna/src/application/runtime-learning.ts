@@ -11,11 +11,12 @@ import type { RuntimeActivity, RuntimeState } from "./simulation-runtime.js";
 // Raw Activity IDs predate the learning migration. They are already stable
 // across checkpoints and persisted as agent:time:sequence. New experiences use
 // SHA-256 over their causal tuple and retain these real Activity references.
-function activityId(state: RuntimeState, index: number): string {
+export function activityId(state: RuntimeState, index: number): string {
   const activity = state.activities[index];
   if (activity.id) return activity.id;
   let sequence = 0;
   for (let i = index - 1; i >= 0 && state.activities[i].at === activity.at; i--) sequence++;
+  if (state.activityBase.at === activity.at) sequence += state.activityBase.sequence;
   return `${state.belief.agentId}:${activity.at}:${sequence}`;
 }
 

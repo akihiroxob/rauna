@@ -35,13 +35,14 @@ export interface Experience {
 }
 
 export interface ExperienceEvaluation {
-  kind: "operation" | "observation";
+  kind: "operation" | "observation" | "conversation";
   experience: Experience;
   operationId?: string;
   predictionError: number;
   observedDanger: number;
   anger: boolean;
   explorationGain: number;
+  socialGain?: number;
   learning: number;
 }
 
@@ -265,9 +266,11 @@ export function applyExperience<T extends CognitiveLearningState>(state: T, eval
     surprise: clamp(state.emotions.surprise + 0.30 * evaluation.predictionError),
     anger: clamp(state.emotions.anger + (evaluation.anger ? 0.15 : 0)),
   };
-  const satisfaction = { ...state.satisfaction, exploration: clamp(state.satisfaction.exploration + evaluation.explorationGain) };
+  const satisfaction = { exploration: clamp(state.satisfaction.exploration + evaluation.explorationGain),
+    social: clamp(state.satisfaction.social + (evaluation.socialGain ?? 0)) };
   for (const key of Object.keys(emotions) as (keyof Emotion)[]) track("emotion", key, state.emotions[key], emotions[key]);
   track("satisfaction", "exploration", state.satisfaction.exploration, satisfaction.exploration);
+  track("satisfaction", "social", state.satisfaction.social, satisfaction.social);
   return {
     ...state, preferences, emotions, satisfaction,
     learning: { ...state.learning, stats, history: [...state.learning.history, ...history],

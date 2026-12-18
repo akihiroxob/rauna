@@ -1,4 +1,4 @@
-import { learningRuntimeRulesVersion, runtimeRulesVersion, type RuntimeConfig } from "../../application/runtime-config.js";
+import { learningRuntimeRulesVersion, memoryRuntimeRulesVersion, type RuntimeConfig } from "../../application/runtime-config.js";
 import { json, text, type Row } from "../runtime-sqlite-rows.js";
 
 export default function migrate(sql: SqlStorage) {
@@ -19,7 +19,7 @@ export default function migrate(sql: SqlStorage) {
     const config = json<RuntimeConfig>(row, "config_json");
     if (config.rulesVersion !== learningRuntimeRulesVersion) throw new Error("Unsupported legacy runtime configuration");
     sql.exec("UPDATE runtime_configuration SET config_json=? WHERE world_id=?",
-      JSON.stringify({ ...config, rulesVersion: runtimeRulesVersion }), text(row, "world_id"));
+      JSON.stringify({ ...config, rulesVersion: memoryRuntimeRulesVersion }), text(row, "world_id"));
   }
   // Earlier runtime schemas had no memories. Keep their activities intact and
   // start encoding new experiences from the existing simulation cursor.

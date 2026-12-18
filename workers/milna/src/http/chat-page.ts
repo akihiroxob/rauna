@@ -1,8 +1,9 @@
-type ChatMode = "ollama" | "scripted";
+type ChatMode = "ollama" | "scripted" | "runtime";
 
 const modeNames: Record<ChatMode, string> = {
   ollama: "Ollama で会話",
   scripted: "定型文デモ",
+  runtime: "生活シミュレーション · 会話テスト",
 };
 
 export const chatPage = (mode: ChatMode) => `<!doctype html>
@@ -28,14 +29,14 @@ form { display: grid; grid-template-columns: 1fr auto; gap: .5rem; }
 label { display: block; margin-bottom: .35rem; }
 #status { min-height: 1.6rem; color: #e8b979; }
 </style>
-<script defer src="/demo/chat.js"></script>
+<script defer src="${mode === "runtime" ? "/demo/runtime/chat.js" : "/demo/chat.js"}"></script>
 </head>
 <body data-remember-conversation="${mode === "ollama"}">
 <main>
 <header><h1>ミルナとの会話</h1></header>
 <p>${modeNames[mode]}</p>
 <p id="world-clock" aria-live="polite"></p>
-<button type="button" id="advance">一日の終わりまで進める</button>
+<button type="button" id="advance">${mode === "runtime" ? "8分進める" : "一日の終わりまで進める"}</button>
 <button type="button" id="morning">翌朝まで進める</button>
 ${mode === "ollama" ? `<label for="recall-day">記憶を試す日</label>
 <select id="recall-day">
@@ -211,4 +212,111 @@ async function stepWorld(step) {
 
 advance.addEventListener("click", () => stepWorld("night"));
 morning.addEventListener("click", () => stepWorld("morning"));
+`;
+
+export const runtimeChatScript = `
+const root = "/demo/runtime";
+const form = document.querySelector("#ask");
+const input = document.querySelector("#question");
+const send = document.querySelector("#send");
+const chat = document.querySelector("#chat");
+const status = document.querySelector("#status");
+const clock = document.querySelector("#world-clock");
+const advance = document.querySelector("#advance");
+const morning = document.querySelector("#morning");
+function session(key) {
+  const id = localStorage.getItem(key) ?? crypto.randomUUID();
+  localStorage.setItem(key, id);
+  return id;
+}
+const deviceId = session("rauna-runtime-device");
+const conversationId = session("rauna-runtime-conversation");
+const draftKey = "rauna-runtime-draft:" + conversationId;
+let cursor = 25200;
+function requestId() {
+  const time = Date.now().toString(16).padStart(12,"0");
+  return time.slice(0,8) + "-" + time.slice(8) + "-7" + crypto.randomUUID().slice(15);
+}
+async function api(path, body) {
+  const response = await fetch(root + path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.code ?? "通信エラー");
+  return data;
+}
+function busy(value) {
+  send.disabled = value; input.disabled = value; advance.disabled = value; morning.disabled = value;
+}
+function delay(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+async function history() {
+  const data = await api("/chat/history?" + new URLSearchParams({ deviceId, conversationId }));
+  chat.replaceChildren();
+  for (const message of data.messages) {
+    const p = document.createElement("p");
+    p.textContent = message.text;
+    if (message.direction === "incoming") p.className = "mine";
+    chat.append(p);
+  }
+}
+function showWorld(data) {
+  cursor = data.simulatedTo;
+  const time = new Date((cursor % 86400) * 1000).toISOString().slice(11,19);
+  clock.textContent = (Math.floor(cursor / 86400) + 1) + "日目 " + time + (data.caughtUp ? "" : "（処理中）");
+}
+async function world() { showWorld(await api("")); }
+async function sendDraft(draft) {
+  busy(true);
+  status.textContent = "返事を待っています…";
+  try {
+    let result = await api("/chat", draft);
+    await history();
+    while (result.status === "pending" || result.status === "processing") {
+      await delay(500);
+      result = await api("/chat/result?" + new URLSearchParams({ deviceId, requestId: draft.requestId }));
+    }
+    if (result.status !== "completed") throw new Error(result.errorCode ?? "会話処理に失敗しました");
+    localStorage.removeItem(draftKey);
+    input.value = "";
+    await history();
+    await world();
+    status.textContent = "";
+  } catch (error) {
+    if (["REQUEST_EXPIRED", "REQUEST_CONFLICT", "ERASED"].includes(error.message)) {
+      localStorage.removeItem(draftKey);
+      status.textContent = error.message + "。必要ならもう一度送信してください。";
+    } else status.textContent = error.message + "。送信ボタンで再試行できます。";
+  }
+  finally { busy(false); }
+}
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  const old = localStorage.getItem(draftKey);
+  const draft = old ? JSON.parse(old) : { deviceId, conversationId, requestId: requestId(), text: input.value.trim() };
+  if (!draft.text) return;
+  input.value = draft.text;
+  localStorage.setItem(draftKey, JSON.stringify(draft));
+  sendDraft(draft);
+});
+async function move(targetSeconds) {
+  busy(true);
+  status.textContent = "生活を進めています…";
+  try {
+    let data = await api("/advance", { targetSeconds });
+    showWorld(data);
+    while (cursor < targetSeconds) { await delay(200); data = await api(""); showWorld(data); }
+    status.textContent = "";
+  } catch (error) { status.textContent = error.message; }
+  finally { busy(false); }
+}
+advance.addEventListener("click", () => move(cursor + 480));
+morning.addEventListener("click", () => move((Math.floor(cursor / 86400) + 1) * 86400 + 25200));
+(async () => {
+  try {
+    await history();
+    await world();
+    const draft = localStorage.getItem(draftKey);
+    if (draft) { input.value = JSON.parse(draft).text; await sendDraft(JSON.parse(draft)); }
+  } catch (error) { status.textContent = error.message; }
+})();
 `;

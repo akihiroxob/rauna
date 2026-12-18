@@ -149,7 +149,10 @@ export function eraseSourceRecords(sql: SqlStorage, agentId: string, sourceIds: 
   }
   for (const row of sql.exec<Row>("SELECT id,content_json FROM memories WHERE agent_id=?", agentId).toArray()) {
     const content = json<MemoryContent>(row, "content_json");
-    if (content.sourceIds.some(source => erased.has(source))) sql.exec("DELETE FROM memories WHERE id=? AND agent_id=?", row.id, agentId);
+    if (content.sourceIds.some(source => erased.has(source))) {
+      erased.add(text(row, "id"));
+      sql.exec("DELETE FROM memories WHERE id=? AND agent_id=?", row.id, agentId);
+    }
   }
   // Remove references still held for the current daily summary and unfinished skill.
   for (const row of sql.exec<Row>("SELECT r.* FROM runtime_state r JOIN agents a ON a.world_id=r.world_id WHERE a.agent_id=?", agentId).toArray()) {
@@ -165,4 +168,5 @@ export function eraseSourceRecords(sql: SqlStorage, agentId: string, sourceIds: 
     sql.exec("DELETE FROM agent_activities WHERE agent_id=? AND id=?", agentId, id);
     sql.exec("DELETE FROM messages WHERE agent_id=? AND id=?", agentId, id);
   }
+  return erased;
 }

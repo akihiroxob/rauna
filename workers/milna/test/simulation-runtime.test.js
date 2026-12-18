@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { advanceRuntime, initializeRuntime, runtimeBudget } from "../.build/test/application/simulation-runtime.mjs";
+import { advanceRuntime, initializeRuntime, resumeConversationBoundary, runtimeBudget } from "../.build/test/application/simulation-runtime.mjs";
+import { scriptedRuntimeConversation, validatedReply } from "../.build/test/application/runtime-conversation.mjs";
+import { driveRuntime } from "../.build/test/infrastructure/runtime-driver.mjs";
 import { SqliteRuntime } from "../.build/test/infrastructure/sqlite-runtime.mjs";
 import { withRelations } from "../.build/test/domain/local-world.mjs";
 import { startOperation } from "../.build/test/domain/operation-execution.mjs";
@@ -324,6 +326,214 @@ test("a skill requires actual plan completion and goal attainment", t => {
   }
 });
 
+const deviceId = "01234567-89ab-4def-8123-456789abcdef";
+const conversationId = "abcdef01-2345-4678-9abc-def012345678";
+const otherDevice = "76543210-89ab-4def-8123-456789abcdef";
+let requestOrdinal = 0;
+function turn(text, receivedAt = Date.now(), device = deviceId) {
+  const time = receivedAt.toString(16).padStart(12, "0");
+  return { deviceId: device, conversationId, requestId: time.slice(0, 8) + "-" + time.slice(8) +
+    "-7000-8000-" + (++requestOrdinal).toString(16).padStart(12, "0"), text };
+}
+
+function enterBarrier(store, at, received) {
+  const stored = store.open(worldId, received);
+  const result = advanceRuntime(stored.state, stored.config, stored.checkpoint.requestedTarget, { conversationAt: at });
+  assert.equal(result.state.execution.at, at);
+  assert.ok(result.state.conversationBoundary);
+  store.commit(worldId, stored.checkpoint.commitId, stored.config, result.state, stored.checkpoint.requestedTarget,
+    "conversation", received, result.processedEvents, 0);
+  return store.open(worldId, received);
+}
+
+async function finishTurn(store, lease, timestamp) {
+  let context = store.conversationContext(worldId, lease, timestamp);
+  context = { ...context, memories: store.conversationMemories(worldId, lease, await scriptedRuntimeConversation.memoryQueries(context), timestamp) };
+  const { reply, claims } = validatedReply(context, await scriptedRuntimeConversation.reply(context));
+  store.completeConversation(worldId, lease, context, reply, claims, timestamp);
+  return reply;
+}
+
+test("T22/T33/T34/T35: conversation stops at meal completion, fences stale leases, and replays the saved answer", async t => {
+  const { store, db } = fresh(t);
+  const received = Date.now();
+  const running = seedCrossing(store, { kind: "consume", actorId: "milna", targetId: "apple_001", amount: 1 }, start + 10);
+  const first = turn("朝なに食べた？", received);
+  const second = turn("今日は何してた？", received);
+  store.acceptConversation(worldId, first, running.endsAt, received);
+  store.requestTarget(worldId, running.endsAt + 120);
+  const barrier = enterBarrier(store, running.endsAt, received);
+  assert.equal(barrier.checkpoint.phase, "conversation_barrier");
+  assert.equal(barrier.state.execution.local.entities.apple_001.exists, false);
+  assert.equal(barrier.state.execution.running, null);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM agent_activities WHERE occurred_at=? AND type='decision'").get(running.endsAt).n, 0);
+  const lease = store.claimConversation(worldId, received);
+  const oldContext = store.conversationContext(worldId, lease, received);
+  assert.ok(oldContext.activities.some(activity => activity.kind === "consume" && activity.targetLabel === "リンゴ"));
+  store.acceptConversation(worldId, second, running.endsAt - 100, received + 1);
+  assert.equal(store.claimConversation(worldId, received + 2), undefined);
+  const blocked = await driveRuntime(store, worldId, running.endsAt + 200, "batch");
+  // The synthetic lease is still active in real time.
+  assert.equal(blocked.stored.checkpoint.simulatedTo, running.endsAt);
+  const recovered = repository(db);
+  assert.equal(recovered.open(worldId, received + 60_000).checkpoint.phase, "conversation_barrier");
+  const renewed = recovered.claimConversation(worldId, received + 60_000);
+  assert.equal(renewed.event.id, lease.event.id);
+  assert.ok(renewed.token > lease.token);
+  const draft = validatedReply(oldContext, await scriptedRuntimeConversation.reply(oldContext));
+  assert.throws(() => store.completeConversation(worldId, lease, oldContext, draft.reply, draft.claims, received + 60_001), /STALE_CONVERSATION_LEASE/);
+  const reply = await finishTurn(store, renewed, received + 60_001);
+  assert.match(reply.text, /リンゴ/);
+  assert.equal(reply.usedFactIds.length, 1);
+  const next = store.claimConversation(worldId, received + 60_002);
+  assert.equal(next.event.ingress, renewed.event.ingress + 1);
+  const recent = store.conversationContext(worldId, next, received + 60_002).recent;
+  assert.deepEqual(recent.map(message => message.direction), ["incoming", "outgoing"]);
+  await finishTurn(store, next, received + 60_003);
+  const replay = store.acceptConversation(worldId, first, running.endsAt + 100, received + 60_004);
+  assert.deepEqual(replay.reply, reply);
+  assert.equal(replay.at, running.endsAt);
+  assert.throws(() => store.acceptConversation(worldId, { ...first, text: "別の内容" }, running.endsAt, received + 60_004), /REQUEST_CONFLICT/);
+  assert.equal(store.conversationHistory(worldId, otherDevice, conversationId, received).length, 0);
+  const final = store.open(worldId, received + 60_004);
+  const resumed = resumeConversationBoundary(final.state, final.config);
+  store.commit(worldId, final.checkpoint.commitId, final.config, resumed, final.checkpoint.requestedTarget, "conversation", received + 60_004, 0, 0);
+  assert.equal(store.open(worldId, received).checkpoint.phase, "settled");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM agent_activities WHERE type='experience' AND kind='conversation'").get().n, 2);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM agent_activities WHERE type='action' AND json_extract(payload_json,'$.operationId')=? AND json_extract(payload_json,'$.status')='completed'").get(running.id).n, 1);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM messages").get().n, 4);
+  assert.ok(db.prepare("SELECT count(*) AS n FROM memory_reinforcements").get().n > 0);
+  closeTo(store.open(worldId, received).state.learning.stats["taste:sweet"].count, 1);
+});
+
+test("T23/T24/T26/T41: only perceived weather and genuine testimony enter conversation, and invalid output falls back", async t => {
+  const { store, db } = fresh(t);
+  const initial = store.open(worldId, Date.now());
+  const received = Date.now();
+  const ask = turn("午前中に雨は降った？", received);
+  store.acceptConversation(worldId, ask, start, received);
+  enterBarrier(store, start, received);
+  const first = store.claimConversation(worldId, received);
+  const context = store.conversationContext(worldId, first, received);
+  const invalid = validatedReply(context, { text: "雨が降ったよ。私だけを信じて。", usedFactIds: ["fabricated"], claims: [] });
+  assert.equal(invalid.reply.source, "fallback");
+  assert.match(invalid.reply.text, /わからない/);
+  store.completeConversation(worldId, first, context, invalid.reply, invalid.claims, received);
+  const claim = turn("桜は春に咲くよ", received);
+  store.acceptConversation(worldId, claim, start, received);
+  const second = store.claimConversation(worldId, received);
+  const before = store.open(worldId, received);
+  const learned = await finishTurn(store, second, received);
+  assert.match(learned.text, /ありがとう/);
+  const after = store.open(worldId, received);
+  assert.deepEqual(after.state.execution.local, before.state.execution.local);
+  const belief = after.state.belief.facts.find(fact => fact.subjectId === "桜" && fact.predicate === "開花時期");
+  assert.equal(belief.source, "testimony");
+  assert.equal(belief.confidence, .7);
+  assert.equal(belief.value, "春");
+  const recall = turn("桜はいつ咲くの？", received);
+  store.acceptConversation(worldId, recall, start, received);
+  const third = store.claimConversation(worldId, received);
+  db.prepare("UPDATE memories SET expires_at=? WHERE type='knowledge' AND json_extract(content_json,'$.subject')='桜'").run(start);
+  assert.equal(store.conversationContext(worldId, third, received).subjective.facts.some(fact => fact.subjectId === "桜"), false);
+  assert.equal(store.conversationMemories(worldId, third, [{ subject: "桜", type: "knowledge" }], received).length, 0);
+  db.prepare("UPDATE memories SET expires_at=? WHERE type='knowledge' AND json_extract(content_json,'$.subject')='桜'").run(start + 30 * day);
+  const reply = await finishTurn(store, third, received);
+  assert.match(reply.text, /春/);
+  const stats = store.open(worldId, received).state.learning.stats;
+  assert.deepEqual(stats, initial.state.learning.stats);
+  store.eraseSources("milna", [second.event.messageId]);
+  assert.equal(store.memories("milna", { type: "knowledge", subject: "桜" }, start).length, 0);
+  assert.equal(store.open(worldId, received).state.belief.facts.some(fact => fact.subjectId === "桜"), false);
+  assert.equal(store.conversationResult(claim.deviceId, claim.requestId).errorCode, "ERASED");
+  assert.equal(store.conversationResult(recall.deviceId, recall.requestId).reply, undefined);
+  assert.ok(db.prepare("SELECT count(*) AS n FROM messages WHERE content LIKE '%桜%' AND direction='outgoing'").get().n === 0);
+});
+
+test("T31: conversation reply, experience and terminal receipt roll back together on a database error", async t => {
+  const { store, db } = fresh(t);
+  const received = Date.now();
+  const input = turn("桜は春に咲くよ", received);
+  store.acceptConversation(worldId, input, start, received);
+  enterBarrier(store, start, received);
+  const lease = store.claimConversation(worldId, received);
+  db.exec("CREATE TRIGGER reject_reply BEFORE UPDATE ON pending_events WHEN NEW.status='completed' BEGIN SELECT RAISE(ABORT,'reject reply'); END");
+  const before = dump(db);
+  await assert.rejects(finishTurn(store, lease, received), /reject reply/);
+  assert.deepEqual(dump(db), before);
+  db.exec("DROP TRIGGER reject_reply");
+  await finishTurn(store, lease, received);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM messages").get().n, 2);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM agent_activities WHERE type='experience' AND kind='conversation'").get().n, 1);
+});
+
+test("the runtime driver retries an unavailable adapter twice and saves a record fallback", async t => {
+  const { store } = fresh(t);
+  const received = Date.now();
+  const input = turn("朝なに食べた？", received);
+  store.acceptConversation(worldId, input, start, received);
+  let attempts = 0;
+  const adapter = { async reply() { attempts++; throw new Error("unavailable"); } };
+  const result = await driveRuntime(store, worldId, start, "conversation", adapter);
+  assert.equal(attempts, 2);
+  assert.equal(result.stored.checkpoint.phase, "settled");
+  assert.equal(store.conversationResult(input.deviceId, input.requestId).reply.source, "fallback");
+  assert.match(store.conversationResult(input.deviceId, input.requestId).reply.text, /まだ食べていない/);
+  const expired = turn("こんにちは", received - 8 * day * 1000);
+  assert.throws(() => store.acceptConversation(worldId, expired, start, received), /REQUEST_EXPIRED/);
+});
+
+test("T36: transcription can run while the world advances, then the accepted text fences the current cursor", async t => {
+  const { store, db } = fresh(t);
+  const received = Date.now();
+  const input = turn("朝なに食べた？", received);
+  const identity = { deviceId: input.deviceId, conversationId: input.conversationId, requestId: input.requestId };
+  const lease = store.beginTranscription(worldId, identity, "a".repeat(64), received);
+  assert.ok(lease);
+  assert.equal(store.beginTranscription(worldId, identity, "a".repeat(64), received + 1), undefined);
+  assert.throws(() => store.beginTranscription(worldId, identity, "b".repeat(64), received + 1), /REQUEST_CONFLICT/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM messages").get().n, 0);
+  const progressed = await driveRuntime(store, worldId, start + 250, "batch");
+  assert.equal(progressed.stored.checkpoint.simulatedTo, start + 250);
+  assert.equal(progressed.stored.checkpoint.phase, "settled");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM messages").get().n, 0);
+  const event = store.acceptTranscript(worldId, lease, input.text, start, received + 10);
+  assert.equal(event.at, start + 250);
+  assert.equal(event.status, "pending");
+  assert.throws(() => store.acceptTranscript(worldId, lease, input.text, start, received + 11), /STALE_TRANSCRIPTION_LEASE/);
+  await driveRuntime(store, worldId, start + 250, "conversation");
+  assert.equal(store.conversationResult(input.deviceId, input.requestId).status, "completed");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM messages").get().n, 2);
+  assert.equal(db.prepare("SELECT audio_sha256 FROM pending_events").get().audio_sha256, "a".repeat(64));
+});
+
+test("a live asynchronous reply holds the barrier while other calls register and request later time", async t => {
+  const { store } = fresh(t);
+  const received = Date.now();
+  const first = turn("朝なに食べた？", received);
+  store.acceptConversation(worldId, first, start + 30, received);
+  let release, ready;
+  const began = new Promise(resolve => { ready = resolve; });
+  const wait = new Promise(resolve => { release = resolve; });
+  const adapter = { async reply(context) { ready(); await wait; return scriptedRuntimeConversation.reply(context); } };
+  const active = driveRuntime(store, worldId, start + 60, "conversation", adapter);
+  await began;
+  const later = turn("今日は何してた？", received);
+  store.acceptConversation(worldId, later, start + 50, received + 1);
+  const concurrent = await driveRuntime(store, worldId, start + 90, "batch");
+  assert.equal(concurrent.stored.checkpoint.simulatedTo, start + 30);
+  assert.equal(concurrent.stored.checkpoint.requestedTarget, start + 90);
+  assert.equal(concurrent.stored.checkpoint.phase, "conversation_barrier");
+  release();
+  await active;
+  for (let i = 0; i < 5 && store.open(worldId, received).checkpoint.simulatedTo < start + 90; i++) {
+    await driveRuntime(store, worldId, start + 90, "batch");
+  }
+  assert.equal(store.conversationResult(first.deviceId, first.requestId).status, "completed");
+  assert.equal(store.conversationResult(later.deviceId, later.requestId).status, "completed");
+  assert.equal(store.open(worldId, received).checkpoint.simulatedTo, start + 90);
+});
+
 function dump(db) {
   return Object.fromEntries(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(({ name }) => [
     name, db.prepare(`SELECT * FROM ${name}`).all().map(row => JSON.stringify(row)).sort(),
@@ -425,6 +635,44 @@ test("the local Durable Object resumes an active operation and schedules recover
     assert.ok(recovered.simulatedTo > pending.simulatedTo, "alarm makes further progress");
     const page = await dispatch(mf, "/activities?limit=5");
     assert.equal(page.activities.length, 5);
+  } finally {
+    await mf.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the Mac runtime chat page and text API use the saved life world across restart", { timeout: 30000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rauna-runtime-chat-"));
+  let mf = worker(dir);
+  const request = async (path, body) => mf.dispatchFetch("http://localhost/demo/runtime" + path,
+    body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const page = await request("/chat");
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /生活シミュレーション/);
+    const script = await request("/chat.js");
+    assert.equal(script.status, 200);
+    const scriptText = await script.text();
+    assert.doesNotThrow(() => new Function(scriptText));
+    const input = turn("朝なに食べた？");
+    const sent = await request("/chat", { ...input, targetSeconds: start + 480 });
+    assert.ok([200, 202].includes(sent.status), await sent.clone().text());
+    let result = await sent.json();
+    const query = new URLSearchParams({ deviceId: input.deviceId, requestId: input.requestId });
+    for (let i = 0; i < 30 && result.status !== "completed"; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      result = await (await request("/chat/result?" + query)).json();
+    }
+    assert.equal(result.status, "completed");
+    assert.match(result.reply.text, /リンゴ/);
+    await mf.dispose();
+    mf = worker(dir);
+    const replay = await (await request("/chat", input)).json();
+    assert.deepEqual(replay.reply, result.reply);
+    const history = await (await request("/chat/history?" + new URLSearchParams({ deviceId, conversationId }))).json();
+    assert.equal(history.messages.length, 2);
+    assert.equal(history.messages[1].text, result.reply.text);
+    assert.equal((await request("/chat", { ...input, text: "別の内容" })).status, 409);
   } finally {
     await mf.dispose();
     await rm(dir, { recursive: true, force: true });

@@ -33,7 +33,16 @@ export interface RuntimeSupply {
   servings: number;
 }
 
+export interface ConversationBoundary {
+  urgent: boolean;
+  scheduleChanged: boolean;
+}
+
 export interface RuntimeState {
+  // The persisted same-time ordinal is needed when a conversation splits
+  // one natural boundary into several commits.
+  activityBase: { at: WorldTime; sequence: number; decisions: number };
+  conversationBoundary: ConversationBoundary | null;
   execution: ExecutionState;
   belief: BeliefState;
   intention: Intention | null;
@@ -233,7 +242,9 @@ function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: bool
     const decision = plan(input);
     // At most one decision per meaningful boundary. Failed starts wait until
     // the next fixed minute instead of issuing another ID at the same time.
-    const intention = createIntention(`intention:${at}`, at, decision);
+    const ordinal = (state.activityBase.at === at ? state.activityBase.decisions : 0) +
+      state.activities.filter(activity => activity.at === at && activity.type === "decision" && activity.kind === "select").length;
+    const intention = createIntention(`intention:${at}${ordinal ? `:${ordinal}` : ""}`, at, decision);
     state = { ...state, intention, retryAt: null, replanPending: false, activities: [...state.activities, {
       at, type: "decision", kind: "select",
       payload: {
@@ -262,6 +273,7 @@ export function initializeRuntime(): { config: RuntimeConfig; state: RuntimeStat
   const { config, world, belief, emotions, satisfaction } = runtimeSeed();
   let state: RuntimeState = {
     execution: beginExecution(world), belief, intention: null, emotions, satisfaction,
+    activityBase: { at: world.at, sequence: 0, decisions: 0 }, conversationBoundary: null,
     learning: openLearning(belief.facts), memory: openMemory(),
     preferences: config.prior.preferences, commitments: [], evidence: [], retryAt: null, replanPending: false, scheduleGoals: [], activities: [],
     supplies: config.resources.map(resource => ({ entityId: resource.id, at: world.at, servings: resource.nutrition.servings })),
@@ -285,8 +297,15 @@ function nextBoundary(state: RuntimeState, config: RuntimeConfig): WorldTime {
 
 export function advanceRuntime(
   initial: RuntimeState, config: RuntimeConfig, target: WorldTime,
-  options: { maxEvents?: number; shouldYield?: () => boolean } = {},
+  options: { maxEvents?: number; shouldYield?: () => boolean; conversationAt?: WorldTime } = {},
 ) {
+  if (initial.conversationBoundary) throw new Error("Conversation barrier must be settled before advancing");
+  const conversationAt = options.conversationAt;
+  if (conversationAt !== undefined && (conversationAt < initial.execution.at || conversationAt > target)) throw new Error("Invalid conversation boundary");
+  if (conversationAt === initial.execution.at) {
+    // The natural phases at a previously settled cursor have already run.
+    return { state: { ...initial, conversationBoundary: { urgent: false, scheduleChanged: false } }, processedEvents: 0, caughtUp: target === initial.execution.at };
+  }
   let state = initial;
   let processedEvents = 0;
   while (state.execution.at < target) {
@@ -294,7 +313,8 @@ export function advanceRuntime(
         processedEvents > 0 && options.shouldYield?.()) break;
     const previousAt = state.execution.at;
     const genuine = nextBoundary(state, config);
-    const end = worldTime(Math.min(genuine, target));
+    const end = worldTime(Math.min(genuine, target, conversationAt ?? Infinity));
+    const conversationDue = end === conversationAt;
     const previousBody = subjectiveState(state.belief, config.prior, previousAt).ownBody;
     const previousRunning = state.execution.running;
     const expected = state.intention?.stepExpectedOutcome ?? null;
@@ -302,7 +322,7 @@ export function advanceRuntime(
     const evidence = extendRest(state, end);
     const execution = advanceExecution(state.execution, end, config.climate, climateSource);
     state = { ...state, execution, evidence, ...decayCognition(state.emotions, state.satisfaction, end - previousAt) };
-    if (end !== genuine) break;
+    if (end !== genuine && !conversationDue) break;
 
     // Global and Local interval effects and previous operation completion have
     // happened above. Schedule/external changes precede perception and decision.
@@ -337,8 +357,18 @@ export function advanceRuntime(
     const body = subjectiveState(state.belief, config.prior, end).ownBody;
     const urgent = energyCritical(body.energy ?? 1) && !energyCritical(previousBody.energy ?? 1) ||
       fatigueCritical(body.fatigue ?? 0) && !fatigueCritical(previousBody.fatigue ?? 0);
-    state = decideAndStart(state, config, urgent, changed);
     processedEvents++;
+    if (conversationDue) {
+      state = { ...state, conversationBoundary: { urgent, scheduleChanged: changed } };
+      break;
+    }
+    state = decideAndStart(state, config, urgent, changed);
   }
   return { state, processedEvents, caughtUp: state.execution.at >= target };
+}
+
+export function resumeConversationBoundary(state: RuntimeState, config: RuntimeConfig): RuntimeState {
+  const boundary = state.conversationBoundary;
+  if (!boundary) throw new Error("No conversation boundary to settle");
+  return decideAndStart({ ...state, conversationBoundary: null }, config, boundary.urgent, boundary.scheduleChanged);
 }
