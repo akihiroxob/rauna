@@ -86,7 +86,7 @@ func rootScreen(title: String, content: String) -> String {
 }
 
 // These rectangles and the shared Setting hit areas use the same 466px coordinates.
-let settings = zip([112, 175, 238, 301], ["Wi-Fi", "明るさ", "音量", "本体情報"]).map { y, label in
+let settings = zip([143, 206, 269], ["Wi-Fi", "明るさ", "本体情報"]).map { y, label in
     """
     <rect x="90" y="\(y)" width="286" height="54" rx="13" fill="#3b5547" stroke="#baa77e" stroke-opacity=".6"/>
     <text x="111" y="\(y + 34)" font-size="21">\(label)</text>
@@ -130,7 +130,7 @@ for (name, asset) in [("message", "messages_thread"), ("message_offline", "messa
     }
     try writePreview(asset, svg: document.xmlString)
 }
-for name in ["brightness", "volume", "device_info"] {
+for name in ["brightness", "device_info"] {
     try writePreview(name, svg: enlargeBack(try readSvg(name)))
 }
 
@@ -138,13 +138,13 @@ func enlargeBack(_ svg: String) -> String {
     svg.replacingOccurrences(of: "M32 224 L20 233 L32 242", with: "M44 216 L23 233 L44 250")
 }
 
- // Every level changes content inside this rectangle on both slider screens.
+ // Every level changes content inside this rectangle on the slider screen.
 let cropX = 76
 let cropY = 120
 let cropWidth = 314
 let cropHeight = 192
 
-func sliderSVG(_ source: String, name: String, value: Int, minimum: Int) -> String {
+func sliderSVG(_ source: String, value: Int, minimum: Int) -> String {
     let fraction = Double(value - minimum) / Double(100 - minimum)
     let progress = 274 * fraction
     let thumb = 96 + progress
@@ -162,22 +162,11 @@ func sliderSVG(_ source: String, name: String, value: Int, minimum: Int) -> Stri
         with: #"cx="\#(thumb)" cy="292" r="16""#, options: .regularExpression
     )
 
-    if name == "brightness" {
-        svg = svg.replacingOccurrences(
-            of: ##"fill-opacity="[^"]+" stroke="#d1be94" stroke-width="2.1""##,
-            with: ##"fill-opacity="\##(0.1 + fraction * 0.8)" stroke="#d1be94" stroke-width="2.1""##,
-            options: .regularExpression
-        )
-    } else {
-        let marks: String
-        switch value {
-        case 0: marks = "M14 -7 L28 7 M28 -7 L14 7"
-        case 1...30: marks = "M14 -9 Q24 0 14 9"
-        case 31...70: marks = "M14 -14 Q30 0 14 14 M22 -21 Q45 0 22 21"
-        default: marks = "M14 -14 Q30 0 14 14 M22 -21 Q45 0 22 21 M30 -28 Q60 0 30 28"
-        }
-        svg = svg.replacingOccurrences(of: "M14 -14 Q30 0 14 14", with: marks)
-    }
+    svg = svg.replacingOccurrences(
+        of: ##"fill-opacity="[^"]+" stroke="#d1be94" stroke-width="2.1""##,
+        with: ##"fill-opacity="\##(0.1 + fraction * 0.8)" stroke="#d1be94" stroke-width="2.1""##,
+        options: .regularExpression
+    )
     return svg
 }
 
@@ -186,7 +175,7 @@ func writeSliderLevels(_ name: String, minimum: Int) throws {
     var payload = Data()
     var offsets = [UInt32(0)]
     for value in stride(from: minimum, through: 100, by: 5) {
-        let frame = try renderRGB565(sliderSVG(template, name: name, value: value, minimum: minimum))
+        let frame = try renderRGB565(sliderSVG(template, value: value, minimum: minimum))
         var crop = [UInt8]()
         crop.reserveCapacity(cropWidth * cropHeight * 2)
         for y in cropY ..< cropY + cropHeight {
@@ -207,7 +196,6 @@ func writeSliderLevels(_ name: String, minimum: Int) throws {
 }
 
 try writeSliderLevels("brightness", minimum: 10)
-try writeSliderLevels("volume", minimum: 0)
 
 let back = ##"<path d="M44 216 L23 233 L44 250" fill="none" stroke="#d1be94" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>"##
 

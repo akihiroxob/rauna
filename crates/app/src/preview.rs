@@ -68,9 +68,6 @@ pub fn decode(screen: Screen, levels: Levels, wifi: &WifiView) -> Result<Vec<u8>
         Screen::Setting(Setting::Brightness) => {
             include_bytes!("../../../assets/ui/brightness.rgb565.zlib").as_slice()
         }
-        Screen::Setting(Setting::Volume) => {
-            include_bytes!("../../../assets/ui/volume.rgb565.zlib").as_slice()
-        }
         Screen::Setting(Setting::DeviceInfo) => {
             include_bytes!("../../../assets/ui/device_info.rgb565.zlib").as_slice()
         }
@@ -256,7 +253,6 @@ pub fn update_level(frame: &mut [u8], level: Level, levels: Levels) -> Result<()
     }
     let atlas = match level {
         Level::Brightness => include_bytes!("../../../assets/ui/brightness-levels.bin").as_slice(),
-        Level::Volume => include_bytes!("../../../assets/ui/volume-levels.bin").as_slice(),
     };
     let index = usize::from((levels.get(level) - level.minimum()) / STEP);
     let count = usize::from((100 - level.minimum()) / STEP) + 1;
@@ -323,23 +319,19 @@ mod tests {
 
     #[test]
     fn every_slider_level_changes_the_rendered_frame() {
-        for (setting, level) in [
-            (Setting::Brightness, Level::Brightness),
-            (Setting::Volume, Level::Volume),
-        ] {
-            let mut frame = decode(
-                Screen::Setting(setting),
-                Levels::default(),
-                &Wifi::default().view(),
-            )
-            .unwrap();
-            let mut previous = None;
-            for value in (level.minimum()..=100).step_by(usize::from(STEP)) {
-                let levels = Levels::from_bytes([value, value]);
-                update_level(&mut frame, level, levels).unwrap();
-                assert_ne!(previous.as_ref(), Some(&frame));
-                previous = Some(frame.clone());
-            }
+        let level = Level::Brightness;
+        let mut frame = decode(
+            Screen::Setting(Setting::Brightness),
+            Levels::default(),
+            &Wifi::default().view(),
+        )
+        .unwrap();
+        let mut previous = None;
+        for value in (level.minimum()..=100).step_by(usize::from(STEP)) {
+            let levels = Levels::from_bytes([value, 0]);
+            update_level(&mut frame, level, levels).unwrap();
+            assert_ne!(previous.as_ref(), Some(&frame));
+            previous = Some(frame.clone());
         }
     }
 }

@@ -31,7 +31,6 @@ pub enum Screen {
 pub enum Setting {
     Wifi,
     Brightness,
-    Volume,
     DeviceInfo,
 }
 
@@ -380,7 +379,6 @@ impl Screen {
     pub fn level(self) -> Option<Level> {
         match self {
             Self::Setting(Setting::Brightness) => Some(Level::Brightness),
-            Self::Setting(Setting::Volume) => Some(Level::Volume),
             _ => None,
         }
     }
@@ -458,10 +456,9 @@ fn setting_at(point: Point) -> Option<Setting> {
         return None;
     }
     match point.y {
-        112..166 => Some(Setting::Wifi),
-        175..229 => Some(Setting::Brightness),
-        238..292 => Some(Setting::Volume),
-        301..355 => Some(Setting::DeviceInfo),
+        143..197 => Some(Setting::Wifi),
+        206..260 => Some(Setting::Brightness),
+        269..323 => Some(Setting::DeviceInfo),
         _ => None,
     }
 }
@@ -598,16 +595,15 @@ mod tests {
         let mut nav = Navigation::default();
         gesture(&mut nav, (233, 445), (233, 233));
 
-        nav.handle(PointerEvent::Down(Point { x: 233, y: 152 }));
-        nav.handle(PointerEvent::Move(Point { x: 233, y: 205 }));
-        nav.handle(PointerEvent::Up(Point { x: 233, y: 152 }));
+        nav.handle(PointerEvent::Down(Point { x: 233, y: 170 }));
+        nav.handle(PointerEvent::Move(Point { x: 233, y: 233 }));
+        nav.handle(PointerEvent::Up(Point { x: 233, y: 170 }));
         assert_eq!(nav.screen(), Screen::Settings);
 
         for (y, setting) in [
-            (150, Setting::Wifi),
-            (203, Setting::Brightness),
-            (256, Setting::Volume),
-            (309, Setting::DeviceInfo),
+            (170, Setting::Wifi),
+            (233, Setting::Brightness),
+            (296, Setting::DeviceInfo),
         ] {
             gesture(&mut nav, (233, y), (234, y));
             assert_eq!(nav.screen(), Screen::Setting(setting));
@@ -620,10 +616,10 @@ mod tests {
 
     #[test]
     fn sliders_preview_commit_and_cancel_without_changing_screens() {
-        let stored = Levels::from_bytes([55, 35]);
+        let stored = Levels::from_bytes([55, 0]);
         let mut nav = Navigation::new(stored, true);
         gesture(&mut nav, (233, 445), (233, 233));
-        gesture(&mut nav, (95, 177), (95, 177));
+        gesture(&mut nav, (95, 208), (95, 208));
 
         nav.handle(PointerEvent::Down(Point { x: 80, y: 265 }));
         assert_eq!(nav.levels().get(Level::Brightness), 10);
@@ -635,15 +631,10 @@ mod tests {
         assert_eq!(nav.levels(), stored);
 
         gesture(&mut nav, (233, 291), (233, 291));
-        assert_eq!(nav.committed_levels().to_bytes(), [55, 35]);
+        assert_eq!(nav.committed_levels().to_bytes(), [55, 0]);
         gesture(&mut nav, (100, 291), (400, 310));
-        assert_eq!(nav.committed_levels().to_bytes(), [100, 35]);
-        assert_eq!(nav.screen(), Screen::Setting(Setting::Brightness));
-
-        gesture(&mut nav, (26, 233), (26, 233));
-        gesture(&mut nav, (233, 256), (233, 256));
-        gesture(&mut nav, (96, 291), (96, 291));
         assert_eq!(nav.committed_levels().to_bytes(), [100, 0]);
+        assert_eq!(nav.screen(), Screen::Setting(Setting::Brightness));
     }
 
     #[test]

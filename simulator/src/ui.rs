@@ -121,7 +121,6 @@ mod tests {
             Screen::Messages,
             Screen::Setting(Setting::Wifi),
             Screen::Setting(Setting::Brightness),
-            Screen::Setting(Setting::Volume),
             Screen::Setting(Setting::DeviceInfo),
         ] {
             pixels.fill(u32::MAX);

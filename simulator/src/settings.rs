@@ -12,9 +12,9 @@ pub fn path() -> Option<PathBuf> {
 pub fn load(path: &Path) -> io::Result<(Levels, bool)> {
     match std::fs::read(path) {
         Ok(bytes) => match *bytes.as_slice() {
-            [brightness, volume] => Ok((Levels::from_bytes([brightness, volume]), true)),
-            [brightness, volume, wifi @ 0..=1] => {
-                Ok((Levels::from_bytes([brightness, volume]), wifi != 0))
+            [brightness, unused] => Ok((Levels::from_bytes([brightness, unused]), true)),
+            [brightness, unused, wifi @ 0..=1] => {
+                Ok((Levels::from_bytes([brightness, unused]), wifi != 0))
             }
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -32,8 +32,8 @@ pub fn save(path: &Path, levels: Levels, wifi: bool) -> io::Result<()> {
     let temporary = parent.join(format!("levels.tmp-{}", std::process::id()));
     let result = (|| {
         let mut file = std::fs::File::create(&temporary)?;
-        let [brightness, volume] = levels.to_bytes();
-        file.write_all(&[brightness, volume, u8::from(wifi)])?;
+        let [brightness, unused] = levels.to_bytes();
+        file.write_all(&[brightness, unused, u8::from(wifi)])?;
         file.sync_all()?;
         std::fs::rename(&temporary, path)
     })();

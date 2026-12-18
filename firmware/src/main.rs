@@ -81,10 +81,7 @@ fn main() {
     if let Err(error) = display.set_brightness(brightness) {
         println!("Brightness could not be applied: {error}");
     }
-    println!(
-        "Settings loaded: brightness={brightness}% volume={}%",
-        initial.get(Level::Volume)
-    );
+    println!("Settings loaded: brightness={brightness}%");
     println!("Display initialized");
 
     // 部屋の背景や履歴の読み込みより先に、接続画面を表示する。
@@ -403,9 +400,8 @@ fn main() {
             if let Some(store) = &settings_store {
                 match settings::save(&store.lock().unwrap(), committed) {
                     Ok(()) => println!(
-                        "Settings saved: brightness={}% volume={}%",
+                        "Settings saved: brightness={}%",
                         committed.get(Level::Brightness),
-                        committed.get(Level::Volume),
                     ),
                     Err(error) => println!("Settings could not be saved: {error}"),
                 }
