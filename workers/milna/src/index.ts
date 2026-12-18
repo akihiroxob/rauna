@@ -11,6 +11,7 @@ import { chatPage, chatScript } from "./http/chat-page.js";
 import { ollamaLanguage } from "./infrastructure/ollama.js";
 import { DEMO_END, DEMO_START } from "./application/world.js";
 import { previewBreakfastOperations, previewBreakfastSubjective, previewBreakfastWorld } from "./application/breakfast-world.js";
+import { planningStart, previewPlanning } from "./application/planning-preview.js";
 import { worldTime } from "./domain/time.js";
 import { MilnaWorld } from "./infrastructure/milna-world.js";
 
@@ -67,6 +68,20 @@ app.get("/demo/world/physics", context => {
     return context.json({ code: "INVALID_DEMO_SCENARIO" }, 400);
   }
   return context.json(previewBreakfastWorld(worldTime(target)));
+});
+
+app.get("/demo/world/decision", context => {
+  const scenario = context.req.query("scenario") ?? "breakfast";
+  if (scenario !== "breakfast" && scenario !== "water" && scenario !== "rest" && scenario !== "school") {
+    return context.json({ code: "INVALID_DEMO_SCENARIO" }, 400);
+  }
+  const start = planningStart(scenario);
+  const requested = context.req.query("at");
+  const target = requested === undefined ? start : /^\d+$/.test(requested) ? Number(requested) : NaN;
+  if (!Number.isSafeInteger(target) || target < start || target > DEMO_END) {
+    return context.json({ code: "INVALID_DEMO_TIME" }, 400);
+  }
+  return context.json(previewPlanning(scenario, worldTime(target)));
 });
 
 app.post("/demo/advance", async (context) => {

@@ -132,6 +132,7 @@ export function perceive(world: WorldPhysics, belief: BeliefState, options: Perc
     }
   }
   if (completed?.fact?.kind === "read") {
+    add(completed.fact.targetId, "information.read", true, { linked: true });
     for (const claim of completed.fact.claims) {
       add(claim.subjectId, claim.predicate, claim.value, {
         sourceRef: completed.fact.knowledgeSourceId, confidence: 0.9, linked: true,

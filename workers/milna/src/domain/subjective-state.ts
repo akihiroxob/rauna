@@ -15,6 +15,7 @@ export interface KnownConnection {
   distanceM: number;
   confidence: number;
   sourceRef: string;
+  traversable?: boolean;
 }
 
 export interface PriorKnowledge {

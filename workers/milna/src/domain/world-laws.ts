@@ -7,11 +7,19 @@ export function clamp(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+export function energyCritical(energy: number): boolean {
+  return energy < 0.10 - 1e-9;
+}
+
+export function fatigueCritical(fatigue: number): boolean {
+  return fatigue > 0.90 + 1e-9;
+}
+
 function approachTemperature(temperatureC: number, ambient: number, hours: number): number {
   return ambient + (temperatureC - ambient) * Math.exp(-0.5 * hours);
 }
 
-function advanceBody(body: Body, hours: number, motion: Motion): Body {
+export function advanceBody(body: Body, hours: number, motion: Motion): Body {
   const energyRate = motion === "rest" ? 0.04 : motion === "move" ? 0.12 : 0.08;
   const fatigueRate = motion === "rest" ? -0.25 : motion === "move" ? 0.16 : 0.04;
   return {

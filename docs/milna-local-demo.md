@@ -58,6 +58,19 @@ curl 'http://localhost:8796/demo/world/physics?view=subjective&at=25391'
 
 `subjective.facts` にある `nutrition.taste` は食べ終えると現れる。それまでは `subjective.knownKinds` にある種別ごとの味の期待を参照できる。`freshness` が `last_known` の事実は最後に知っていた内容で、`activities` には知覚したときの値と情報源を残す。
 
+### ミルナが選んだ行動を見る
+
+`/demo/world/decision` では4種類の初期条件で行動計画を比較できる。指定時刻まで、選んだ1つの Intention の実行を進める。計画の操作を終えるとそこで止まる。
+
+```sh
+curl 'http://localhost:8796/demo/world/decision?scenario=breakfast&at=30000'
+curl 'http://localhost:8796/demo/world/decision?scenario=water&at=30000'
+curl 'http://localhost:8796/demo/world/decision?scenario=rest&at=30000'
+curl 'http://localhost:8796/demo/world/decision?scenario=school&at=30000'
+```
+
+`decision` に判断時の欲求と重み、候補、選択した計画と理由が入る。`intention` で計画のどこまで実行したかを確認でき、`operations` に実際の操作結果が入る。登校予定の達成は到着や所在の記録で判定する。学習結果の更新は P0-4a で実装する。
+
 ## テストする
 
 ```sh

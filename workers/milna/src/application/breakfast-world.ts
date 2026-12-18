@@ -1,4 +1,5 @@
 import { breakfastSeed } from "../config/breakfast-seed.js";
+import { knownKinds } from "../config/cognition-seed.js";
 import { openBelief } from "../domain/belief.js";
 import { nextWeatherAt, validateWeatherSource, type RegionState, type WeatherSource } from "../domain/global-world.js";
 import { withRelations, type Entity, type LocalWorld } from "../domain/local-world.js";
@@ -15,12 +16,8 @@ const water = breakfastSeed.scenarios.longRun.dailyWater;
 export const breakfastClimate = definition.climate;
 const known = milna.initialBelief;
 const seedRef = breakfastSeed.id;
-const prior: PriorKnowledge = {
-  knownKinds: [{
-    kind: known.expectedTaste.kind,
-    expectations: [{ predicate: "nutrition.expectedTaste", value: known.expectedTaste.taste }],
-    confidence: 0.8, sourceRef: seedRef,
-  }],
+export const breakfastPrior: PriorKnowledge = {
+  knownKinds,
   knownConnections: [
     { ...known.knownRoute, confidence: 0.8, sourceRef: seedRef },
     { from: known.knownRoute.to, to: known.knownRoute.from, distanceM: known.knownRoute.distanceM,
@@ -29,7 +26,7 @@ const prior: PriorKnowledge = {
   preferences: { ...milna.preferences },
 };
 
-export function openBreakfastBelief() {
+export function openBreakfastBelief(scenario: "breakfast" | "water" = "breakfast") {
   // The seed recalls a previous sighting; it is not a new observation of the kitchen.
   return openBelief(milna.id, [{
     subjectId: known.lastSeen.entity, predicate: "location", value: `on:${known.lastSeen.on}`,
@@ -37,7 +34,22 @@ export function openBreakfastBelief() {
   }, {
     subjectId: known.lastSeen.entity, predicate: "kind", value: known.expectedTaste.kind,
     observedAt: startsAt, confidence: 0.8, source: "memory", sourceRef: seedRef,
-  }]);
+  }, {
+    subjectId: known.lastSeen.entity, predicate: "existence", value: true,
+    observedAt: startsAt, confidence: 0.8, source: "memory", sourceRef: seedRef,
+  }, {
+    subjectId: known.lastSeen.on, predicate: "location", value: `space:${desk.space}`,
+    observedAt: startsAt, confidence: 0.8, source: "memory", sourceRef: seedRef,
+  }, {
+    subjectId: known.lastSeen.on, predicate: "kind", value: "desk",
+    observedAt: startsAt, confidence: 0.8, source: "memory", sourceRef: seedRef,
+  }, ...(scenario === "water" ? [{
+    subjectId: water.id, predicate: "location", value: `on:${water.on}`,
+    observedAt: startsAt, confidence: 0.8, source: "memory" as const, sourceRef: seedRef,
+  }, {
+    subjectId: water.id, predicate: "kind", value: "water",
+    observedAt: startsAt, confidence: 0.8, source: "memory" as const, sourceRef: seedRef,
+  }] : [])]);
 }
 
 export function openBreakfastWorld(source: WeatherSource, scenario: "breakfast" | "water" = "breakfast"): WorldPhysics {
@@ -126,7 +138,7 @@ export function previewBreakfastOperations(target: WorldTime, scenario: "breakfa
 export function previewBreakfastSubjective(target: WorldTime, scenario: "breakfast" | "water" = "breakfast") {
   const { execution, belief } = runBreakfast(target, scenario);
   return {
-    subjective: subjectiveState(belief, prior, execution.at),
+    subjective: subjectiveState(belief, breakfastPrior, execution.at),
     activities: belief.activities,
   };
 }

@@ -109,6 +109,7 @@ test("demo routes require explicit local configuration", async () => {
   try {
     assert.equal((await worker.dispatchFetch(host + "/demo/world")).status, 404);
     assert.equal((await worker.dispatchFetch(host + "/demo/world/physics")).status, 404);
+    assert.equal((await worker.dispatchFetch(host + "/demo/world/decision")).status, 404);
   } finally {
     await worker.dispose();
   }
@@ -139,6 +140,10 @@ test("the local physics preview shows the seeded world without advancing the cha
     assert.equal(subjectiveBefore.operationHistory, undefined);
     assert.ok(!subjectiveBefore.subjective.facts.some(fact => fact.predicate === "nutrition.taste"));
     assert.equal(subjectiveAfter.subjective.facts.find(fact => fact.predicate === "nutrition.taste").value, "sweet");
+    const decision = await (await worker.dispatchFetch(host + "/demo/world/decision?scenario=breakfast&at=26000")).json();
+    assert.equal(decision.decision.selected.goal.dimension, "nutrition");
+    assert.equal(decision.intention.status, "completed");
+    assert.ok(decision.operations.some(event => event.status === "completed" && event.operation.kind === "consume"));
     assert.deepEqual(await (await worker.dispatchFetch(host + "/demo/world")).json(), initial);
     assert.equal((await worker.dispatchFetch(host + "/demo/world/physics?at=NaN")).status, 400);
   } finally {

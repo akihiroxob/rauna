@@ -1,4 +1,5 @@
 import { daySeconds, worldTime, type WorldTime } from "./time.js";
+import { energyCritical, fatigueCritical } from "./world-laws.js";
 
 export type FactValue = string | number | boolean | null;
 export type FactSource = "perception" | "inference" | "testimony" | "memory";
@@ -89,8 +90,8 @@ function accept(observation: Observation, previous: BeliefFact | undefined): boo
 }
 
 function crossedSafety(predicate: string, before: number, after: number): boolean {
-  if (predicate === "body.energy") return (before < 0.10) !== (after < 0.10);
-  if (predicate === "body.fatigue") return (before > 0.90) !== (after > 0.90);
+  if (predicate === "body.energy") return energyCritical(before) !== energyCritical(after);
+  if (predicate === "body.fatigue") return fatigueCritical(before) !== fatigueCritical(after);
   return false;
 }
 
