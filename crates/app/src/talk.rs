@@ -192,6 +192,17 @@ impl View {
         matches!(self.phase, Phase::Thinking { .. } | Phase::Reply { .. })
     }
 
+    /// 録音中と返事を待つ間は、操作がなくても本体を眠らせない。
+    pub fn keeps_awake(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Recording { full: false }
+                | Phase::Sending
+                | Phase::Transcribing
+                | Phase::Thinking { .. }
+        )
+    }
+
     /// 部屋にいるミルナの振る舞い。
     pub fn acting(&self) -> Acting {
         match self.phase {

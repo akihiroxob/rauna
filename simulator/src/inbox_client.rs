@@ -114,6 +114,10 @@ impl Sync {
         self.pending.is_none() && self.sending.is_none()
     }
 
+    pub fn is_sending(&self) -> bool {
+        self.sending.is_some()
+    }
+
     pub fn start_send(&mut self, request: SendRequest) -> Result<(), SendResult> {
         let client = self.client.clone();
         self.sending = Some(SendTask::start(request, move |request| {

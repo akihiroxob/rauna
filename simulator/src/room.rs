@@ -59,6 +59,12 @@ impl Preview {
         self.fixed_time.unwrap_or_else(SystemTime::now)
     }
 
+    /// 眠りから覚めると、ミルナは一人で過ごしている。
+    pub fn wake(&mut self) -> Result<(), &'static str> {
+        self.room = Room::new()?;
+        Ok(())
+    }
+
     pub fn lid_closed(&self) -> bool {
         self.lid_closed
     }

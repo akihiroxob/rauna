@@ -8,6 +8,7 @@ use std::ops::Range;
 unsafe extern "C" {
     fn board_display_init();
     fn board_display_set_brightness(percent: u8) -> i32;
+    fn board_display_sleep() -> i32;
     fn board_display_draw_rows(y: i32, rows: i32, pixels: *const u16);
 }
 
@@ -29,6 +30,11 @@ impl Display {
 
     pub fn set_brightness(&mut self, percent: u8) -> Result<(), EspError> {
         EspError::convert(unsafe { board_display_set_brightness(percent) })
+    }
+
+    /// 画面を消す。次に `new` で初期化するまで、何も描けない。
+    pub fn sleep(&mut self) -> Result<(), EspError> {
+        EspError::convert(unsafe { board_display_sleep() })
     }
 
     pub fn draw_preview_rows(&mut self, data: &[u8], rows: Range<usize>) {

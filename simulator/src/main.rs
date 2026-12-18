@@ -6,11 +6,12 @@ mod settings;
 mod talk;
 mod ui;
 
-use minifb::{Key, KeyRepeat, Window, WindowOptions};
+use minifb::{Key, KeyRepeat, MouseButton, Window, WindowOptions};
 use rauna_app::clock::Face;
 use rauna_app::connect::{self, Link};
 use rauna_app::levels::Level;
 use rauna_app::room::Acting;
+use rauna_app::sleep::IdleTimer;
 use rauna_app::ui::{DISPLAY_SIZE, Navigation, Point, Screen, Setting};
 use rauna_app::wifi::{Network, Security};
 use rauna_renderer::{AlignedAsset, HEIGHT, Renderer, WIDTH, milna::Clip};
@@ -131,7 +132,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scan = None;
     let mut connection = None;
     let mut mouse = ui::MouseInput::default();
-    let started = Instant::now();
+    let mut started = Instant::now();
     let mut connecting = connect::View::new(started);
     if matches!(scene, MainScene::Room(_)) {
         navigation.show(Screen::Connecting);
@@ -142,6 +143,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let battery_levels = [Some(80), Some(15), None];
     let mut battery_index = 0;
     let mut previous_time = Instant::now();
+    let mut idle = IdleTimer::new(started);
+    let mut asleep = false;
     while window.is_open() && !window.is_key_down(Key::Escape) {
         let now = Instant::now();
         let dt_ms = (now - previous_time).as_secs_f32() * 1000.0;
@@ -151,6 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let time = room.update(&mut window);
             if room.lid_closed() {
                 lid_was_closed = true;
+                idle = IdleTimer::new(now);
                 if let Some(talk) = &mut talk {
                     talk.view.lid_closed();
                 }
@@ -159,6 +163,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dimmed.fill(0);
                 window.update_with_buffer(&dimmed, WIDTH, HEIGHT)?;
                 continue;
+            }
+            let active = navigation.take_touched()
+                || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake())
+                || sync.as_ref().is_some_and(inbox_client::Sync::is_sending);
+            if !asleep
+                && (idle.expired(active, now) || window.is_key_pressed(Key::S, KeyRepeat::No))
+            {
+                asleep = true;
+                talk = None;
+                dimmed.fill(0);
+            }
+            if asleep {
+                if !window.get_mouse_down(MouseButton::Left) {
+                    window.update_with_buffer(&dimmed, WIDTH, HEIGHT)?;
+                    continue;
+                }
+                // 実機は起動し直すので、接続画面から始める。
+                asleep = false;
+                idle = IdleTimer::new(now);
+                started = now;
+                room.wake()?;
+                navigation =
+                    Navigation::new(navigation.committed_levels(), navigation.wifi().enabled());
+                navigation.show(Screen::Connecting);
+                connecting = connect::View::new(now);
+                mouse = ui::MouseInput::default();
             }
             time
         } else {

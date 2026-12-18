@@ -154,6 +154,27 @@ fn every_reply_line_is_reachable_and_the_bubble_has_no_microphone() {
 }
 
 #[test]
+fn the_device_stays_awake_only_while_recording_or_waiting() {
+    let now = Instant::now();
+    let mut view = View::open(true, now);
+    assert!(view.keeps_awake());
+    view.capture(MAX_SAMPLES, 50);
+    assert!(!view.keeps_awake());
+
+    let mut view = sent(now);
+    assert!(view.keeps_awake());
+    for (update, awake) in [
+        (Update::Received, true),
+        (Update::Heard("今日なにしてたの？".into()), true),
+        (Update::Reply("本を読んだよ。".into()), false),
+    ] {
+        view.update(update, now);
+        assert_eq!(view.keeps_awake(), awake);
+    }
+    assert!(!View::open(false, now).keeps_awake());
+}
+
+#[test]
 fn milna_thinks_then_talks_until_each_page_is_read() {
     let now = Instant::now();
     let mut view = sent(now);

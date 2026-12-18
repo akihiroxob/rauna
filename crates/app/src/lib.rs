@@ -5,6 +5,7 @@ pub mod inbox;
 pub mod levels;
 pub mod preview;
 pub mod room;
+pub mod sleep;
 pub mod talk;
 pub mod ui;
 pub mod wifi;

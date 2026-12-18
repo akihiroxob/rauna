@@ -6,6 +6,7 @@ mod inbox_client;
 mod inbox_provision;
 mod mic;
 mod settings;
+mod sleep;
 mod talk;
 mod touch;
 mod wifi;
@@ -17,6 +18,7 @@ use rauna_app::inbox::{Inbox, bitmap};
 use rauna_app::levels::Level;
 use rauna_app::preview;
 use rauna_app::room::{Attire, Occupancy, RoomState};
+use rauna_app::sleep::IdleTimer;
 use rauna_app::ui::{Navigation, Screen, Setting};
 use rauna_renderer::{HEIGHT, room::Room};
 
@@ -42,9 +44,20 @@ fn main() {
     battery_enable
         .set_high()
         .expect("BAT_EN could not be enabled");
+    sleep::release_pins();
 
     esp_idf_svc::log::EspLogger::initialize_default();
     println!("Battery power hold enabled");
+    if let Some(input) = sleep::woken_by() {
+        println!("Woken from deep sleep by {input}");
+    }
+    let watches_inputs = match sleep::watch_inputs() {
+        Ok(()) => true,
+        Err(error) => {
+            println!("Wakeup inputs could not be set up: {error}");
+            false
+        }
+    };
 
     let (settings_store, initial, wifi_initial) = match settings::open() {
         Ok((store, levels, wifi)) => (Some(store), levels, wifi),
@@ -112,7 +125,7 @@ fn main() {
     let settings_store = settings_store.map(|store| Arc::new(Mutex::new(store)));
     let first_screen = initial_navigation.screen();
     let navigation = Arc::new(Mutex::new(initial_navigation));
-    let clock_synced = Arc::new(AtomicBool::new(false));
+    let clock_synced = Arc::new(AtomicBool::new(sleep::kept_clock()));
     let wifi_available = match wifi::start(
         peripherals.modem,
         Arc::clone(&navigation),
@@ -159,6 +172,7 @@ fn main() {
     let mut stats_time = Instant::now();
     let mut frames = 0u32;
     let mut previous_room_state = None;
+    let mut idle = IdleTimer::new(Instant::now());
 
     loop {
         let now = Instant::now();
@@ -188,6 +202,7 @@ fn main() {
             release,
             message_contact,
             link,
+            touched,
         ) = {
             let mut nav = navigation.lock().unwrap();
             nav.set_mic(room_state.shows_mic());
@@ -229,6 +244,7 @@ fn main() {
                 nav.take_release(),
                 nav.message_contact(),
                 link,
+                nav.take_touched(),
             )
         };
 
@@ -432,6 +448,23 @@ fn main() {
         }
         if let Some((sync, store)) = inbox_sync.as_mut().zip(settings_store.as_ref()) {
             sync.checkpoint(store, &mut inbox);
+        }
+        let active = touched
+            || sleep::power_button_pressed()
+            || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake())
+            || inbox_sync
+                .as_ref()
+                .is_some_and(inbox_client::Sync::is_sending);
+        // USB から設定を書き込む版は、途中で接続が切れないように眠らない。
+        if idle.expired(active, now) && watches_inputs && !cfg!(feature = "inbox-provision") {
+            println!("Entering deep sleep");
+            // 録音を終えてマイクを閉じ、NVS への書き込みが終わるのを待つ。
+            talk = None;
+            let _saving = settings_store.as_ref().map(|store| store.lock().unwrap());
+            if let Err(error) = sleep::enter(&mut display) {
+                println!("Deep sleep could not start: {error}");
+                idle = IdleTimer::new(now);
+            }
         }
         previous_clock = clock;
         previous_levels = levels;

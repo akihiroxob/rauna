@@ -8,6 +8,7 @@
 #include "esp_lcd_sh8601.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include <stdint.h>
 
 #define WIDTH 466
@@ -122,6 +123,19 @@ esp_err_t board_display_set_brightness(uint8_t percent) {
     // The Waveshare panel uses the one-byte WRDISBV command from its initialization table.
     const uint8_t level = (percent * 255 + 50) / 100;
     return esp_lcd_panel_io_tx_param(io, 0x02005100, &level, sizeof(level));
+}
+
+esp_err_t board_display_sleep(void) {
+    esp_err_t error = esp_lcd_panel_io_tx_param(io, 0x02002800, NULL, 0);
+
+    if (error == ESP_OK) {
+        error = esp_lcd_panel_io_tx_param(io, 0x02001000, NULL, 0);
+    }
+
+    // The panel needs time to shut down its supplies after SLPIN.
+    vTaskDelay(pdMS_TO_TICKS(120));
+
+    return error;
 }
 
 void board_display_draw_rows(

@@ -76,6 +76,7 @@ pub struct Navigation {
     committed_levels: Levels,
     wifi: Wifi,
     release: Option<Release>,
+    touched: bool,
     unread_envelope: bool,
     message_detail: bool,
     /// 部屋にマイクを出しているか。出していない間はタップも受け付けない。
@@ -154,6 +155,11 @@ impl Navigation {
         self.release.take()
     }
 
+    /// 前回から画面に触れたか。指を止めて触れ続けている間も含む。
+    pub fn take_touched(&mut self) -> bool {
+        std::mem::take(&mut self.touched) || self.gesture.is_some() || self.slider.is_some()
+    }
+
     pub fn message_contact(&self) -> Option<(Point, Point)> {
         self.gesture.as_ref().and_then(|gesture| {
             (self.screen == Screen::Messages && gesture.furthest_distance_squared != i32::MAX)
@@ -171,6 +177,8 @@ impl Navigation {
     }
 
     pub fn handle(&mut self, event: PointerEvent) {
+        // 読み取りの失敗でも届く `Cancel` は、操作に数えない。
+        self.touched |= !matches!(event, PointerEvent::Cancel);
         match event {
             PointerEvent::Down(start) => {
                 self.cancel_pointer();
@@ -461,6 +469,21 @@ fn setting_at(point: Point) -> Option<Setting> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touches_count_as_activity_but_read_errors_do_not() {
+        let mut nav = Navigation::default();
+        let point = Point { x: 233, y: 233 };
+        nav.handle(PointerEvent::Cancel);
+        assert!(!nav.take_touched());
+        nav.handle(PointerEvent::Down(point));
+        assert!(nav.take_touched());
+        // 指を止めている間は、新しい入力が届かない。
+        assert!(nav.take_touched());
+        nav.handle(PointerEvent::Up(point));
+        assert!(nav.take_touched());
+        assert!(!nav.take_touched());
+    }
 
     #[test]
     fn password_delete_accepts_edge_drift_without_stealing_neighboring_keys() {
