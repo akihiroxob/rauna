@@ -125,8 +125,7 @@ test("current situation is grounded in execution and past meals are completed di
     const adapter = modelRuntimeConversation({ provider: "ollama", model: "fixture", async complete(request) {
       const fact = request.payload.current.find(item => item.predicate === predicate);
       assert.ok(fact);
-      assert.ok(request.payload.activities.some(item => item.kind === "consume" && item.label === "パン"));
-      assert.ok(!request.payload.activities.some(item => item.kind === "consume" && item.label === "肉と庭の野菜のスープ"));
+      assert.equal(request.payload.activities, undefined);
       return { output: { mode: "reply", intent, period: "today", text: "架空の返答", usedFactIds: [fact.id], claims: [], memoryQueries: [] }, inputTokens: 1, outputTokens: 1 };
     } });
     await driveRuntime(store, worldId, at, "conversation", adapter);
@@ -135,4 +134,28 @@ test("current situation is grounded in execution and past meals are completed di
     assert.match(result.reply.text, expected);
     assert.ok(result.reply.usedFactIds.some(id => id.startsWith(`current:${at}:`)));
   }
+
+  // Only the records that each question needs reach the model.
+  const asked = async (text, intent, period = "today") => {
+    const now = Date.now(), stamp = now.toString(16).padStart(12, "0");
+    const requestId = stamp.slice(0,8) + "-" + stamp.slice(8) + "-7" + randomUUID().slice(15);
+    store.acceptConversation(worldId, { deviceId, conversationId, requestId, text }, at, now);
+    const payloads = [];
+    await driveRuntime(store, worldId, at, "conversation", modelRuntimeConversation({ provider: "ollama", model: "fixture", async complete({ payload }) {
+      payloads.push(payload);
+      return { output: { intent, period, text: "そうだよ", ask: "", usedFactIds: [], claims: [], memoryQueries: [] }, inputTokens: 1, outputTokens: 1 };
+    } }));
+    return payloads;
+  };
+  const [chat, ...none] = await asked("いい天気だね", "social");
+  assert.equal(none.length, 0);
+  for (const key of ["activities", "beliefs", "known", "memories"]) assert.equal(chat[key], undefined, key);
+  const meal = (await asked("今日は何を食べたの？", "meal"))[1].activities;
+  assert.ok(meal.some(item => item.label === "パン"));
+  assert.ok(!meal.some(item => item.label === "肉と庭の野菜のスープ"));
+  assert.ok(meal.every(item => item.day === 0 && ["consume", "operation_result"].includes(item.kind)));
+  const day = (await asked("今日は何をしたの？", "activity"))[1];
+  assert.ok(day.activities.some(item => item.kind === "routine"));
+  assert.ok(!day.activities.some(item => ["move", "grasp", "place", "rest", "weather"].includes(item.kind)));
+  for (const key of ["profile", "known", "current", "state", "memories"]) assert.equal(day[key], undefined, key);
 });

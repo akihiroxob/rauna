@@ -72,7 +72,7 @@ test("Milna tells one adopted memory word for word and prefers one she has not t
   const told = [];
   for (let turn = 0; turn < 3; turn++) {
     const reply = await ask("思い出を聞かせて", payload => {
-      if (payload.known) return { intent: "memory", mode: "search" };
+      if (!payload.memories) return { intent: "memory", mode: "search" };
       assert.equal(payload.memories.length, 44);
       assert.equal(payload.memories.filter(memory => memory.told).length, turn);
       assert.ok(!payload.memories[0].told);
@@ -91,25 +91,25 @@ test("Milna tells one adopted memory word for word and prefers one she has not t
 
 test("a past that is not in her memory is not invented", async t => {
   const { store } = world(t);
-  const reply = await conversation(store)("宇宙に行ったときのこと覚えてる？", payload => payload.known
+  const reply = await conversation(store)("宇宙に行ったときのこと覚えてる？", payload => !payload.memories
     ? { intent: "memory", text: "ロケットに乗ったよ。" } : { memory: "none" });
   assert.equal(reply.text, "え、忘れちゃった！");
 });
 
 test("an unanswerable question about the past still reaches the early memories", async t => {
   const { store } = world(t);
-  const reply = await conversation(store)("けんかしたことある？", payload => payload.known
+  const reply = await conversation(store)("けんかしたことある？", payload => !payload.memories
     ? { intent: "unknown", period: "any" } : { memory: payload.memories.find(memory => memory.text.startsWith("レノとけんか")).id });
   assert.match(reply.text, /^レノとけんかした/);
 });
 
-test("family questions are answered from what Milna knows in one call", async t => {
+test("family questions are answered from what Milna knows", async t => {
   const { store } = world(t);
   const reply = await conversation(store)("お父さんは何をしてる人？", payload => ({
-    intent: "self", period: "any", usedFactIds: [payload.known.find(fact => fact.text.startsWith("お父さん")).id],
+    intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith("お父さん")).id],
   }));
   assert.equal(reply.text, "お父さんのアルノは、エラの機器の技術者だよ。");
-  assert.equal(reply.model.calls.length, 1);
+  assert.equal(reply.model.calls.length, 2);
 });
 
 test("a configured reset erases an older world once and keeps the new one", async t => {
@@ -128,7 +128,12 @@ test("a configured reset erases an older world once and keeps the new one", asyn
   const talk = async () => {
     const stamp = Date.now().toString(16).padStart(12, "0");
     const requestId = `${stamp.slice(0, 8)}-${stamp.slice(8)}-7${randomUUID().slice(15)}`;
-    await (await runtime()).deviceChat({ deviceId, conversationId, requestId, text: "こんにちは！" });
+    let result = await (await runtime()).deviceChat({ deviceId, conversationId, requestId, text: "こんにちは！" });
+    for (let i = 0; i < 100 && result.status !== "completed"; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      result = await (await runtime()).chatResult(deviceId, requestId);
+    }
+    assert.equal(result.status, "completed");
   };
   const messages = async () => (await (await runtime()).chatHistory(deviceId, conversationId)).length;
   await talk();
@@ -147,4 +152,47 @@ test("a configured reset erases an older world once and keeps the new one", asyn
   await talk();
   await mf.setOptions(options(reset));
   assert.equal(await messages(), said);
+});
+
+test("Milna asks back, but not three times in a row, about private matters, or after goodbye", async t => {
+  const { store } = world(t);
+  const ask = conversation(store);
+  const say = (text, question, extra = {}) => ask(text, () => ({ intent: "social", period: "today", text: "そうなんだ！", ask: question, ...extra }));
+  assert.equal((await say("木のぼりしたよ", "木のぼり、好き？")).text, "そうなんだ！\n木のぼり、好き？");
+  assert.equal((await say("うん", "木のぼり、好き？")).text, "そうなんだ！", "the same question is not repeated");
+  assert.equal((await say("すき", "どんな木にのぼるの？")).text, "そうなんだ！\nどんな木にのぼるの？");
+  assert.equal((await say("大きい木", "あなたは、高いところ、こわくない?")).text, "そうなんだ！\n高いところ、こわくない？");
+  assert.equal((await say("こわくない", "ほかには何してあそぶ？")).text, "そうなんだ！");
+  for (const question of ["お名前は？", "どこに住んでるの？", "ひみつを教えて？", "〇〇ちゃんは何がすき？", "教えてほしいな"]) {
+    assert.equal((await say("うん", question)).text, "そうなんだ！", question);
+  }
+  assert.equal((await say("おやすみ、またね", "明日は何するの？")).text, "そうなんだ！");
+});
+
+test("what the child tells is answered as talk, not looked up as Milna's past", async t => {
+  const { store } = world(t);
+  const ask = conversation(store);
+  for (const text of ["けんかばっかり", "カレー", "おしろ！", "夏休みに行ったよ", "すきなどうぶつはねこだよ", "うどん食べた"]) {
+    const reply = await ask(text, () => ({ intent: "social", text: "そうなんだね。" }));
+    assert.equal(reply.text, "そうなんだね。");
+    assert.equal(reply.model.calls.length, 1);
+  }
+  // A short answer cannot be taken for a question, even by the model's mistake.
+  let intents;
+  const told = modelRuntimeConversation({ provider: "ollama", model: "fixture", async complete({ schema }) {
+    intents = schema.properties.intent.enum;
+    return { output: { intent: "social", text: "うん。", ask: "", claims: [] }, inputTokens: 1, outputTokens: 1 };
+  } });
+  const now = Date.now(), stamp = now.toString(16).padStart(12, "0");
+  const requestId = `${stamp.slice(0, 8)}-${stamp.slice(8)}-7${randomUUID().slice(15)}`;
+  store.acceptConversation(worldId, { deviceId: randomUUID(), conversationId: randomUUID(), requestId, text: "いちごのやつ" }, start, now);
+  await driveRuntime(store, worldId, start, "conversation", told);
+  assert.deepEqual(intents, ["social", "support"]);
+});
+
+test("a question about what she has done is answered from her memories, not offhand", async t => {
+  const { store } = world(t);
+  const reply = await conversation(store)("けんかしたことある？", payload => !payload.memories
+    ? { intent: "social", text: "一度もないよ。" } : { memory: payload.memories.find(memory => memory.text.startsWith("レノとけんか")).id });
+  assert.match(reply.text, /^レノとけんかした/);
 });
