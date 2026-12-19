@@ -4,17 +4,23 @@ mod inbox_cache;
 mod inbox_client;
 #[cfg(feature = "inbox-provision")]
 mod inbox_provision;
+mod mic;
 mod settings;
+mod sleep;
+mod talk;
 mod touch;
 mod wifi;
 
-use display::Display;
+use display::{Display, Overlay};
 use rauna_app::clock::Face;
+use rauna_app::connect::{self, Link};
 use rauna_app::inbox::{Inbox, bitmap};
 use rauna_app::levels::Level;
 use rauna_app::preview;
-use rauna_app::room::{Occupancy, RoomState};
-use rauna_app::ui::{Navigation, Screen};
+use rauna_app::room::{Attire, Occupancy, Pastime, RoomState};
+use rauna_app::sleep::{IdleTimer, Lid};
+use rauna_app::talk::{Update, voice::Voice};
+use rauna_app::ui::{Navigation, Screen, Setting};
 use rauna_renderer::{HEIGHT, room::Room};
 
 use esp_idf_svc::hal::gpio::PinDriver;
@@ -39,9 +45,29 @@ fn main() {
     battery_enable
         .set_high()
         .expect("BAT_EN could not be enabled");
+    sleep::release_pins();
 
     esp_idf_svc::log::EspLogger::initialize_default();
     println!("Battery power hold enabled");
+    if let Some(input) = sleep::woken_by() {
+        println!("Woken from deep sleep by {input}");
+    }
+    let watches_inputs = match sleep::watch_inputs() {
+        Ok(()) => true,
+        Err(error) => {
+            println!("Wakeup inputs could not be set up: {error}");
+            false
+        }
+    };
+    // USB から設定を書き込む版は、途中で接続が切れないように眠らない。
+    let can_sleep = watches_inputs && !cfg!(feature = "inbox-provision");
+    if can_sleep && sleep::lid_contact() {
+        // 蓋が閉じたままなら、画面を点けずに眠り直す。
+        println!("Lid is closed");
+        if let Err(error) = sleep::enter(None, true) {
+            println!("Deep sleep could not start: {error}");
+        }
+    }
 
     let (settings_store, initial, wifi_initial) = match settings::open() {
         Ok((store, levels, wifi)) => (Some(store), levels, wifi),
@@ -55,11 +81,17 @@ fn main() {
     if let Err(error) = display.set_brightness(brightness) {
         println!("Brightness could not be applied: {error}");
     }
-    println!(
-        "Settings loaded: brightness={brightness}% volume={}%",
-        initial.get(Level::Volume)
-    );
+    println!("Settings loaded: brightness={brightness}%");
     println!("Display initialized");
+
+    // 部屋の背景や履歴の読み込みより先に、接続画面を表示する。
+    let demo = cfg!(feature = "inbox-demo");
+    let mut connecting = Some(connect::View::new(Instant::now()));
+    let mut preview_frame = connecting
+        .as_mut()
+        .and_then(connect::View::draw)
+        .unwrap_or_default();
+    display.draw_preview_rows(&preview_frame, 0..HEIGHT);
 
     let mut room = Room::new().expect("Room initialization failed");
     println!("Room background initialized");
@@ -71,20 +103,36 @@ fn main() {
             Err(error) => println!("Saved Wi-Fi connection could not be read: {error}"),
         }
     }
-    let demo = cfg!(feature = "inbox-demo");
+    if !demo {
+        initial_navigation.show(Screen::Connecting);
+    }
     let saved_inbox = settings_store.as_ref().filter(|_| !demo).and_then(|store| {
         match inbox_client::Credentials::load(store) {
-            Ok(config) => config.map(|config| inbox_client::Sync::new(config, store)),
+            Ok(config) => config.map(|config| {
+                let voice = Voice::new(Arc::new(config.clone()));
+                (voice, inbox_client::Sync::new(config, store))
+            }),
             Err(_) => {
                 println!("Inbox configuration could not be read");
                 None
             }
         }
     });
-    let (mut inbox_sync, saved_history) = match saved_inbox {
-        Some((sync, history)) => (Some(sync), history),
-        None => (None, Inbox::default()),
+    let (mut voice, mut inbox_sync, saved_history) = match saved_inbox {
+        Some((voice, (sync, history))) => (Some(voice), Some(sync), history),
+        None => (None, None, Inbox::default()),
     };
+    // 眠る前に送った発言。つながったら返事を尋ねる。
+    let mut saved_voice = settings_store
+        .as_ref()
+        .filter(|_| voice.is_some())
+        .and_then(|store| {
+            settings::load_voice(store).unwrap_or_else(|error| {
+                println!("Pending conversation could not be read: {error}");
+                None
+            })
+        });
+    let mut resuming = saved_voice.clone();
     let mut inbox = if demo {
         rauna_app::inbox::demo_inbox()
     } else {
@@ -93,10 +141,12 @@ fn main() {
     let mut inbox_view = bitmap::View::new(demo);
     let mut sync_online = false;
     let mut previous_online = false;
-    let mut previous_unread = false;
+    let mut room_overlay = None;
+    let mut talk: Option<talk::Talk> = None;
     let settings_store = settings_store.map(|store| Arc::new(Mutex::new(store)));
+    let first_screen = initial_navigation.screen();
     let navigation = Arc::new(Mutex::new(initial_navigation));
-    let clock_synced = Arc::new(AtomicBool::new(false));
+    let clock_synced = Arc::new(AtomicBool::new(sleep::kept_clock()));
     let wifi_available = match wifi::start(
         peripherals.modem,
         Arc::clone(&navigation),
@@ -132,18 +182,19 @@ fn main() {
         Ok(()) => println!("Touch initialized"),
         Err(error) => println!("Touch initialization failed: {error}"),
     }
-    let mut previous_screen = Screen::Main;
+    let mut previous_screen = first_screen;
     let mut previous_levels = initial;
     let mut previous_committed = initial;
     let mut previous_wifi = wifi_initial;
     let mut wifi_revision = 0;
     let mut previous_clock = None;
-    let mut preview_frame = Vec::new();
 
     let mut previous_time = Instant::now();
     let mut stats_time = Instant::now();
     let mut frames = 0u32;
     let mut previous_room_state = None;
+    let mut idle = IdleTimer::new(Instant::now());
+    let mut lid = Lid::new(false);
 
     loop {
         let now = Instant::now();
@@ -153,6 +204,15 @@ fn main() {
         previous_time = now;
         let battery_percent = battery.as_mut().and_then(|sensor| sensor.update(now));
         let wall_time = clock_synced.load(Ordering::Relaxed).then(SystemTime::now);
+        let room_state = wall_time.filter(|_| !demo).map_or(
+            RoomState {
+                occupancy: Occupancy::Present,
+                attire: Attire::Home,
+                pastime: Pastime::Free,
+                night: false,
+            },
+            RoomState::at,
+        );
 
         let (
             screen,
@@ -162,10 +222,13 @@ fn main() {
             wifi_connected,
             wifi_view,
             clock,
-            message_release,
+            release,
             message_contact,
+            link,
+            touched,
         ) = {
             let mut nav = navigation.lock().unwrap();
+            nav.set_mic(room_state.shows_mic());
             nav.set_messages_context(inbox.has_unread(), inbox_view.is_detail());
             if !wifi_available {
                 if let Some(request) = nav.wifi().request() {
@@ -186,6 +249,13 @@ fn main() {
                         | Screen::WifiSetup
                         | Screen::Setting(rauna_app::ui::Setting::Wifi)
                 ) && wifi.revision() != wifi_revision);
+            let link = Link {
+                enabled: wifi.enabled(),
+                saved: wifi.has_saved(),
+                connecting: wifi.attempt().is_some(),
+                connected: wifi.is_connected(),
+                clock_synced: wall_time.is_some(),
+            };
             (
                 screen,
                 nav.levels(),
@@ -194,11 +264,16 @@ fn main() {
                 wifi.is_connected(),
                 redraw.then(|| wifi.view()),
                 clock,
-                nav.take_message_release(),
+                nav.take_release(),
                 nav.message_contact(),
+                link,
+                nav.take_touched(),
             )
         };
 
+        if screen == Screen::Main && release.is_some_and(|release| release.near_tap) {
+            room.call();
+        }
         let show_messages = screen == Screen::Messages;
         let opened = show_messages && previous_screen != Screen::Messages;
         let ready = wifi_enabled && wifi_connected && wall_time.is_some();
@@ -209,7 +284,11 @@ fn main() {
         let update = inbox_sync
             .as_mut()
             .zip(settings_store.as_ref())
-            .and_then(|(sync, store)| sync.tick(store, &mut inbox, ready, opened, show_messages));
+            .and_then(|(sync, store)| {
+                // 会話の間は、TLS 接続を会話だけに使う。
+                let ready = ready && talk.is_none() && !voice.as_ref().is_some_and(Voice::is_busy);
+                sync.tick(store, &mut inbox, ready, opened, show_messages)
+            });
         if let Some(result) = update {
             if result != sync_online {
                 println!("Inbox sync: {}", if result { "online" } else { "offline" });
@@ -217,15 +296,78 @@ fn main() {
             sync_online = result;
         }
         let online = demo || (ready && sync_online);
+        let can_talk = demo || ready;
+
+        if screen == Screen::Connecting {
+            let view = connecting.get_or_insert_with(|| connect::View::new(now));
+            let next = match view.update(link, release, now) {
+                Some(connect::Action::Enter) => Some(Screen::Main),
+                Some(connect::Action::WifiSettings) => Some(Screen::Setting(Setting::Wifi)),
+                Some(connect::Action::Retry) => {
+                    navigation.lock().unwrap().wifi_mut().reconnect();
+                    None
+                }
+                None => None,
+            };
+            if let Some(next) = next {
+                navigation.lock().unwrap().show(next);
+            }
+        } else {
+            connecting = None;
+        }
+        if screen == Screen::Talk {
+            let talk = talk.get_or_insert_with(|| talk::Talk::open(demo, can_talk, now));
+            let free = inbox_sync.as_ref().is_none_or(inbox_client::Sync::can_send);
+            if let Some(next) = talk.update(release, can_talk, voice.as_mut(), free, now) {
+                let mut nav = navigation.lock().unwrap();
+                if next == Screen::Connecting {
+                    nav.wifi_mut().reconnect();
+                }
+                nav.show(next);
+            }
+        } else if let Some(voice) = voice.as_mut() {
+            if talk.take().is_some() {
+                // 返事を待たずに部屋へ戻ったら、もう出さない。
+                voice.cancel();
+            }
+            if ready
+                && let Some(request) = resuming.take()
+                && voice.resume(request, SystemTime::now(), now)
+            {
+                println!("Conversation resumed");
+            }
+            let free = inbox_sync.as_ref().is_none_or(inbox_client::Sync::can_send);
+            // ほかの画面を開いている間と、留守や就寝の間は、返事を出さずに待つ。
+            let shown = screen == Screen::Main && room_state.shows_mic();
+            if (shown || voice.pending().is_none())
+                && let Some(update @ (Update::Heard(_) | Update::Reply(_))) = voice.poll(free, now)
+            {
+                talk = Some(talk::Talk::resume(update, now));
+                navigation.lock().unwrap().show(Screen::Talk);
+            }
+        } else {
+            talk = None;
+        }
+        if let Some((voice, store)) = voice.as_ref().zip(settings_store.as_ref())
+            && resuming.is_none()
+            && voice.pending() != saved_voice.as_deref()
+        {
+            saved_voice = voice.pending().map(str::to_owned);
+            if let Err(error) = settings::save_voice(&store.lock().unwrap(), saved_voice.as_deref())
+            {
+                println!("Pending conversation could not be saved: {error}");
+            }
+        }
         if opened {
             inbox_view.reset();
         }
         let sent_before = inbox_view.sent_count();
         let mut inbox_input = show_messages
-            && message_release
+            && release
                 .is_some_and(|release| inbox_view.release(release, &inbox, online, wall_time));
         if let Some(sync) = inbox_sync.as_mut()
             && sync.can_send()
+            && !voice.as_ref().is_some_and(Voice::is_busy)
             && let Some(request) = inbox_view.take_send(inbox_client::send_key, online)
             && let Err(result) = sync.start_send(request)
         {
@@ -258,9 +400,8 @@ fn main() {
             if let Some(store) = &settings_store {
                 match settings::save(&store.lock().unwrap(), committed) {
                     Ok(()) => println!(
-                        "Settings saved: brightness={}% volume={}%",
+                        "Settings saved: brightness={}%",
                         committed.get(Level::Brightness),
-                        committed.get(Level::Volume),
                     ),
                     Err(error) => println!("Settings could not be saved: {error}"),
                 }
@@ -268,37 +409,58 @@ fn main() {
             previous_committed = committed;
         }
 
-        if screen == Screen::Main {
-            if previous_screen != Screen::Main {
-                preview_frame = Vec::new();
+        let talk_update = talk.as_mut().and_then(|talk| talk.view.draw());
+        let shows_room =
+            screen == Screen::Main || talk.as_ref().is_some_and(|talk| talk.view.shows_room());
+        if shows_room {
+            preview_frame = Vec::new();
+            let talk_changed = talk_update.is_some();
+            if let Some((talk, next)) = talk.as_mut().zip(talk_update) {
+                talk.overlay = next;
             }
-            let state = wall_time.filter(|_| !demo).map_or(
-                RoomState {
-                    occupancy: Occupancy::Present,
-                    night: false,
-                },
-                RoomState::at,
-            );
-            let updated = room.draw(state, dt_ms).expect("Room rendering failed");
-            let unread = inbox.has_unread();
-            let rows = if previous_screen != Screen::Main {
+            let acting = talk
+                .as_ref()
+                .map(|talk| talk.view.acting())
+                .unwrap_or_default();
+            let updated = room
+                .draw(room_state, acting, dt_ms)
+                .expect("Room rendering failed");
+            // 重ねる表示が変わったら、その下の部屋も含めて描き直す。
+            let next_overlay = Some((talk.is_some(), inbox.has_unread(), room_state.shows_mic()));
+            let rows = if room_overlay != next_overlay || talk_changed {
                 0..HEIGHT
-            } else if previous_unread != unread && updated.is_empty() {
-                bitmap::ENVELOPE_ROWS
             } else {
                 updated
             };
-            if previous_room_state != Some(state) {
-                println!("Room: {:?}", state.occupancy);
-                previous_room_state = Some(state);
+            room_overlay = next_overlay;
+            if previous_room_state != Some(room_state) {
+                println!("Room: {:?}", room_state.occupancy);
+                previous_room_state = Some(room_state);
                 frames = 0;
                 stats_time = Instant::now();
             }
             if !rows.is_empty() {
-                display.draw_room_rows(room.frame(), rows, unread);
+                let overlay = talk.as_ref().map_or(
+                    Overlay::Room {
+                        unread: inbox.has_unread(),
+                        mic: room_state.shows_mic(),
+                    },
+                    |talk| Overlay::Talk(&talk.overlay),
+                );
+                display.draw_room_rows(room.frame(), rows, overlay);
                 frames += 1;
             }
-            previous_unread = unread;
+        } else if matches!(screen, Screen::Connecting | Screen::Talk) {
+            let connect_update = connecting.as_mut().and_then(connect::View::draw);
+            if let Some(next) = talk_update.or(connect_update) {
+                // 部屋から切り替わった直後は、比べる画面がない。
+                if screen == previous_screen && preview_frame.len() == next.len() {
+                    display.draw_changed_rows(&preview_frame, &next);
+                } else {
+                    display.draw_preview_rows(&next, 0..HEIGHT);
+                }
+                preview_frame = next;
+            }
         } else if show_messages {
             if opened
                 || inbox_input
@@ -339,8 +501,33 @@ fn main() {
                 .expect("Updating slider failed");
             display.draw_preview_rows(&preview_frame, preview::SLIDER_ROWS);
         }
+        if !shows_room {
+            room_overlay = None;
+        }
         if let Some((sync, store)) = inbox_sync.as_mut().zip(settings_store.as_ref()) {
             sync.checkpoint(store, &mut inbox);
+        }
+        let sending = inbox_sync
+            .as_ref()
+            .is_some_and(inbox_client::Sync::is_sending)
+            || voice.as_ref().is_some_and(|voice| voice.is_uploading(now));
+        let active = touched
+            || sending
+            || sleep::power_button_pressed()
+            || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake());
+        let expired = idle.expired(active, now);
+        let lid_closed = can_sleep && lid.update(sleep::lid_contact(), now);
+        // 蓋を閉じたら録音中でも眠る。LINE と音声の送信だけは終わるまで待つ。
+        if can_sleep && (expired || lid_closed && !sending) {
+            println!("Entering deep sleep: lid closed={lid_closed}");
+            // 録音を終えてマイクを閉じ、NVS への書き込みが終わるのを待つ。
+            talk = None;
+            let _saving = settings_store.as_ref().map(|store| store.lock().unwrap());
+            if let Err(error) = sleep::enter(Some(&mut display), lid_closed) {
+                println!("Deep sleep could not start: {error}");
+                idle = IdleTimer::new(now);
+                lid = Lid::new(false);
+            }
         }
         previous_clock = clock;
         previous_levels = levels;
@@ -375,7 +562,7 @@ fn main() {
         }
 
         thread::sleep(Duration::from_millis(
-            if screen == Screen::Main
+            if shows_room
                 && previous_room_state.is_some_and(|state| state.occupancy != Occupancy::Empty)
             {
                 1

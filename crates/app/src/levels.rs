@@ -5,14 +5,12 @@ pub const STEP: u8 = 5;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Level {
     Brightness,
-    Volume,
 }
 
 impl Level {
     pub const fn minimum(self) -> u8 {
         match self {
             Self::Brightness => 10,
-            Self::Volume => 0,
         }
     }
 
@@ -33,31 +31,29 @@ impl Level {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Levels {
     brightness: u8,
-    volume: u8,
 }
 
 impl Default for Levels {
     fn default() -> Self {
-        Self::from_bytes([70, 50])
+        Self::from_bytes([70, 0])
     }
 }
 
 impl Levels {
-    pub fn from_bytes([brightness, volume]: [u8; 2]) -> Self {
+    /// 2バイト目は以前の音量。保存済みの設定を読めるように、場所だけ残す。
+    pub fn from_bytes([brightness, _]: [u8; 2]) -> Self {
         Self {
             brightness: Level::Brightness.normalize(brightness),
-            volume: Level::Volume.normalize(volume),
         }
     }
 
     pub fn to_bytes(self) -> [u8; 2] {
-        [self.brightness, self.volume]
+        [self.brightness, 0]
     }
 
     pub fn get(self, level: Level) -> u8 {
         match level {
             Level::Brightness => self.brightness,
-            Level::Volume => self.volume,
         }
     }
 
@@ -65,7 +61,6 @@ impl Levels {
         let value = level.at_slider_x(x);
         match level {
             Level::Brightness => self.brightness = value,
-            Level::Volume => self.volume = value,
         }
     }
 }

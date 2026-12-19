@@ -3,6 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::ptr::NonNull;
 use std::slice;
 
+pub mod milna;
 pub mod room;
 
 pub const WIDTH: usize = 466;
@@ -26,7 +27,18 @@ unsafe extern "C" {
         user: *mut c_void,
     ) -> i32;
     fn renderer_select_clip(handle: *mut c_void, index: u32) -> i32;
+    fn renderer_fade_to_clip(handle: *mut c_void, index: u32, fade_ms: u32) -> i32;
+    fn renderer_patch_texture(
+        handle: *mut c_void,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        pixels: *const u8,
+    ) -> i32;
     fn renderer_orbit(handle: *mut c_void, yaw: f32, pitch: f32);
+    fn renderer_turn_light(handle: *mut c_void, yaw: f32);
+    fn renderer_zoom(handle: *mut c_void, ratio: f32);
     fn renderer_frame_model(handle: *mut c_void, margin: f32);
     fn renderer_set_background(handle: *mut c_void, rgb565: u16);
     fn renderer_destroy(handle: *mut c_void);
@@ -44,9 +56,13 @@ impl Renderer {
 
     fn milna_home_at_size(size: usize) -> Result<Self, &'static str> {
         let renderer = Self::at_size(&MILNA_HOME.0, size)?;
-        // Leave room for root motion in the walking clip on the circular display.
-        unsafe { renderer_frame_model(renderer.handle.as_ptr(), 1.55) };
+        renderer.frame_milna();
         Ok(renderer)
+    }
+
+    fn frame_milna(&self) {
+        // Leave room for root motion in the walking clip on the circular display.
+        unsafe { renderer_frame_model(self.handle.as_ptr(), 1.55) };
     }
 
     /// Opens an embedded A3D asset produced by the asset pipeline.
@@ -60,7 +76,13 @@ impl Renderer {
             return Err("A3D asset must be nonempty and 16-byte aligned");
         }
 
-        let handle = unsafe { renderer_create(model.as_ptr(), model.len(), size as i32) };
+        // The asset is static, aligned, and never written through this handle.
+        unsafe { Self::open(model.as_ptr(), model.len(), size) }
+    }
+
+    /// The model must be 16-byte aligned and outlive the renderer.
+    unsafe fn open(model: *const u8, len: usize, size: usize) -> Result<Self, &'static str> {
+        let handle = unsafe { renderer_create(model, len, size as i32) };
         let handle = NonNull::new(handle).ok_or("Failed to open A3D asset")?;
         Ok(Self { handle, size })
     }
@@ -123,6 +145,16 @@ impl Renderer {
 
     pub fn orbit(&mut self, yaw: f32, pitch: f32) {
         unsafe { renderer_orbit(self.handle.as_ptr(), yaw, pitch) };
+    }
+
+    /// Keeps the light fixed to the view after orbiting by `yaw` in total.
+    fn turn_light(&mut self, yaw: f32) {
+        unsafe { renderer_turn_light(self.handle.as_ptr(), yaw) };
+    }
+
+    /// Multiplies the camera distance.
+    fn zoom(&mut self, ratio: f32) {
+        unsafe { renderer_zoom(self.handle.as_ptr(), ratio) };
     }
 
     pub fn set_background(&mut self, rgb565: u16) {

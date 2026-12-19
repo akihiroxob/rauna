@@ -22,4 +22,4 @@ rauna-renderer = { path = "../crates/renderer" }
 embuild = { version = "0.33.7", features = ["espidf"] }
 
 [[package.metadata.esp-idf-sys.extra_components]]
-component_dirs = ["components/board_display", "components/renderer"]
+component_dirs = ["components/board_display", "components/board_mic", "components/renderer"]

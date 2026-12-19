@@ -1,4 +1,6 @@
 use esp_idf_svc::sys::EspError;
+use rauna_app::inbox::bitmap::{ENVELOPE_COLUMNS, ENVELOPE_ROWS, envelope_pixel};
+use rauna_app::talk::art::{MIC_COLUMNS, MIC_ROWS, mic_pixel};
 use rauna_app::ui::DISPLAY_SIZE;
 use rauna_renderer::{HEIGHT, TILE_ROWS, WIDTH};
 use std::ops::Range;
@@ -6,10 +8,19 @@ use std::ops::Range;
 unsafe extern "C" {
     fn board_display_init();
     fn board_display_set_brightness(percent: u8) -> i32;
+    fn board_display_sleep() -> i32;
     fn board_display_draw_rows(y: i32, rows: i32, pixels: *const u16);
 }
 
 pub struct Display;
+
+/// 部屋の描画に重ねるもの。
+#[derive(Clone, Copy)]
+pub enum Overlay<'a> {
+    None,
+    Room { unread: bool, mic: bool },
+    Talk(&'a [u8]),
+}
 
 impl Display {
     pub fn new() -> Self {
@@ -21,11 +32,16 @@ impl Display {
         EspError::convert(unsafe { board_display_set_brightness(percent) })
     }
 
-    pub fn draw_preview_rows(&mut self, data: &[u8], rows: Range<usize>) {
-        self.draw_room_rows(data, rows, false);
+    /// 画面を消す。次に `new` で初期化するまで、何も描けない。
+    pub fn sleep(&mut self) -> Result<(), EspError> {
+        EspError::convert(unsafe { board_display_sleep() })
     }
 
-    pub fn draw_room_rows(&mut self, data: &[u8], rows: Range<usize>, unread: bool) {
+    pub fn draw_preview_rows(&mut self, data: &[u8], rows: Range<usize>) {
+        self.draw_room_rows(data, rows, Overlay::None);
+    }
+
+    pub fn draw_room_rows(&mut self, data: &[u8], rows: Range<usize>, overlay: Overlay) {
         let mut tile = vec![0; WIDTH * TILE_ROWS];
         let region = &data[rows.start * WIDTH * 2..rows.end * WIDTH * 2];
         let region_start = rows.start;
@@ -36,16 +52,30 @@ impl Display {
                 *pixel = u16::from_le_bytes(raw);
             }
             let top = region_start + index * TILE_ROWS;
-            if unread {
-                for y in top..top + rows {
-                    if rauna_app::inbox::bitmap::ENVELOPE_ROWS.contains(&y) {
-                        for x in rauna_app::inbox::bitmap::ENVELOPE_COLUMNS {
-                            if let Some(color) = rauna_app::inbox::bitmap::envelope_pixel(x, y) {
-                                pixels[(y - top) * WIDTH + x] = color;
-                            }
+            let mut put = |columns: Range<usize>,
+                           lines: Range<usize>,
+                           color: &dyn Fn(usize, usize) -> Option<u16>| {
+                for y in lines.start.max(top)..lines.end.min(top + rows) {
+                    for x in columns.clone() {
+                        if let Some(color) = color(x, y) {
+                            pixels[(y - top) * WIDTH + x] = color;
                         }
                     }
                 }
+            };
+            match overlay {
+                Overlay::None => {}
+                Overlay::Room { unread, mic } => {
+                    if unread {
+                        put(ENVELOPE_COLUMNS, ENVELOPE_ROWS, &envelope_pixel);
+                    }
+                    if mic {
+                        put(MIC_COLUMNS, MIC_ROWS, &mic_pixel);
+                    }
+                }
+                Overlay::Talk(frame) => put(0..WIDTH, 0..HEIGHT, &|x, y| {
+                    rauna_app::talk::overlay_pixel(frame, x, y)
+                }),
             }
             self.draw_rows(top, rows, pixels);
         }

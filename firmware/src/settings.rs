@@ -24,6 +24,21 @@ pub fn save_wifi(nvs: &EspDefaultNvs, enabled: bool) -> Result<(), EspError> {
     nvs.set_u8(WIFI_KEY, u8::from(enabled))
 }
 
+const VOICE_KEY: &str = "voice-request";
+
+/// 返事を受け取っていない発言の ID。
+pub fn load_voice(nvs: &EspDefaultNvs) -> Result<Option<String>, EspError> {
+    let mut bytes = [0; 40];
+    Ok(nvs.get_str(VOICE_KEY, &mut bytes)?.map(str::to_owned))
+}
+
+pub fn save_voice(nvs: &EspDefaultNvs, request: Option<&str>) -> Result<(), EspError> {
+    match request {
+        Some(request) => nvs.set_str(VOICE_KEY, request),
+        None => nvs.remove(VOICE_KEY).map(|_| ()),
+    }
+}
+
 const NETWORK_KEY: &str = "wifi-network";
 
 pub fn load_network(nvs: &EspDefaultNvs) -> Result<Option<rauna_app::wifi::Credentials>, EspError> {

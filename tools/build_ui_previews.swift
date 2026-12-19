@@ -86,7 +86,7 @@ func rootScreen(title: String, content: String) -> String {
 }
 
 // These rectangles and the shared Setting hit areas use the same 466px coordinates.
-let settings = zip([112, 175, 238, 301], ["Wi-Fi", "明るさ", "音量", "本体情報"]).map { y, label in
+let settings = zip([143, 206, 269], ["Wi-Fi", "明るさ", "本体情報"]).map { y, label in
     """
     <rect x="90" y="\(y)" width="286" height="54" rx="13" fill="#3b5547" stroke="#baa77e" stroke-opacity=".6"/>
     <text x="111" y="\(y + 34)" font-size="21">\(label)</text>
@@ -130,7 +130,7 @@ for (name, asset) in [("message", "messages_thread"), ("message_offline", "messa
     }
     try writePreview(asset, svg: document.xmlString)
 }
-for name in ["brightness", "volume", "device_info"] {
+for name in ["brightness", "device_info"] {
     try writePreview(name, svg: enlargeBack(try readSvg(name)))
 }
 
@@ -138,13 +138,13 @@ func enlargeBack(_ svg: String) -> String {
     svg.replacingOccurrences(of: "M32 224 L20 233 L32 242", with: "M44 216 L23 233 L44 250")
 }
 
- // Every level changes content inside this rectangle on both slider screens.
+ // Every level changes content inside this rectangle on the slider screen.
 let cropX = 76
 let cropY = 120
 let cropWidth = 314
 let cropHeight = 192
 
-func sliderSVG(_ source: String, name: String, value: Int, minimum: Int) -> String {
+func sliderSVG(_ source: String, value: Int, minimum: Int) -> String {
     let fraction = Double(value - minimum) / Double(100 - minimum)
     let progress = 274 * fraction
     let thumb = 96 + progress
@@ -162,22 +162,11 @@ func sliderSVG(_ source: String, name: String, value: Int, minimum: Int) -> Stri
         with: #"cx="\#(thumb)" cy="292" r="16""#, options: .regularExpression
     )
 
-    if name == "brightness" {
-        svg = svg.replacingOccurrences(
-            of: ##"fill-opacity="[^"]+" stroke="#d1be94" stroke-width="2.1""##,
-            with: ##"fill-opacity="\##(0.1 + fraction * 0.8)" stroke="#d1be94" stroke-width="2.1""##,
-            options: .regularExpression
-        )
-    } else {
-        let marks: String
-        switch value {
-        case 0: marks = "M14 -7 L28 7 M28 -7 L14 7"
-        case 1...30: marks = "M14 -9 Q24 0 14 9"
-        case 31...70: marks = "M14 -14 Q30 0 14 14 M22 -21 Q45 0 22 21"
-        default: marks = "M14 -14 Q30 0 14 14 M22 -21 Q45 0 22 21 M30 -28 Q60 0 30 28"
-        }
-        svg = svg.replacingOccurrences(of: "M14 -14 Q30 0 14 14", with: marks)
-    }
+    svg = svg.replacingOccurrences(
+        of: ##"fill-opacity="[^"]+" stroke="#d1be94" stroke-width="2.1""##,
+        with: ##"fill-opacity="\##(0.1 + fraction * 0.8)" stroke="#d1be94" stroke-width="2.1""##,
+        options: .regularExpression
+    )
     return svg
 }
 
@@ -186,7 +175,7 @@ func writeSliderLevels(_ name: String, minimum: Int) throws {
     var payload = Data()
     var offsets = [UInt32(0)]
     for value in stride(from: minimum, through: 100, by: 5) {
-        let frame = try renderRGB565(sliderSVG(template, name: name, value: value, minimum: minimum))
+        let frame = try renderRGB565(sliderSVG(template, value: value, minimum: minimum))
         var crop = [UInt8]()
         crop.reserveCapacity(cropWidth * cropHeight * 2)
         for y in cropY ..< cropY + cropHeight {
@@ -207,7 +196,6 @@ func writeSliderLevels(_ name: String, minimum: Int) throws {
 }
 
 try writeSliderLevels("brightness", minimum: 10)
-try writeSliderLevels("volume", minimum: 0)
 
 let back = ##"<path d="M44 216 L23 233 L44 250" fill="none" stroke="#d1be94" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>"##
 
@@ -412,3 +400,175 @@ for failed in [false, true] {
     """
     try writePreview(failed ? "wifi_connect_failed" : "wifi_connecting", svg: rootScreen(title: "Wi-Fi", content: content))
 }
+
+// 音声会話の画面。変わらない絵と文言だけを書き出し、波形や本文はアプリ側で描く。
+let voiceSource = root.appendingPathComponent("handover_from_gpt/Rauna_Voice_UI/svg")
+
+func readVoice(_ name: String) throws -> String {
+    try String(contentsOf: voiceSource.appendingPathComponent(name + ".svg"), encoding: .utf8)
+        .replacingOccurrences(of: "Noto Sans CJK JP, sans-serif", with: "sans-serif")
+}
+
+/// VD の SVG が変わって置き換えられなくなったら、気付けるように止める。
+func replacing(_ svg: String, _ changes: [(String, String)]) throws -> String {
+    try changes.reduce(svg) { svg, change in
+        guard svg.range(of: change.0, options: .regularExpression) != nil else {
+            throw NSError(domain: "UI preview", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Voice SVG no longer contains \(change.0)"
+            ])
+        }
+        return svg.replacingOccurrences(of: change.0, with: change.1, options: .regularExpression)
+    }
+}
+
+func voiceGroup(_ svg: String, id: String) throws -> String {
+    let document = try XMLDocument(xmlString: svg)
+    guard let node = try document.nodes(forXPath: "//*[@id='\(id)']").first else {
+        throw CocoaError(.fileReadCorruptFile)
+    }
+    return node.xmlString
+}
+
+try writePreview("voice_connecting", svg: replacing(readVoice("V00"), [(#"<path d="M233 348 A15[^>]*/>"#, "")]))
+
+let recording = try replacing(readVoice("V02"), [
+    (#"<circle cx="233" cy="126"[^>]*/>"#, ""),
+    (#"<rect x="[0-9]+" y="[0-9.]+" width="3.5"[^>]*/>"#, ""),
+    (#"<text [^>]*>00:08</text>"#, ""),
+])
+try writePreview("voice_recording", svg: recording)
+try writePreview("voice_recorded", svg: replacing(recording, [
+    (">録音中</text>", ">録音できました</text>"),
+    (">ミルナに話しかけてね</text>", ">ミルナに届けますか？</text>"),
+]))
+try writePreview("voice_sending", svg: replacing(readVoice("V03-a"), [
+    (#"<rect x="112" y="294" width="145.2"[^>]*/><text [^>]*>60%</text>"#, ""),
+]))
+try writePreview("voice_recognizing", svg: replacing(readVoice("V03-b"), [(#"<path d="M233 309 A17[^>]*/>"#, "")]))
+try writePreview("voice_offline", svg: replacing(readVoice("V06-a"), [
+    (#"<text [^>]*>通信がつながりません。</text><text [^>]*>もう一度つないでみてね。</text>"#, ""),
+]))
+
+let voiceError = try replacing(readVoice("V06-b"), [
+    (#"<text [^>]*>返事を受け取れませんでした。</text><text [^>]*>もう一度試してみてね。</text>"#, ""),
+])
+try writePreview("voice_error", svg: voiceError)
+// 音声が残っていないときは再試行を出さず、次にできる操作を目立たせる。
+let withoutRetry = try replacing(voiceError, [(#"<g id="retry">.*?</g>"#, "")])
+try writePreview("voice_error_rerecord", svg: replacing(withoutRetry, [
+    (#"(<g id="rerecord"><rect [^>]*)fill="\#("#152c23")" stroke="\#("#c8b58a")""#, ##"$1fill="#c8b58a""##),
+    (##"fill="#eddfb9"( text-anchor="middle" >録り直す)"##, ##"fill="#192e25"$1"##),
+    (#"<g id="rerecord">"#, #"<g transform="translate(0 -35)">"#),
+    (#"<g id="return-main">"#, #"<g transform="translate(0 -35)">"#),
+]))
+try writePreview("voice_error_return", svg: replacing(withoutRetry, [
+    (#"<g id="rerecord">.*?</g>"#, ""),
+    (#"<g id="return-main">"#, #"<g transform="translate(0 -70)">"#),
+]))
+
+// 部屋に重ねる画面。透過色 #ff00ff の画素には部屋が見える。
+func renderOverlay(_ content: String) throws -> [UInt8] {
+    func svg(_ body: String) -> String {
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="466" height="466" viewBox="0 0 466 466">
+        <g font-family="sans-serif">\(body)</g></svg>
+        """
+    }
+    // 黒地と白地の差から不透明度を求める。
+    let dark = try renderRGB565(svg(content))
+    let light = try renderRGB565(svg(#"<rect width="466" height="466" fill="white"/>"# + content))
+    var pixels = dark
+    for at in stride(from: 0, to: dark.count, by: 2) {
+        let read = { (frame: [UInt8]) in Int(frame[at + 1]) << 8 | Int(frame[at]) }
+        let color = read(dark)
+        let opacity = 63 - ((read(light) >> 5 & 63) - (color >> 5 & 63))
+        var pixel = 0xf81f
+        if opacity >= 32 {
+            // 縁の画素が暗くならないよう、不透明なときの色に戻す。
+            let full = { (value: Int, limit: Int) in min(limit, value * 63 / opacity) }
+            pixel = full(color >> 11, 31) << 11 | full(color >> 5 & 63, 63) << 5 | full(color & 31, 31)
+        }
+        pixels[at] = UInt8(pixel & 0xff)
+        pixels[at + 1] = UInt8(pixel >> 8)
+    }
+    return pixels
+}
+
+/// 部屋の明るさによらず読めるように、文字と線の下に濃い縁を敷く。
+func backed(_ shape: String) throws -> String {
+    let shadow = ##"fill="#14231b" stroke="#14231b" stroke-width="5" stroke-linejoin="round" stroke-linecap="round""##
+    let edge = try replacing(shape, [
+        (#" (fill|stroke|stroke-width|stroke-linecap|stroke-linejoin)="[^"]*""#, ""),
+        (#"<(text|path) "#, "<$1 \(shadow) "),
+    ])
+    return edge + shape
+}
+
+func voiceText(_ value: String, y: Int, size: Int, color: String) throws -> String {
+    try backed(##"<text x="233" y="\##(y)" font-size="\##(size)" fill="\##(color)" text-anchor="middle">\##(value)</text>"##)
+}
+
+let voiceBack = try backed(##"<path d="M32 224 L20 233 L32 242" stroke="#d1be94" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"##)
+    .replacingOccurrences(of: ##"<path fill="#14231b""##, with: #"<path fill="none""#)
+let micLabel = try voiceText("話しかける", y: 443, size: 14, color: "#eddfb9")
+// 仮の猫ではなく、実際の部屋にいるミルナの頭へ尾を向ける。
+func bubble(_ name: String) throws -> String {
+    try replacing(voiceGroup(readVoice(name), id: "reply"), [
+        (#"<text [^>]*>[^<]*</text>"#, ""),
+        (#"M211 ([0-9]+) L222 [0-9]+ L234"#, "M235 $1 l12 14 L258"),
+        (#"M211 ([0-9]+) H234"#, "M235 $1 H258"),
+    ])
+}
+let shortBubble = try bubble("V05-a")
+let tallBubble = try bubble("V05-b")
+let next = try voiceGroup(readVoice("V05-b"), id: "next-page")
+let previous = try #"<g transform="translate(0 33)">\#(voiceGroup(readVoice("V05-c"), id: "previous-page"))</g>"#
+let continued = try voiceText("つづき", y: 424, size: 14, color: "#a5c4b0")
+// 読み終えたら、次へ進む矢印と同じ場所のボタンで閉じる。
+let close = try replacing(next, [
+    (#"<path [^>]*d="[^"]*"[^>]*(/>|></path>)"#,
+     ##"<path d="M340 379 L354 393 M354 379 L340 393" stroke="#d1be94" stroke-width="2" fill="none" stroke-linecap="round"/>"##),
+]) + voiceText("とじる", y: 424, size: 14, color: "#a5c4b0")
+let micButton = try voiceGroup(readVoice("V05-a"), id: "mic") + micLabel
+
+func waiting(height: Int, drop: Int) throws -> String {
+    let panel = try replacing(voiceGroup(readVoice("V04"), id: "transcript"), [
+        (#"height="93""#, #"height="\#(height)""#),
+        (#"<text [^>]*>今日は何をしていたの？</text>"#, ""),
+    ])
+    // 中の点はアプリ側で動かす。
+    let thinking = try replacing(voiceGroup(readVoice("V04"), id: "thinking"), [
+        (#"<circle [^>]*r="1.7"[^>]*(/>|></circle>)"#, ""),
+    ])
+    return try panel + #"<g transform="translate(0 \#(drop))">\#(thinking)</g>"#
+        + voiceText("ミルナが考えています…", y: 401, size: 18, color: "#eddfb9") + voiceBack
+}
+
+for (name, content) in [
+    ("voice_waiting", try waiting(height: 93, drop: 0)),
+    ("voice_waiting_long", try waiting(height: 121, drop: 18)),
+    ("voice_reply", shortBubble + close),
+    ("voice_reply_tall", tallBubble + close),
+    ("voice_reply_first", tallBubble + next + continued),
+    ("voice_reply_middle", tallBubble + previous + next + continued),
+    ("voice_reply_last", tallBubble + previous + close),
+] {
+    try compress(renderOverlay(content)).write(
+        to: output.appendingPathComponent(name + ".rgb565.zlib"), options: .atomic
+    )
+}
+
+// 部屋のマイクは、起動中ずっと使うので必要な範囲だけを持つ。
+let micArea = (x: 192, y: 366, width: 82, height: 84)
+let micFrame = try renderOverlay(micButton)
+var micPixels = Data()
+for y in micArea.y..<micArea.y + micArea.height {
+    let start = (y * size + micArea.x) * 2
+    micPixels.append(contentsOf: micFrame[start..<start + micArea.width * 2])
+}
+try micPixels.write(to: output.appendingPathComponent("voice-mic.bin"), options: .atomic)
+
+try writeMasks("voice-timer", labels: Array("0123456789:").map(String.init),
+               cellWidth: 28, cellHeight: 44, columns: 11, font: "Helvetica Neue", fontSize: 42, baseline: 37)
+try writeMasks("voice-page", labels: Array("0123456789/").map(String.init),
+               cellWidth: 10, cellHeight: 18, columns: 11, font: "Helvetica Neue", fontSize: 15, baseline: 14)

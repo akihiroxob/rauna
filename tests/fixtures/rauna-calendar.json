@@ -1,0 +1,13 @@
+[
+  { "utc": "2025-12-31T15:00:00Z", "worldSeconds": 0, "year": 2460, "weekday": 4, "day": { "kind": "month", "month": 1, "day": 1 } },
+  { "utc": "2026-12-26T14:59:59Z", "worldSeconds": 31103999, "year": 2460, "weekday": 6, "day": { "kind": "month", "month": 12, "day": 30 } },
+  { "utc": "2026-12-26T15:00:00Z", "worldSeconds": 31104000, "year": 2460, "weekday": 7, "day": { "kind": "year-end", "day": 1 } },
+  { "utc": "2026-12-31T14:59:59Z", "worldSeconds": 31535999, "year": 2460, "weekday": 4, "day": { "kind": "year-end", "day": 5 } },
+  { "utc": "2026-12-31T15:00:00Z", "worldSeconds": 31536000, "year": 2461, "weekday": 5, "day": { "kind": "month", "month": 1, "day": 1 } },
+  { "utc": "2028-12-25T14:59:59Z", "worldSeconds": 94175999, "year": 2462, "weekday": 1, "day": { "kind": "month", "month": 12, "day": 30 } },
+  { "utc": "2028-12-25T15:00:00Z", "worldSeconds": 94176000, "year": 2462, "weekday": 2, "day": { "kind": "extra" } },
+  { "utc": "2028-12-26T14:59:59Z", "worldSeconds": 94262399, "year": 2462, "weekday": 2, "day": { "kind": "extra" } },
+  { "utc": "2028-12-26T15:00:00Z", "worldSeconds": 94262400, "year": 2462, "weekday": 3, "day": { "kind": "year-end", "day": 1 } },
+  { "utc": "2028-12-31T14:59:59Z", "worldSeconds": 94694399, "year": 2462, "weekday": 7, "day": { "kind": "year-end", "day": 5 } },
+  { "utc": "2028-12-31T15:00:00Z", "worldSeconds": 94694400, "year": 2463, "weekday": 1, "day": { "kind": "month", "month": 1, "day": 1 } }
+]

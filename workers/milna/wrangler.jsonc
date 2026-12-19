@@ -1,0 +1,32 @@
+{
+  "name": "rauna-milna",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/30 * * * *"] },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WORLDS",
+        "class_name": "MilnaWorld"
+      },
+      {
+        "name": "RUNTIME",
+        "class_name": "MilnaRuntime"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "MilnaWorld"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["MilnaRuntime"]
+    }
+  ]
+}

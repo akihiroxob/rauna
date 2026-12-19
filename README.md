@@ -9,6 +9,7 @@ handover_from_gptディレクトリはGPTと議論した結果をCodex向けに�
 ## 開発資料
 
 - [作業記録](docs/development-log.md)
+- [ミルナの生活シミュレーションと会話の開発計画](docs/development-plan.md)
 - [V1 基本設計](docs/architecture.md)
 
 ## 世界設定資料

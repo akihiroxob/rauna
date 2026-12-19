@@ -1,5 +1,6 @@
 use crate::levels::{Level, Levels, SLIDER_END, SLIDER_START};
 
+use crate::talk::art::MIC;
 use crate::wifi::{Credentials, Setup, Wifi};
 use crate::wifi_keyboard::{self, Mode, PressedKey};
 
@@ -17,6 +18,10 @@ pub enum Screen {
     Clock,
     Settings,
     Messages,
+    /// 起動したときの接続画面。
+    Connecting,
+    /// ミルナとの音声会話。
+    Talk,
     Setting(Setting),
     WifiNetworks,
     WifiSetup,
@@ -26,7 +31,6 @@ pub enum Screen {
 pub enum Setting {
     Wifi,
     Brightness,
-    Volume,
     DeviceInfo,
 }
 
@@ -70,9 +74,14 @@ pub struct Navigation {
     levels: Levels,
     committed_levels: Levels,
     wifi: Wifi,
-    message_release: Option<Release>,
+    release: Option<Release>,
+    touched: bool,
     unread_envelope: bool,
     message_detail: bool,
+    /// 部屋にマイクを出しているか。出していない間はタップも受け付けない。
+    mic: bool,
+    /// 接続できない画面から開いた Wi-Fi 設定は、戻るときに接続を確かめ直す。
+    wifi_for_connection: bool,
 }
 
 struct Gesture {
@@ -133,8 +142,21 @@ impl Navigation {
         self.screen
     }
 
-    pub fn take_message_release(&mut self) -> Option<Release> {
-        self.message_release.take()
+    /// 接続や会話の画面を、操作以外の理由で切り替える。
+    pub fn show(&mut self, screen: Screen) {
+        self.cancel_pointer();
+        self.release = None;
+        self.wifi_for_connection = screen == Screen::Setting(Setting::Wifi);
+        self.screen = screen;
+    }
+
+    pub fn take_release(&mut self) -> Option<Release> {
+        self.release.take()
+    }
+
+    /// 前回から画面に触れたか。指を止めて触れ続けている間も含む。
+    pub fn take_touched(&mut self) -> bool {
+        std::mem::take(&mut self.touched) || self.gesture.is_some() || self.slider.is_some()
     }
 
     pub fn message_contact(&self) -> Option<(Point, Point)> {
@@ -144,12 +166,18 @@ impl Navigation {
         })
     }
 
+    pub fn set_mic(&mut self, shown: bool) {
+        self.mic = shown;
+    }
+
     pub fn set_messages_context(&mut self, unread: bool, detail: bool) {
         self.unread_envelope = unread;
         self.message_detail = detail;
     }
 
     pub fn handle(&mut self, event: PointerEvent) {
+        // 読み取りの失敗でも届く `Cancel` は、操作に数えない。
+        self.touched |= !matches!(event, PointerEvent::Cancel);
         match event {
             PointerEvent::Down(start) => {
                 self.cancel_pointer();
@@ -202,8 +230,16 @@ impl Navigation {
                         && [gesture.start, end]
                             .into_iter()
                             .all(crate::inbox::envelope_hit);
+                    let release = Release {
+                        start: gesture.start,
+                        end,
+                        tap: is_tap,
+                        near_tap: gesture.furthest_distance_squared <= 24 * 24,
+                    };
                     let next = if opens_inbox {
                         Some(Screen::Messages)
+                    } else if self.screen == Screen::Main && self.mic && MIC.tapped(release) {
+                        Some(Screen::Talk)
                     } else if self.screen == Screen::Messages && self.message_detail {
                         // A detail view owns its pointer gestures, including keyboard flicks.
                         None
@@ -215,17 +251,19 @@ impl Navigation {
                         })
                     };
                     if let Some(next) = next {
-                        self.screen = next;
-                        self.message_release = None;
-                    } else if self.screen == Screen::Messages
-                        && gesture.furthest_distance_squared != i32::MAX
+                        let checks_connection = std::mem::take(&mut self.wifi_for_connection);
+                        self.screen = if checks_connection {
+                            Screen::Connecting
+                        } else {
+                            next
+                        };
+                        self.release = None;
+                    } else if matches!(
+                        self.screen,
+                        Screen::Main | Screen::Messages | Screen::Talk | Screen::Connecting
+                    ) && gesture.furthest_distance_squared != i32::MAX
                     {
-                        self.message_release = Some(Release {
-                            start: gesture.start,
-                            end,
-                            tap: is_tap,
-                            near_tap: gesture.furthest_distance_squared <= 24 * 24,
-                        });
+                        self.release = Some(release);
                     }
                 }
             }
@@ -341,7 +379,6 @@ impl Screen {
     pub fn level(self) -> Option<Level> {
         match self {
             Self::Setting(Setting::Brightness) => Some(Level::Brightness),
-            Self::Setting(Setting::Volume) => Some(Level::Volume),
             _ => None,
         }
     }
@@ -419,10 +456,9 @@ fn setting_at(point: Point) -> Option<Setting> {
         return None;
     }
     match point.y {
-        112..166 => Some(Setting::Wifi),
-        175..229 => Some(Setting::Brightness),
-        238..292 => Some(Setting::Volume),
-        301..355 => Some(Setting::DeviceInfo),
+        143..197 => Some(Setting::Wifi),
+        206..260 => Some(Setting::Brightness),
+        269..323 => Some(Setting::DeviceInfo),
         _ => None,
     }
 }
@@ -430,6 +466,21 @@ fn setting_at(point: Point) -> Option<Setting> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touches_count_as_activity_but_read_errors_do_not() {
+        let mut nav = Navigation::default();
+        let point = Point { x: 233, y: 233 };
+        nav.handle(PointerEvent::Cancel);
+        assert!(!nav.take_touched());
+        nav.handle(PointerEvent::Down(point));
+        assert!(nav.take_touched());
+        // 指を止めている間は、新しい入力が届かない。
+        assert!(nav.take_touched());
+        nav.handle(PointerEvent::Up(point));
+        assert!(nav.take_touched());
+        assert!(!nav.take_touched());
+    }
 
     #[test]
     fn password_delete_accepts_edge_drift_without_stealing_neighboring_keys() {
@@ -495,16 +546,28 @@ mod tests {
         nav.set_messages_context(true, false);
         gesture(&mut nav, (20, 233), (36, 234));
         assert_eq!(nav.screen(), Screen::Messages);
-        assert!(nav.take_message_release().is_none());
+        assert!(nav.take_release().is_none());
 
         nav.set_messages_context(true, true);
         gesture(&mut nav, (445, 233), (233, 233));
         assert_eq!(nav.screen(), Screen::Messages);
-        assert!(!nav.take_message_release().unwrap().tap);
+        assert!(!nav.take_release().unwrap().tap);
 
         nav.set_messages_context(true, false);
         gesture(&mut nav, (445, 233), (233, 233));
         assert_eq!(nav.screen(), Screen::Main);
+    }
+
+    #[test]
+    fn the_microphone_opens_the_conversation_only_while_shown() {
+        let mut nav = Navigation::default();
+        gesture(&mut nav, (MIC.x, MIC.y), (MIC.x, MIC.y));
+        assert_eq!(nav.screen(), Screen::Main);
+        // マイクのない場所に触れたことは、ミルナを呼ぶために伝える。
+        assert!(nav.take_release().is_some_and(|release| release.near_tap));
+        nav.set_mic(true);
+        gesture(&mut nav, (MIC.x, MIC.y), (MIC.x, MIC.y));
+        assert_eq!(nav.screen(), Screen::Talk);
     }
 
     #[test]
@@ -532,16 +595,15 @@ mod tests {
         let mut nav = Navigation::default();
         gesture(&mut nav, (233, 445), (233, 233));
 
-        nav.handle(PointerEvent::Down(Point { x: 233, y: 152 }));
-        nav.handle(PointerEvent::Move(Point { x: 233, y: 205 }));
-        nav.handle(PointerEvent::Up(Point { x: 233, y: 152 }));
+        nav.handle(PointerEvent::Down(Point { x: 233, y: 170 }));
+        nav.handle(PointerEvent::Move(Point { x: 233, y: 233 }));
+        nav.handle(PointerEvent::Up(Point { x: 233, y: 170 }));
         assert_eq!(nav.screen(), Screen::Settings);
 
         for (y, setting) in [
-            (150, Setting::Wifi),
-            (203, Setting::Brightness),
-            (256, Setting::Volume),
-            (309, Setting::DeviceInfo),
+            (170, Setting::Wifi),
+            (233, Setting::Brightness),
+            (296, Setting::DeviceInfo),
         ] {
             gesture(&mut nav, (233, y), (234, y));
             assert_eq!(nav.screen(), Screen::Setting(setting));
@@ -554,10 +616,10 @@ mod tests {
 
     #[test]
     fn sliders_preview_commit_and_cancel_without_changing_screens() {
-        let stored = Levels::from_bytes([55, 35]);
+        let stored = Levels::from_bytes([55, 0]);
         let mut nav = Navigation::new(stored, true);
         gesture(&mut nav, (233, 445), (233, 233));
-        gesture(&mut nav, (95, 177), (95, 177));
+        gesture(&mut nav, (95, 208), (95, 208));
 
         nav.handle(PointerEvent::Down(Point { x: 80, y: 265 }));
         assert_eq!(nav.levels().get(Level::Brightness), 10);
@@ -569,15 +631,10 @@ mod tests {
         assert_eq!(nav.levels(), stored);
 
         gesture(&mut nav, (233, 291), (233, 291));
-        assert_eq!(nav.committed_levels().to_bytes(), [55, 35]);
+        assert_eq!(nav.committed_levels().to_bytes(), [55, 0]);
         gesture(&mut nav, (100, 291), (400, 310));
-        assert_eq!(nav.committed_levels().to_bytes(), [100, 35]);
-        assert_eq!(nav.screen(), Screen::Setting(Setting::Brightness));
-
-        gesture(&mut nav, (26, 233), (26, 233));
-        gesture(&mut nav, (233, 256), (233, 256));
-        gesture(&mut nav, (96, 291), (96, 291));
         assert_eq!(nav.committed_levels().to_bytes(), [100, 0]);
+        assert_eq!(nav.screen(), Screen::Setting(Setting::Brightness));
     }
 
     #[test]
@@ -685,5 +742,21 @@ mod tests {
         let automatic = nav.wifi().attempt().unwrap();
         assert!(!automatic.manual);
         assert!(automatic.credentials == saved);
+    }
+
+    #[test]
+    fn wifi_settings_opened_from_a_connection_error_return_to_the_connection() {
+        let mut nav = Navigation::default();
+        for expected in [Screen::Connecting, Screen::Settings] {
+            if expected == Screen::Connecting {
+                nav.show(Screen::Setting(Setting::Wifi));
+            } else {
+                nav.screen = Screen::Setting(Setting::Wifi);
+            }
+            let back = Point { x: 33, y: 233 };
+            nav.handle(PointerEvent::Down(back));
+            nav.handle(PointerEvent::Up(back));
+            assert_eq!(nav.screen(), expected);
+        }
     }
 }
