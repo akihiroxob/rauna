@@ -228,3 +228,39 @@ test("replies only to its enabled contact and syncs the accepted message once", 
   assert.deepEqual((await (await get("/v1/sync?include_sent=1", tokenB)).json()).events, []);
   assert.equal(await db.prepare("SELECT COUNT(*) AS total FROM inbox_events").first("total"), 1);
 });
+
+test("a registered group shows only registered people, with their names", async (t) => {
+  const pushed = [];
+  const { db, webhook, get, send } = await setup(t, destination, async (request) => {
+    pushed.push((await request.json()).to);
+    return new Response("{}");
+  });
+  const contact = db.prepare("INSERT INTO contacts (id, device_id, line_user_id, display_name) VALUES (?, ?, ?, ?)");
+  await contact.bind("contact-group", "device-a", "Cfamily", "かぞく").run();
+  const inGroup = (event, groupId = "Cfamily") => ({ ...event, source: { ...event.source, type: "group", groupId } });
+  assert.equal((await webhook([
+    inGroup(message("g1", "gm1", "おはよう")),
+    inGroup(message("g2", "gm2", "知らない人", "Ustranger")),
+    inGroup(message("g3", "gm3", "無効な人", "Udisabled")),
+    inGroup(message("g4", "gm4", "別の端末の人", "Ubob")),
+    inGroup(message("g5", "gm5", "知らないグループ"), "Cother"),
+    inGroup(message("g6", "gm6", "まちがえた")),
+    message("g7", "gm7", "ふたりだけ"),
+  ])).status, 200);
+  const sync = async () => (await (await get("/v1/sync", tokenA)).json()).events;
+  assert.deepEqual((await sync()).map(({ message: { conversation_id, text } }) => [conversation_id, text]), [
+    ["contact-group", "アリス：おはよう"], ["contact-group", "アリス：まちがえた"], ["contact-a", "ふたりだけ"],
+  ]);
+  assert.deepEqual((await (await get("/v1/sync", tokenB)).json()).events, []);
+
+  const withdrawn = inGroup(unsend("g8", "gm6"));
+  delete withdrawn.source.userId;
+  await webhook([withdrawn]);
+  const events = await sync();
+  assert.ok(!JSON.stringify(events).includes("まちがえた"));
+  assert.equal(events.at(-1).type, "message.deleted");
+
+  const reply = { conversation_id: "contact-group", text: "ただいま", retry_key: "0b9d7c52-6f0e-4c3b-9a55-2f6f4f0a7c11" };
+  assert.equal((await send(tokenA, reply)).status, 204);
+  assert.deepEqual(pushed, ["Cfamily"]);
+});

@@ -1,10 +1,13 @@
 import type { InboxRepository } from "../application/inbox.js";
 import type { InboxChange, IncomingEvent } from "../domain/inbox.js";
 
+// A group is registered as a contact. Only people who are contacts themselves
+// can write to it, and their name is put before the text.
 const insertMessage = `
   INSERT INTO inbox_events (contact_id, webhook_id, line_message_id, kind, body, occurred_at_ms)
-  SELECT c.id, ?1, ?2, 'create', ?3, ?4
+  SELECT c.id, ?1, ?2, 'create', CASE WHEN c.id = s.id THEN ?3 ELSE s.display_name || '：' || ?3 END, ?4
   FROM contacts c JOIN devices d ON d.id = c.device_id
+  JOIN contacts s ON s.device_id = c.device_id AND s.line_user_id = ?6 AND s.enabled = 1
   WHERE c.line_user_id = ?5 AND c.enabled = 1 AND d.enabled = 1
     AND NOT EXISTS (
       SELECT 1 FROM inbox_events e
@@ -81,19 +84,31 @@ function toSyncEvent(row: InboxRow): InboxChange {
 }
 
 export function d1Inbox(db: D1Database): InboxRepository {
+  // Registering a person or a group needs its LINE ID. Show only the IDs in
+  // the live log, and never the text.
+  async function reportUnregistered(events: IncomingEvent[]) {
+    const ids = [...new Set(events.flatMap(event => event.kind === "create" ? [event.senderId, event.conversationId] : []))];
+    if (!ids.length) return;
+    const { results } = await db.prepare(`SELECT line_user_id FROM contacts WHERE line_user_id IN (${ids.map(() => "?").join(",")})`)
+      .bind(...ids).all<{ line_user_id: string }>();
+    const known = new Set(results.map(row => row.line_user_id));
+    for (const id of ids) if (!known.has(id)) console.info("LINE unregistered source:", id);
+  }
+
   return {
     async saveIncoming(events) {
       const statements = events.flatMap((event: IncomingEvent) => {
-        const { eventId, messageId, occurredAtMs, senderId } = event;
+        const { eventId, messageId, occurredAtMs, conversationId } = event;
         if (event.kind === "create") {
-          return [db.prepare(insertMessage).bind(eventId, messageId, event.text, occurredAtMs, senderId)];
+          return [db.prepare(insertMessage).bind(eventId, messageId, event.text, occurredAtMs, conversationId, event.senderId)];
         }
         return [
-          db.prepare(insertDeletion).bind(eventId, messageId, occurredAtMs, senderId),
-          db.prepare(redactBody).bind(messageId, senderId),
+          db.prepare(insertDeletion).bind(eventId, messageId, occurredAtMs, conversationId),
+          db.prepare(redactBody).bind(messageId, conversationId),
         ];
       });
       if (statements.length) await db.batch(statements);
+      await reportUnregistered(events);
     },
     async enabledDeviceId(tokenHash) {
       return db.prepare("SELECT id FROM devices WHERE token_hash = ? AND enabled = 1")
