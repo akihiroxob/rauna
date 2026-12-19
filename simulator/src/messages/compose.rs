@@ -99,7 +99,12 @@ pub(super) fn draw(
         button(pixels, key_rect(index), &label, false);
     }
     button(pixels, DELETE, "削除", false);
-    button(pixels, CONVERT, "変換", compose.can_convert());
+    button(
+        pixels,
+        CONVERT,
+        compose.convert_label(),
+        compose.can_convert(),
+    );
     button(pixels, REVIEW, "内容を確認", compose.can_review());
     for (rect @ Rect(x, y, w, h), label, selected) in compose.flick_tiles() {
         let (fill, ink) = if selected {

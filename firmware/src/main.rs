@@ -148,6 +148,7 @@ fn main() {
     let mut inbox_view = bitmap::View::new(demo);
     let mut sync_online = false;
     let mut previous_online = false;
+    let mut was_composing = false;
     let mut room_overlay = None;
     let mut talk: Option<talk::Talk> = None;
     let settings_store = settings_store.map(|store| Arc::new(Mutex::new(store)));
@@ -305,13 +306,21 @@ fn main() {
             .as_mut()
             .and_then(inbox_client::Sync::poll_send)
             .is_some_and(|result| inbox_view.finish_send(result));
+        let converted = inbox_sync
+            .as_mut()
+            .and_then(inbox_client::Sync::poll_conversion)
+            .is_some_and(|(id, candidates)| inbox_view.finish_conversion(id, candidates));
         let update = inbox_sync
             .as_mut()
             .zip(settings_store.as_ref())
             .and_then(|(sync, store)| {
                 // 会話の間は、TLS 接続を会話だけに使う。
                 let ready = ready && talk.is_none() && !voice.as_ref().is_some_and(Voice::is_busy);
-                sync.tick(store, &mut inbox, ready, opened, show_messages)
+                // 入力中は新着を表示しないので、確認の間隔をあけて変換と入力を優先する。
+                let composing = show_messages && inbox_view.is_composing();
+                let closed = std::mem::replace(&mut was_composing, composing) && !composing;
+                let viewing = show_messages && !composing;
+                sync.tick(store, &mut inbox, ready, opened || closed, viewing)
             });
         if let Some(result) = update {
             if result != sync_online {
@@ -415,6 +424,16 @@ fn main() {
         {
             inbox_input |= inbox_view.finish_send(result);
         }
+        if let Some(sync) = inbox_sync.as_mut()
+            && sync.can_send()
+            && !voice.as_ref().is_some_and(Voice::is_busy)
+        {
+            let waiting = inbox_view.is_typing();
+            if let Some(request) = inbox_view.take_conversion(online) {
+                sync.start_conversion(request);
+            }
+            inbox_input |= waiting != inbox_view.is_typing();
+        }
         let flick_changed =
             show_messages && inbox_view.update_flick(if online { message_contact } else { None });
         if inbox_view.sent_count() != sent_before {
@@ -507,6 +526,7 @@ fn main() {
             if opened
                 || inbox_input
                 || send_finished
+                || converted
                 || flick_changed
                 || update == Some(true)
                 || online != previous_online
@@ -520,7 +540,7 @@ fn main() {
                     display.draw_changed_rows(&preview_frame, &next);
                 }
                 preview_frame = next;
-                if inbox_input && !inbox_view.is_typing() {
+                if (inbox_input || converted) && !inbox_view.is_typing() {
                     navigation.lock().unwrap().drop_releases();
                 }
             }

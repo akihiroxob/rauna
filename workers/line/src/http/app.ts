@@ -109,6 +109,7 @@ const forwardMilna = createMiddleware<WorkerEnv>(async context => {
 });
 app.get("/v1/rauna/session", requireDevice, forwardMilna);
 app.post("/v1/rauna/chat", requireDevice, bodyLimit({ maxSize: 4096 }), forwardMilna);
+app.post("/v1/rauna/convert", requireDevice, bodyLimit({ maxSize: 1024 }), forwardMilna);
 app.get("/v1/rauna/chat/:requestId", requireDevice, forwardMilna);
 app.post("/v1/rauna/voice", requireDevice, bodyLimit({ maxSize: 480044, onError: context => context.json({ code: "AUDIO_TOO_LARGE" }, 413) }), forwardMilna);
 app.get("/v1/rauna/voice/:requestId", requireDevice, forwardMilna);
