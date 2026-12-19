@@ -84,3 +84,5 @@ npm test
 ### 本番への移行
 
 2026年12月19日時点で、本番の `MilnaRuntime` 名前空間の保存済み Durable Object は0件だった。新規の端末用世界を最初の認証済み接続時に作る方式を採用する。D1 の端末認証と LINE のデータを引き継ぐ。旧世界が存在する場合も保存済みの初期設定を維持し、個別に移行を検討する。本番への配備とデータ削除は了承を得てから行う。 [Cloudflare Durable Object 一覧 API](https://developers.cloudflare.com/api/durable-objects/namespaces/objects/methods/list/)
+
+2026年12月19日、ユーザーの了承を得て予定表に対応したミルナ Worker を本番に配備した。稼働バージョンは `9fd5cd6f-7870-4e99-8b84-c7c8b4dca226`。実機の認証済み接続と生活世界の初回作成は確認待ち。
