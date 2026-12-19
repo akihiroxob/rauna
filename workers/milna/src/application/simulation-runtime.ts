@@ -16,6 +16,7 @@ import { energyCritical, fatigueCritical } from "../domain/world-laws.js";
 import { climateSource, runtimeSeed, type RuntimeConfig } from "./runtime-config.js";
 import { closeMemoryDay, finishSkillTrace, openMemory, recalledSkills, startSkillTrace, type RuntimeMemoryState } from "./runtime-memory.js";
 import { learnBoundary } from "./runtime-learning.js";
+import { scheduledCommitments, scheduledOperation, provideScheduledMeal, applyScheduledWear } from "./scheduled-life.js";
 
 export interface RuntimeActivity {
   id?: string;
@@ -43,6 +44,7 @@ export interface RuntimeState {
   // one natural boundary into several commits.
   activityBase: { at: WorldTime; sequence: number; decisions: number };
   conversationBoundary: ConversationBoundary | null;
+  scheduledWear?: string;
   execution: ExecutionState;
   belief: BeliefState;
   intention: Intention | null;
@@ -73,7 +75,7 @@ function nextReplenishment(at: WorldTime, config: RuntimeConfig): WorldTime {
 function commitmentsForDay(state: RuntimeState, config: RuntimeConfig): RuntimeState {
   const day = dayStart(state.execution.at);
   const weekday = raunaDate(worldTime(day)).weekday;
-  const added: SettledCommitment[] = config.schedule
+  const added: SettledCommitment[] = config.dailyPlan ? scheduledCommitments(state.execution.at, config.dailyPlan) : config.schedule
     .filter(item => item.kind !== "school" || weekday <= 5)
     .map(item => ({
       id: `day-${day / daySeconds}:${item.kind}`, startsAt: worldTime(day + item.startsAt),
@@ -213,7 +215,30 @@ function observeAttendance(state: RuntimeState): RuntimeState {
   return { ...state, evidence: [...state.evidence, { kind: "observation", at, locationId }] };
 }
 
+function startScheduled(state: RuntimeState, config: RuntimeConfig): RuntimeState {
+  if (state.execution.running) return state;
+  const at = state.execution.at;
+  if (state.retryAt !== null && at < state.retryAt) return state;
+  const operation = scheduledOperation(state, config);
+  const ordinal = (state.activityBase.at === at ? state.activityBase.decisions : 0) +
+    state.activities.filter(activity => activity.at === at && activity.type === "decision" && activity.kind === "select").length;
+  const id = `intention:${at}${ordinal ? `:${ordinal}` : ""}`;
+  const intention: Intention = { id, goal: null, plan: [operation], currentStep: 0, startedAt: at,
+    stepStartedAt: null, stepEndsAt: null, status: "running", expectedOutcome: null, selection: "complete" };
+  const expected = predictStepOutcome(cognitionInput(state, config), operation);
+  const execution = startOperation(state.execution, stepId(intention), operation);
+  const event = execution.operationHistory.at(-1);
+  if (!event) throw new Error("Scheduled operation did not start");
+  const first = state.activities.length;
+  const next = { ...state, execution, intention, retryAt: null, replanPending: false,
+    activities: [...state.activities, { at, type: "decision" as const, kind: "select",
+      payload: { type: "decision", kind: "select", intentionId: id, goal: null, operations: [operation], score: 0, reason: "schedule" } }] };
+  if (execution.running) return { ...appendAction(next, event, intention, at), intention: markStepStarted(intention, execution.running, expected) };
+  return learnBoundary(settleOperation(next, event, at), first, expected, config.sensoryRewards);
+}
+
 function decideAndStart(state: RuntimeState, config: RuntimeConfig, urgent: boolean, scheduleChanged: boolean): RuntimeState {
+  if (config.dailyPlan) return startScheduled(state, config);
   const at = state.execution.at;
   let input = cognitionInput(state, config);
   const required = requiredSchedules(input);
@@ -293,7 +318,7 @@ export function initializeRuntime(dayOffset = 0, seed = runtimeSeed()): { config
     preferences: config.prior.preferences, commitments: [], evidence: [], retryAt: null, replanPending: false, scheduleGoals: [], activities: [],
     supplies: config.resources.map(resource => ({ entityId: resource.id, at: world.at, servings: resource.nutrition.servings })),
   };
-  state = scheduleAt(commitmentsForDay(state, config));
+  state = applyScheduledWear(scheduleAt(commitmentsForDay(state, config)), config);
   state = observeAttendance(sample(state));
   state = learnBoundary(state, 0, null, config.sensoryRewards);
   return { config, state: decideAndStart(state, config, false, false) };
@@ -349,11 +374,12 @@ export function advanceRuntime(
       state = settleOperation(state, completion, previousRunning.startedAt);
     }
     if (end % daySeconds === 0) state = commitmentsForDay(state, config);
+    state = provideScheduledMeal(state, config);
     if (end === nextReplenishment(previousAt, config)) {
       state = replenish(state, end, config);
     }
     const beforeSchedule = state.commitments;
-    state = scheduleAt(state);
+    state = applyScheduledWear(scheduleAt(state), config);
     const changed = state.commitments.some((item, index) => beforeSchedule[index]?.status !== item.status);
     state = observeAttendance(sample(state, completion));
     state = learnBoundary(state, firstActivity, expected, config.sensoryRewards);

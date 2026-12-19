@@ -284,10 +284,10 @@ export function recentActivities(sql: SqlStorage, agentId: string, at: WorldTime
     const at = worldTime(number(row, "occurred_at"));
     const type = text(row, "type") as ConversationActivity["type"];
     const kind = text(row, "kind");
-    const payload = json<{ status?: string; targetLabel?: string; locationId?: string; operation?: { targetId?: string }; fact?: Observation; subjectLabel?: string; facts?: { text: string }[] }>(row, "payload_json");
+    const payload = json<{ status?: string; targetLabel?: string; locationId?: string; operation?: { targetId?: string; label?: string }; fact?: Observation; subjectLabel?: string; facts?: { text: string }[] }>(row, "payload_json");
     if (type === "action") return { id, at, type, kind, status: payload.status,
       targetLabel: payload.targetLabel, subjectId: payload.operation?.targetId,
-      text: `${payload.targetLabel ? payload.targetLabel + "を" : ""}${actionText[kind] ?? kind}` };
+      text: kind === "routine" ? (payload.operation?.label ?? "日課を行った") : `${payload.targetLabel ? payload.targetLabel + "を" : ""}${actionText[kind] ?? kind}` };
     if (type === "perception") return { id, at, type, kind, fact: payload.fact, subjectId: payload.fact?.subjectId,
       text: `${payload.subjectLabel ?? ""} ${payload.fact?.predicate}=${JSON.stringify(payload.fact?.value)}` };
     return { id, at, type, kind, text: payload.facts?.map(fact => fact.text).join("。") ?? "" };

@@ -6,7 +6,7 @@ import { driveRuntime } from "./runtime-driver.js";
 import { runtimeConversationAdapter, type RuntimeModelEnv } from "./runtime-model-config.js";
 import type { ConversationInput } from "../application/runtime-conversation.js";
 import { subjectiveState } from "../domain/subjective-state.js";
-import { breakfastSeed } from "../config/breakfast-seed.js";
+import { scheduledSituation } from "../application/scheduled-life.js";
 import { spaceOf } from "../domain/local-world.js";
 import { daySeconds, WORLD_EPOCH_MS, realTime, worldTime } from "../domain/time.js";
 import { SqliteRuntime, type RuntimeTrigger, type StoredRuntime } from "./sqlite-runtime.js";
@@ -57,9 +57,9 @@ export class MilnaRuntime extends DurableObject<RuntimeModelEnv> {
   }
 
   private deviceTarget(now: number) {
-    const target = worldTime(Math.max(breakfastSeed.startsAt, Math.floor((now - WORLD_EPOCH_MS) / 1000)));
-    const dayOffset = Math.max(0, Math.floor((target - breakfastSeed.startsAt) / daySeconds) * daySeconds);
-    this.repository.open(runtimeWorldId, realTime(now), dayOffset);
+    const target = worldTime(Math.max(0, Math.floor((now - WORLD_EPOCH_MS) / 1000)));
+    const dayOffset = Math.max(0, Math.floor(target / daySeconds) * daySeconds);
+    this.repository.open(runtimeWorldId, realTime(now), dayOffset, true);
     return target;
   }
 
@@ -74,9 +74,11 @@ export class MilnaRuntime extends DurableObject<RuntimeModelEnv> {
     const location = spaceOf(state.execution.local, state.belief.agentId);
     const sleeping = state.execution.running?.operation.kind === "rest" &&
       state.commitments.some(item => item.purpose === "sleep" && item.status === "active" && item.locationId === location);
+    const situation = scheduledSituation(state, stored.config);
     return { worldNow, cursor: checkpoint.simulatedTo, caughtUp: checkpoint.phase === "settled" && checkpoint.simulatedTo >= worldNow,
       location, activity: sleeping ? "sleep" : state.execution.running?.operation.kind ?? "idle",
       emotions: state.emotions, phase: checkpoint.phase,
+      ...(situation ? { scheduleId: situation.eventId, wear: situation.wear, activityLabel: situation.activity } : {}),
       pendingVoiceRequestIds: this.repository.pendingVoiceRequests(runtimeWorldId, realTime(Date.now())) };
   }
 

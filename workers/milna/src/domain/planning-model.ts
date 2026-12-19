@@ -377,6 +377,9 @@ export function predict(input: CognitionInput, state: PredictedState, op: Operat
       if (!room || evidence(input, state, room, "environment.safeToRest")?.value === false ||
           !Number.isSafeInteger(op.durationSec) || op.durationSec < 1 || op.durationSec > 1800) return undefined;
       return elapsed(state, op.durationSec, 1, "rest");
+    case "routine":
+      if (room !== op.place || !Number.isSafeInteger(op.durationSec) || op.durationSec < 1 || op.durationSec > 1800) return undefined;
+      return elapsed(state, op.durationSec, 1);
     case "wait":
       if (!Number.isSafeInteger(op.durationSec) || op.durationSec < 1 || op.durationSec > 60) return undefined;
       return elapsed(state, op.durationSec, 1);

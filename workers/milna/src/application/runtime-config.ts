@@ -4,9 +4,15 @@ import { sensoryRewards } from "../config/sensory-rewards.js";
 import type { Emotion, Personality, Satisfaction, SelfAbilities } from "../domain/cognition-state.js";
 import type { Climate } from "../domain/global-world.js";
 import type { SensoryRewards } from "../domain/experience-learning.js";
+import type { WorldPhysics } from "../domain/world-physics.js";
+import type { BeliefState } from "../domain/belief.js";
 import type { LocalWorld } from "../domain/local-world.js";
 import type { PriorKnowledge } from "../domain/subjective-state.js";
-import type { WorldTime } from "../domain/time.js";
+import { worldTime, type WorldTime } from "../domain/time.js";
+import { openBelief } from "../domain/belief.js";
+import { mealMenus, type MealMenus } from "../config/meal-menus.js";
+import { sharedPlan, type DailyPlan } from "../config/shared-plan.js";
+import { scheduledMap, scheduledSpeed, placeLabels } from "../config/shared-map.js";
 import { breakfastClimate, breakfastPrior, openBreakfastBelief, openBreakfastWorld } from "./breakfast-world.js";
 
 export const previousRuntimeRulesVersion = "milna-runtime-v1";
@@ -32,6 +38,9 @@ export interface RuntimeConfig {
   prior: PriorKnowledge;
   personality: Personality;
   abilities: SelfAbilities;
+  dailyPlan?: DailyPlan;
+  placeLabels?: Readonly<Record<string, string>>;
+  mealMenus?: MealMenus;
   schedule: readonly { kind: string; space: string; startsAt: WorldTime; endsAt: WorldTime }[];
   replenishAt: WorldTime;
   resources: readonly ResourceTemplate[];
@@ -39,7 +48,9 @@ export interface RuntimeConfig {
   sensoryRewards: SensoryRewards;
 }
 
-export function runtimeSeed(servings?: Readonly<Record<string, number>>) {
+export interface RuntimeSeed { config: RuntimeConfig; world: WorldPhysics; belief: BeliefState; emotions: Emotion; satisfaction: Satisfaction }
+
+export function runtimeSeed(servings?: Readonly<Record<string, number>>): RuntimeSeed {
   const initial = openBreakfastWorld(climateSource, "water");
   // Optional quantities belong to a test scenario; the breakfast acceptance
   // fixture keeps its original single apple and three portions of water.
@@ -83,5 +94,38 @@ export function runtimeSeed(servings?: Readonly<Record<string, number>>) {
   return {
     config, world: { ...initial, local: { ...local, connections: [...local.connections, ...routes] } },
     belief: openBreakfastBelief("water"), emotions: { ...emotions } as Emotion, satisfaction: { ...satisfaction } as Satisfaction,
+  };
+}
+
+// The device scenario begins at midnight in the official map. The breakfast
+// and long-run acceptance scenarios continue to call runtimeSeed().
+export function deviceRuntimeSeed(menus: MealMenus = mealMenus): RuntimeSeed {
+  const seed = runtimeSeed();
+  const { spaces, connections } = scheduledMap();
+  const actorId = "milna";
+  const local: LocalWorld = {
+    ...seed.world.local, spaces, connections,
+    entities: { [actorId]: seed.world.local.entities[actorId] },
+    relations: [{ group: "spatial", subject: actorId, predicate: "locatedIn", object: "home-2f/milna" }],
+    environments: Object.fromEntries(Object.keys(spaces).map(id => [id, { temperatureC: seed.world.region.temperatureC, wetness: 0 }])),
+    components: {
+      ...seed.world.local.components,
+      physical: {}, appearance: {}, surface: {}, nutrition: {},
+      mobility: { [actorId]: { speedMps: scheduledSpeed } },
+      body: { [actorId]: { energy: .75, fatigue: .1, hydration: .8, health: 1 } },
+    },
+  };
+  const region = { ...seed.world.region, occurredAt: worldTime(0), nextWeatherAt: worldTime(seed.config.climate.intervalSeconds) };
+  return {
+    ...seed,
+    config: { ...seed.config, dailyPlan: sharedPlan, placeLabels, mealMenus: menus,
+      schedule: [], resources: [],
+      abilities: { ...seed.config.abilities, speedMps: scheduledSpeed },
+      prior: { ...seed.config.prior, knownConnections: connections.map(edge => ({
+        ...edge, confidence: .95, sourceRef: "worldbuilding/daily-life/simulation.json",
+      })) },
+    },
+    world: { ...seed.world, at: worldTime(0), local, region, regionHistory: [region] },
+    belief: openBelief(actorId),
   };
 }

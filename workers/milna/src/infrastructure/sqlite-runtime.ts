@@ -1,5 +1,6 @@
+import { scheduledSituation } from "../application/scheduled-life.js";
 import { initializeRuntime, type RuntimeState } from "../application/simulation-runtime.js";
-import { previousRuntimeRulesVersion, learningRuntimeRulesVersion, memoryRuntimeRulesVersion, runtimeRulesVersion, type RuntimeConfig } from "../application/runtime-config.js";
+import { deviceRuntimeSeed, previousRuntimeRulesVersion, learningRuntimeRulesVersion, memoryRuntimeRulesVersion, runtimeRulesVersion, type RuntimeConfig } from "../application/runtime-config.js";
 import type { RegionState } from "../domain/global-world.js";
 import { daySeconds, realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 import { ensureAgent, loadAgent, saveAgent, saveLearning } from "./runtime-agent-storage.js";
@@ -10,6 +11,7 @@ import migrateLearning from "./runtime-migrations/0002-learning.js";
 import migrateMemory from "./runtime-migrations/0003-memory.js";
 import migrateConversation from "./runtime-migrations/0004-conversation.js";
 import migrateModelMetrics from "./runtime-migrations/0005-model-metrics.js";
+import migrateRoutineOperation from "./runtime-migrations/0007-routine-operation.js";
 import migrateLatestPerceptions from "./runtime-migrations/0006-latest-perceptions.js";
 import { saveLatestPerception } from "./runtime-perception-storage.js";
 import type { ModelCall } from "../application/structured-model.js";
@@ -51,7 +53,7 @@ export class SqliteRuntime {
       if (!versions.length) {
         migrate(sql);
         sql.exec("INSERT INTO schema_version VALUES (1)");
-      } else if (versions.length !== 1 || ![1, 2, 3, 4, 5, 6].includes(number(versions[0], "version"))) {
+      } else if (versions.length !== 1 || ![1, 2, 3, 4, 5, 6, 7].includes(number(versions[0], "version"))) {
         throw new Error("Unsupported runtime schema");
       }
       if (!versions.length || number(versions[0], "version") === 1) {
@@ -73,6 +75,10 @@ export class SqliteRuntime {
       if (!versions.length || number(versions[0], "version") <= 5) {
         migrateLatestPerceptions(sql);
         sql.exec("UPDATE schema_version SET version=6");
+      }
+      if (!versions.length || number(versions[0], "version") <= 6) {
+        migrateRoutineOperation(sql);
+        sql.exec("UPDATE schema_version SET version=7");
       }
     });
   }
@@ -97,11 +103,11 @@ export class SqliteRuntime {
     };
   }
 
-  open(worldId: string, now: RealTime, seedDayOffset = 0): StoredRuntime {
+  open(worldId: string, now: RealTime, seedDayOffset = 0, device = false): StoredRuntime {
     const row = this.current(worldId);
     if (!row) {
       // Pure initialization and planning happen before the short SQL transaction.
-      const { config, state } = initializeRuntime(seedDayOffset);
+      const { config, state } = initializeRuntime(seedDayOffset, device ? deviceRuntimeSeed() : undefined);
       this.commit(worldId, null, config, state, state.execution.at, "seed", now, 1, 0);
       return this.open(worldId, now);
     }
@@ -135,6 +141,7 @@ export class SqliteRuntime {
     const state: RuntimeState = {
       activityBase: { at: checkpoint.simulatedTo, sequence: number(ordinal, "next_sequence"), decisions: number(ordinal, "decisions") },
       conversationBoundary,
+      ...(row.scheduled_wear === null ? {} : { scheduledWear: text(row, "scheduled_wear") }),
       ...agent,
       execution: { at: checkpoint.simulatedTo, rngState: checkpoint.rngState, region,
         local: loadLocal(sql, worldId, config.knowledgeSources), running, operationHistory: [], regionHistory: [] },
@@ -194,12 +201,12 @@ export class SqliteRuntime {
       for (const memory of Object.values(state.memory.pending)) saveMemory(sql, memory);
       const boundary = worldTime(Math.floor(at / daySeconds) * daySeconds);
       if (previous && previous.simulatedTo < boundary) expireHistory(sql, state.belief.agentId, boundary);
-      sql.exec(`INSERT INTO runtime_state (world_id,commit_id,requested_target,retry_at,replan_pending,schedule_goals_json,evidence_json,memory_highlights_json,memory_trace_json,conversation_boundary_json)
-        VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(world_id) DO UPDATE SET commit_id=excluded.commit_id,
+      sql.exec(`INSERT INTO runtime_state (world_id,commit_id,requested_target,retry_at,replan_pending,schedule_goals_json,evidence_json,memory_highlights_json,memory_trace_json,conversation_boundary_json,scheduled_wear)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(world_id) DO UPDATE SET commit_id=excluded.commit_id,
         requested_target=excluded.requested_target,retry_at=excluded.retry_at,replan_pending=excluded.replan_pending,
-        schedule_goals_json=excluded.schedule_goals_json,evidence_json=excluded.evidence_json,memory_highlights_json=excluded.memory_highlights_json,memory_trace_json=excluded.memory_trace_json,conversation_boundary_json=excluded.conversation_boundary_json`,
+        schedule_goals_json=excluded.schedule_goals_json,evidence_json=excluded.evidence_json,memory_highlights_json=excluded.memory_highlights_json,memory_trace_json=excluded.memory_trace_json,conversation_boundary_json=excluded.conversation_boundary_json,scheduled_wear=excluded.scheduled_wear`,
       worldId, commitId, requestedTarget, state.retryAt, Number(state.replanPending), JSON.stringify(state.scheduleGoals), JSON.stringify(state.evidence),
-      JSON.stringify(state.memory.highlights), JSON.stringify(state.memory.trace), state.conversationBoundary ? JSON.stringify(state.conversationBoundary) : null);
+      JSON.stringify(state.memory.highlights), JSON.stringify(state.memory.trace), state.conversationBoundary ? JSON.stringify(state.conversationBoundary) : null, state.scheduledWear ?? null);
       finalize?.(sql, commitId);
       return {
         worldId, commitId, simulatedTo: at, requestedTarget, committedAt: now, rulesVersion: config.rulesVersion,
@@ -326,7 +333,7 @@ export class SqliteRuntime {
       subjective: { ...subjective, facts },
       personality: config.personality, emotions: state.emotions, satisfaction: state.satisfaction,
       running: running ? { kind: running.operation.kind, startedAt: running.startedAt, endsAt: running.endsAt } : null,
-      memories: [],
+      memories: [], situation: scheduledSituation(state, config),
     };
   }
 

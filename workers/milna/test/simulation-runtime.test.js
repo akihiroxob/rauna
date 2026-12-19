@@ -672,15 +672,15 @@ test("T31: failure after the activity writes rolls back the complete SQLite chec
 test("v6 latest perception migration and erasure preserve the history-derived sample", t => {
   const { store, db } = fresh(t);
   const before = reach(store, start + 240);
-  db.exec("DROP TABLE agent_latest_perceptions; UPDATE schema_version SET version=5");
+  db.exec("DROP TABLE agent_latest_perceptions; ALTER TABLE runtime_state DROP COLUMN scheduled_wear; UPDATE schema_version SET version=5");
   const updated = repository(db);
   assert.deepEqual(updated.open(worldId, now).state.belief.activities, before.state.belief.activities);
-  assert.equal(db.prepare("SELECT version FROM schema_version").get().version, 6);
+  assert.equal(db.prepare("SELECT version FROM schema_version").get().version, 7);
   const latest = db.prepare("SELECT a.id FROM agent_activities a JOIN agent_latest_perceptions p ON a.agent_id=p.agent_id AND a.occurred_at=p.occurred_at AND a.sequence=p.sequence WHERE a.type='perception' LIMIT 1").get();
   assert.ok(latest);
   updated.eraseSources("milna", [latest.id]);
   const after = updated.open(worldId, now).state.belief.activities;
-  db.exec("DROP TABLE agent_latest_perceptions; UPDATE schema_version SET version=5");
+  db.exec("DROP TABLE agent_latest_perceptions; ALTER TABLE runtime_state DROP COLUMN scheduled_wear; UPDATE schema_version SET version=5");
   assert.deepEqual(repository(db).open(worldId, now).state.belief.activities, after);
 });
 

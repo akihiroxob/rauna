@@ -12,7 +12,7 @@ https://rauna-line.house-of-okayama.workers.dev
 
 従来の端末トークンを `Authorization: Bearer <token>` で送る。LINE Worker が D1 の有効な端末と照合し、認証済みの端末 ID を Cloudflare の名前付き Service Binding で非公開のミルナ Worker に渡す。端末トークンと LINE の連絡先はミルナに渡さない。端末ごとに独立した SQLite-backed Durable Object を用意する。ミルナのモデルは Workers AI の Gemma 4。 [Service Binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
 
-初回接続時は日本の現在日付に対応する共暦の朝7時（7時より前は前日の朝7時）から検証用の初期世界を作る。その後は日本時間の暦と同じ基準から計算した世界時刻へ追いつく。初期世界は朝食の検証用設定を使う。端末を閉じている間も DO の Alarm で30分ごとに生活を進める。
+新規の端末用世界は初回接続時に日本の現在日付に対応する共暦の0時から始める。共有の予定表と世界設定の経路を使い、日本時間に対応する世界時刻まで生活を進める。既存の世界は保存済みの初期設定を使う。端末を閉じている間も DO の Alarm で30分ごとに生活を進める。
 
 ## 利用できる API
 
@@ -22,7 +22,7 @@ https://rauna-line.house-of-okayama.workers.dev
 | POST | `/v1/rauna/chat` | テキスト会話 |
 | GET | `/v1/rauna/chat/{requestId}` | 保存済みの返答の照会 |
 
-セッションの応答には `worldNow`、`cursor`（処理済み時刻）、`caughtUp`、`location`、`activity`、`emotions`、`phase`、`pendingVoiceRequestIds` が入る。時刻は世界時刻の秒数。`activity` は実行中の操作名または `sleep`、`idle`。学校にいる場合は `location` が `school` になる。`caughtUp=false` のときは処理済み時刻の状態を返す。
+セッションの応答には `worldNow`、`cursor`（処理済み時刻）、`caughtUp`、`location`、`activity`、`emotions`、`phase`、`pendingVoiceRequestIds` が入る。時刻は世界時刻の秒数。`activity` は実行中の操作名または `sleep`、`idle`。新規の端末用世界では `location` に予定表の場所 ID（例 `home-2f/milna`）を返す。移動中は実際にいる経路上の場所を返す。`scheduleId` は現在の予定 ID、`wear` は現在の服装の種類、`activityLabel` は実行中の行動の説明。これらの追加項目は共有予定表を使う世界で返す。`caughtUp=false` のときは処理済み時刻の状態を返す。
 
 `pendingVoiceRequestIds` は処理中または再送可能な音声の送信 ID の配列。端末は送信を確定した ID を保持し、復帰時に個別の結果を照会する。完了した ID の返答も個別の照会先から取得できる。
 
@@ -62,6 +62,8 @@ POST では WAV ヘッダーと PCM の整合を検証し、Workers AI の Whisp
 Mac の合成音声「こんにちは、朝は何を食べたの？」（約2.7秒）で、本番と同じモデルを一時的なローカル Worker から呼び出した。文字起こしと会話イベントの登録まで1.84秒、返答の保存まで5.97秒。同じ ID と音声の再送では同一の保存結果を取得した。Gemma 4 の生成自体は成功したが、根拠が不足していたため定型の返答を保存した。実機からの録音・通信・表示は最後に確認する。
 
 ## 配備と確認
+
+共有予定表との接続はローカル試験済み。本番への配備は了承待ち。 [共有予定表](milna-plan.md#worker-の生活世界)
 
 ミルナを先に非公開で配備し、既存の LINE Worker にサービスバインディングを追加した。D1 のテーブルと端末トークンはそのまま使う。
 

@@ -133,6 +133,7 @@ export function operationKey(op: Operation): string {
     case "place": return JSON.stringify([op.kind, op.actorId, op.targetId, op.destinationId, op.relation]);
     case "consume": return JSON.stringify([op.kind, op.actorId, op.targetId, op.amount]);
     case "rest": case "wait": return JSON.stringify([op.kind, op.actorId, op.durationSec]);
+    case "routine": return JSON.stringify([op.kind, op.actorId, op.place, op.eventId, op.durationSec]);
   }
 }
 

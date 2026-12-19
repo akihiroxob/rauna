@@ -78,6 +78,7 @@ export interface ConversationContext {
   satisfaction: Satisfaction;
   running: { kind: string; startedAt: WorldTime; endsAt: WorldTime } | null;
   memories: readonly RuntimeMemory[];
+  situation?: { eventId: string; wear: string; place?: string; placeLabel?: string; activity: string };
 }
 
 export interface TestimonyClaim {

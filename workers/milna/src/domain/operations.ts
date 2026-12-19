@@ -10,7 +10,8 @@ export type Operation =
   | { kind: "place"; actorId: string; targetId: string; destinationId: string; relation: "on" | "inside" }
   | { kind: "consume"; actorId: string; targetId: string; amount: number }
   | { kind: "observe" | "read"; actorId: string; targetId: string }
-  | { kind: "rest" | "wait"; actorId: string; durationSec: number };
+  | { kind: "rest" | "wait"; actorId: string; durationSec: number }
+  | { kind: "routine"; actorId: string; place: string; eventId: string; label: string; durationSec: number };
 
 export type FailureReason = "missing" | "not_reachable" | "blocked" | "not_movable" |
   "over_capacity" | "not_held" | "not_edible" | "insufficient" | "invalid" | "interrupted";
@@ -143,6 +144,9 @@ export function validateActual(world: LocalWorld, operation: Operation): Failure
       return validDuration(operation.durationSec, 1800);
     case "wait":
       return validDuration(operation.durationSec, 60);
+    case "routine":
+      if (spaceOf(world, actorId) !== operation.place || !operation.eventId || !operation.label) return "not_reachable";
+      return validDuration(operation.durationSec, 1800);
     default:
       return "invalid";
   }
@@ -164,6 +168,7 @@ export function duration(world: LocalWorld, operation: Operation): number {
     case "observe": return 5;
     case "read": return 300;
     case "rest":
+    case "routine":
     case "wait": return operation.durationSec;
   }
 }

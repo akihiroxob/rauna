@@ -39,6 +39,7 @@ function decodeOperation(row: Row): Operation {
   const fields: Readonly<Record<string, readonly string[]>> = {
     move: ["destinationId"], grasp: ["targetId"], place: ["targetId", "destinationId", "relation"],
     consume: ["targetId", "amount"], observe: ["targetId"], read: ["targetId"], rest: ["durationSec"], wait: ["durationSec"],
+    routine: ["place", "eventId", "label", "durationSec"],
   };
   if (!Object.hasOwn(fields, kind)) throw new Error("Unknown operation kind");
   const required = ["actorId", ...fields[kind]];
@@ -50,11 +51,13 @@ function decodeOperation(row: Row): Operation {
     if (field === "amount") {
       if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new Error("Invalid amount");
     } else if (field === "durationSec") {
-      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > (kind === "rest" ? 1800 : 60)) {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > (kind === "rest" || kind === "routine" ? 1800 : 60)) {
         throw new Error("Invalid duration");
       }
     } else if (field === "relation") {
       if (value !== "on" && value !== "inside") throw new Error("Invalid placement relation");
+    } else if (field === "label") {
+      if (typeof value !== "string" || !value.trim() || [...value].length > 300) throw new Error("Invalid routine label");
     } else if (typeof value !== "string" || !value || value.includes(":")) throw new Error("Invalid operation entity ID");
   }
   return { kind, ...args } as Operation;

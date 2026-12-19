@@ -53,7 +53,7 @@ function highlight(state: RuntimeMemoryState, entry: Highlight): RuntimeMemorySt
 }
 
 const actionLabels: Record<string, string> = {
-  move: "移動", grasp: "手に取る", place: "置く", consume: "摂取", observe: "観察", read: "読む", rest: "休息", wait: "待機",
+  move: "移動", grasp: "手に取る", place: "置く", consume: "摂取", observe: "観察", read: "読む", rest: "休息", wait: "待機", routine: "日課",
 };
 
 // Every fact and label in a memory comes from the actual Activity at this
