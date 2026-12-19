@@ -9,6 +9,8 @@ const EDGE_WIDTH: i32 = 56;
 const EDGE_HALF_SPAN: i32 = 104;
 const SWIPE_DISTANCE: u32 = 80;
 const TAP_RADIUS_SQUARED: i32 = 12 * 12;
+/// 本体情報を続けてタップすると、初めて開く前の状態に戻す回数。
+const FORGET_TAPS: u8 = 7;
 const DELETE_TAP_RADIUS_SQUARED: i32 = 26 * 26;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -76,6 +78,7 @@ pub struct Navigation {
     wifi: Wifi,
     release: Option<Release>,
     touched: bool,
+    forget_taps: u8,
     unread_envelope: bool,
     message_detail: bool,
     /// 部屋にマイクを出しているか。出していない間はタップも受け付けない。
@@ -157,6 +160,15 @@ impl Navigation {
     /// 前回から画面に触れたか。指を止めて触れ続けている間も含む。
     pub fn take_touched(&mut self) -> bool {
         std::mem::take(&mut self.touched) || self.gesture.is_some() || self.slider.is_some()
+    }
+
+    /// 本体情報の隠し操作で、初めて会う前に戻すよう頼まれたか。
+    pub fn take_forget(&mut self) -> bool {
+        let requested = self.forget_taps >= FORGET_TAPS;
+        if requested {
+            self.forget_taps = 0;
+        }
+        requested
     }
 
     pub fn message_contact(&self) -> Option<(Point, Point)> {
@@ -249,6 +261,14 @@ impl Navigation {
                                 .then(|| tap(self.screen, gesture.start, end))
                                 .flatten()
                         })
+                    };
+                    self.forget_taps = if self.screen == Screen::Setting(Setting::DeviceInfo)
+                        && is_tap
+                        && next.is_none()
+                    {
+                        self.forget_taps + 1
+                    } else {
+                        0
                     };
                     if let Some(next) = next {
                         let checks_connection = std::mem::take(&mut self.wifi_for_connection);
@@ -612,6 +632,30 @@ mod tests {
             gesture(&mut nav, (26, 233), (26, 233));
             assert_eq!(nav.screen(), Screen::Settings);
         }
+    }
+
+    #[test]
+    fn only_repeated_taps_on_the_device_info_ask_to_forget() {
+        let mut nav = Navigation {
+            screen: Screen::Setting(Setting::DeviceInfo),
+            ..Navigation::default()
+        };
+        let tap = |nav: &mut Navigation| gesture(nav, (233, 233), (233, 233));
+        for _ in 1..FORGET_TAPS {
+            tap(&mut nav);
+        }
+        assert!(!nav.take_forget());
+        // ほかの操作をはさんだら、初めから数え直す。
+        gesture(&mut nav, (26, 233), (26, 233));
+        gesture(&mut nav, (233, 296), (233, 296));
+        assert_eq!(nav.screen(), Screen::Setting(Setting::DeviceInfo));
+        tap(&mut nav);
+        assert!(!nav.take_forget());
+        for _ in 1..FORGET_TAPS {
+            tap(&mut nav);
+        }
+        assert!(nav.take_forget());
+        assert!(!nav.take_forget());
     }
 
     #[test]

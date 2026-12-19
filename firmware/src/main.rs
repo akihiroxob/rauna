@@ -16,6 +16,7 @@ use rauna_app::clock::Face;
 use rauna_app::connect::{self, Link};
 use rauna_app::inbox::{Inbox, bitmap};
 use rauna_app::levels::Level;
+use rauna_app::meeting::{self, Cue, Meeting};
 use rauna_app::preview;
 use rauna_app::room::{Attire, Occupancy, Pastime, RoomState};
 use rauna_app::sleep::{IdleTimer, Lid};
@@ -133,6 +134,12 @@ fn main() {
             })
         });
     let mut resuming = saved_voice.clone();
+    // 保存できないときは、起動のたびに初対面にしない。
+    let first = !demo
+        && settings_store
+            .as_ref()
+            .is_some_and(|store| settings::has_met(store).is_ok_and(|met| !met));
+    let mut meeting = Meeting::new(first);
     let mut inbox = if demo {
         rauna_app::inbox::demo_inbox()
     } else {
@@ -213,6 +220,8 @@ fn main() {
             },
             RoomState::at,
         );
+        let room_state = meeting.room(room_state);
+        let shows_mic = room_state.shows_mic() && !meeting.is_pending();
 
         let (
             screen,
@@ -226,9 +235,10 @@ fn main() {
             message_contact,
             link,
             touched,
+            forget,
         ) = {
             let mut nav = navigation.lock().unwrap();
-            nav.set_mic(room_state.shows_mic());
+            nav.set_mic(shows_mic);
             nav.set_messages_context(inbox.has_unread(), inbox_view.is_detail());
             if !wifi_available {
                 if let Some(request) = nav.wifi().request() {
@@ -268,11 +278,22 @@ fn main() {
                 nav.message_contact(),
                 link,
                 nav.take_touched(),
+                nav.take_forget(),
             )
         };
 
-        if screen == Screen::Main && release.is_some_and(|release| release.near_tap) {
-            room.call();
+        let mut greeting = false;
+        if screen == Screen::Main {
+            let tapped = release.is_some_and(|release| release.near_tap);
+            if meeting.is_pending() {
+                match meeting.update(tapped, room.is_here(), now) {
+                    Some(Cue::Notice) => room.notice(),
+                    Some(Cue::Speak) => greeting = true,
+                    None => {}
+                }
+            } else if tapped {
+                room.call();
+            }
         }
         let show_messages = screen == Screen::Messages;
         let opened = show_messages && previous_screen != Screen::Messages;
@@ -324,6 +345,12 @@ fn main() {
                     nav.wifi_mut().reconnect();
                 }
                 nav.show(next);
+                if meeting.finish()
+                    && let Some(store) = &settings_store
+                    && let Err(error) = settings::save_met(&store.lock().unwrap(), true)
+                {
+                    println!("First meeting could not be saved: {error}");
+                }
             }
         } else if let Some(voice) = voice.as_mut() {
             if talk.take().is_some() {
@@ -338,7 +365,7 @@ fn main() {
             }
             let free = inbox_sync.as_ref().is_none_or(inbox_client::Sync::can_send);
             // ほかの画面を開いている間と、留守や就寝の間は、返事を出さずに待つ。
-            let shown = screen == Screen::Main && room_state.shows_mic();
+            let shown = screen == Screen::Main && shows_mic;
             if (shown || voice.pending().is_none())
                 && let Some(update @ (Update::Heard(_) | Update::Reply(_))) = voice.poll(free, now)
             {
@@ -347,6 +374,11 @@ fn main() {
             }
         } else {
             talk = None;
+        }
+        if greeting {
+            println!("Milna speaks first");
+            talk = Some(talk::Talk::speak(&meeting::WORDS, now));
+            navigation.lock().unwrap().show(Screen::Talk);
         }
         if let Some((voice, store)) = voice.as_ref().zip(settings_store.as_ref())
             && resuming.is_none()
@@ -426,7 +458,7 @@ fn main() {
                 .draw(room_state, acting, dt_ms)
                 .expect("Room rendering failed");
             // 重ねる表示が変わったら、その下の部屋も含めて描き直す。
-            let next_overlay = Some((talk.is_some(), inbox.has_unread(), room_state.shows_mic()));
+            let next_overlay = Some((talk.is_some(), inbox.has_unread(), shows_mic));
             let rows = if room_overlay != next_overlay || talk_changed {
                 0..HEIGHT
             } else {
@@ -443,7 +475,7 @@ fn main() {
                 let overlay = talk.as_ref().map_or(
                     Overlay::Room {
                         unread: inbox.has_unread(),
-                        mic: room_state.shows_mic(),
+                        mic: shows_mic,
                     },
                     |talk| Overlay::Talk(&talk.overlay),
                 );
@@ -515,7 +547,18 @@ fn main() {
             || sending
             || sleep::power_button_pressed()
             || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake());
-        let expired = idle.expired(active, now);
+        if forget && let Some(store) = &settings_store {
+            let store = store.lock().unwrap();
+            // 戻す前に話したことの返事は、初対面のあとに出さない。
+            match settings::save_voice(&store, None)
+                .and_then(|()| settings::save_met(&store, false))
+            {
+                Ok(()) => println!("First meeting will start over"),
+                Err(error) => println!("First meeting could not be reset: {error}"),
+            }
+        }
+        // 戻せたことが分かるように、画面を消して眠る。
+        let expired = idle.expired(active, now) || forget;
         let lid_closed = can_sleep && lid.update(sleep::lid_contact(), now);
         // 蓋を閉じたら録音中でも眠る。LINE と音声の送信だけは終わるまで待つ。
         if can_sleep && (expired || lid_closed && !sending) {

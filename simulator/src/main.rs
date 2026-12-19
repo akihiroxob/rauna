@@ -10,7 +10,8 @@ use minifb::{Key, KeyRepeat, MouseButton, Window, WindowOptions};
 use rauna_app::clock::Face;
 use rauna_app::connect::{self, Link};
 use rauna_app::levels::Level;
-use rauna_app::room::Acting;
+use rauna_app::meeting::{self, Cue, Meeting};
+use rauna_app::room::{Acting, RoomState};
 use rauna_app::sleep::IdleTimer;
 use rauna_app::talk::{Update, voice::Voice};
 use rauna_app::ui::{DISPLAY_SIZE, Navigation, Point, Screen, Setting};
@@ -142,6 +143,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         navigation.show(Screen::Connecting);
     }
     let mut talk: Option<talk::Talk> = None;
+    let is_room = matches!(scene, MainScene::Room(_));
+    let first = || {
+        is_room
+            && !demo
+            && settings_path
+                .as_deref()
+                .is_some_and(|path| !settings::has_met(path))
+    };
+    let mut meeting = Meeting::new(first());
     let mut previous_screen = Screen::Main;
     let mut previous_clock = None;
     let battery_levels = [Some(80), Some(15), None];
@@ -171,8 +181,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let active = navigation.take_touched()
                 || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake())
                 || sync.as_ref().is_some_and(inbox_client::Sync::is_sending);
+            let forget = navigation.take_forget();
+            if forget
+                && let Some(path) = &settings_path
+                && let Err(error) = settings::save_met(path, false)
+            {
+                eprintln!("First meeting could not be reset: {error}");
+            }
             if !asleep
-                && (idle.expired(active, now) || window.is_key_pressed(Key::S, KeyRepeat::No))
+                && (idle.expired(active, now)
+                    || forget
+                    || window.is_key_pressed(Key::S, KeyRepeat::No))
             {
                 asleep = true;
                 talk = None;
@@ -189,6 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 idle = IdleTimer::new(now);
                 started = now;
                 room.wake()?;
+                meeting = Meeting::new(first());
                 if let Some(voice) = &mut voice
                     && let Some(request) = voice.pending().map(str::to_owned)
                 {
@@ -206,7 +226,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             SystemTime::now()
         };
 
-        let shows_mic = matches!(scene, MainScene::Room(_)) && room::Preview::shows_mic(wall_time);
+        let room_state = meeting.room(RoomState::at(wall_time));
+        let shows_mic = is_room && room_state.shows_mic() && !meeting.is_pending();
         navigation.set_mic(shows_mic);
         navigation.set_messages_context(inbox.has_unread(), messages.is_detail());
         let release = mouse.update(&window, &mut navigation);
@@ -214,10 +235,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // 円形画面の外へ出たドラッグなど、ナビゲーションが取り消した操作は渡さない。
         let release = navigation.take_release().and(release);
         if navigation.screen() == Screen::Main
-            && release.is_some_and(|release| release.near_tap)
             && let MainScene::Room(room) = &mut scene
         {
-            room.call();
+            let tapped = release.is_some_and(|release| release.near_tap);
+            if meeting.is_pending() {
+                match meeting.update(tapped, room.is_here(), now) {
+                    Some(Cue::Notice) => room.notice(),
+                    Some(Cue::Speak) => {
+                        talk = Some(talk::Talk::speak(&meeting::WORDS, now));
+                        navigation.show(Screen::Talk);
+                    }
+                    None => {}
+                }
+            } else if tapped {
+                room.call();
+            }
         }
         let request = navigation.wifi().request();
         if let Some(id) = request {
@@ -281,6 +313,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let free = sync.as_ref().is_none_or(inbox_client::Sync::can_send);
             if let Some(next) = talk.update(release, online, voice.as_mut(), free, now) {
                 navigation.show(next);
+                if meeting.finish()
+                    && let Some(path) = &settings_path
+                    && let Err(error) = settings::save_met(path, true)
+                {
+                    eprintln!("First meeting could not be saved: {error}");
+                }
             }
         }
         if navigation.screen() != Screen::Talk {
@@ -355,7 +393,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if current == Screen::Main {
             match &mut scene {
                 MainScene::Room(room) => {
-                    room.draw(wall_time, Acting::Resting, &mut screen, dt_ms)?;
+                    room.draw(room_state, Acting::Resting, &mut screen, dt_ms)?;
                 }
                 MainScene::Model(renderer, clips) => {
                     for (clip, key) in clips.iter().zip([Key::Key1, Key::Key2, Key::Key3]) {
@@ -387,7 +425,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if let Some(talk) = &mut talk {
             let shows_room = talk.view.shows_room();
             if shows_room && let MainScene::Room(room) = &mut scene {
-                room.draw(wall_time, talk.view.acting(), &mut screen, dt_ms)?;
+                room.draw(room_state, talk.view.acting(), &mut screen, dt_ms)?;
             }
             if let Some(next) = talk.view.draw() {
                 talk.overlay = next;

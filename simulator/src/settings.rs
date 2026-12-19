@@ -43,6 +43,25 @@ pub fn save(path: &Path, levels: Levels, wifi: bool) -> io::Result<()> {
     result
 }
 
+/// ミルナと初めて会い終えたか。印のファイルがあるかで覚える。
+pub fn has_met(levels: &Path) -> bool {
+    levels.with_file_name("met").exists()
+}
+
+pub fn save_met(levels: &Path, met: bool) -> io::Result<()> {
+    let path = levels.with_file_name("met");
+    if !met {
+        return match std::fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, [])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +78,12 @@ mod tests {
         assert_eq!(load(&file).unwrap(), (saved, true));
         save(&file, saved, false).unwrap();
         assert_eq!(load(&file).unwrap(), (saved, false));
+        assert!(!has_met(&file));
+        save_met(&file, true).unwrap();
+        assert!(has_met(&file));
+        save_met(&file, false).unwrap();
+        save_met(&file, false).unwrap();
+        assert!(!has_met(&file));
         std::fs::remove_file(file).unwrap();
         std::fs::remove_dir(directory).unwrap();
     }
