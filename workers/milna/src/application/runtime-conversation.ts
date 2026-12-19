@@ -157,7 +157,7 @@ export function recordReply(context: ConversationContext): ConversationDraft {
     const from = today - offset * daySeconds;
     const found = meals.filter(item => item.at >= from && item.at < from + daySeconds);
     if (found.length && found[0].targetLabel) return { text: `${found[0].targetLabel}を口にしたよ。`, usedFactIds: [found[0].id], claims: [] };
-    const memory = context.memories.find(item => item.content.type === "experience" && item.content.targetLabels.length && item.tags.includes("consume") && item.content.occurredAt >= from && item.content.occurredAt < from + daySeconds);
+    const memory = context.memories.find(item => item.content.type === "experience" && item.content.targetLabels.length && item.tags.includes("consume") && item.content.occurredAt !== null && item.content.occurredAt >= from && item.content.occurredAt < from + daySeconds);
     if (memory?.content.type === "experience") return { text: `${memory.content.targetLabels[0]}を口にしたのを覚えているよ。`, usedFactIds: [memory.id], claims: [] };
     return { text: "え、忘れちゃった！", usedFactIds: [], claims: [] };
   }

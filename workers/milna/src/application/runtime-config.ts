@@ -12,6 +12,8 @@ import { worldTime, type WorldTime } from "../domain/time.js";
 import { openBelief } from "../domain/belief.js";
 import { mealMenus, type MealMenus } from "../config/meal-menus.js";
 import { sharedPlan, type DailyPlan } from "../config/shared-plan.js";
+import { earlyMemories } from "../config/early-memories.js";
+import type { RuntimeMemory } from "../domain/runtime-memory.js";
 import { scheduledMap, scheduledSpeed, placeLabels } from "../config/shared-map.js";
 import { breakfastClimate, breakfastPrior, openBreakfastBelief, openBreakfastWorld } from "./breakfast-world.js";
 
@@ -48,7 +50,7 @@ export interface RuntimeConfig {
   sensoryRewards: SensoryRewards;
 }
 
-export interface RuntimeSeed { config: RuntimeConfig; world: WorldPhysics; belief: BeliefState; emotions: Emotion; satisfaction: Satisfaction }
+export interface RuntimeSeed { config: RuntimeConfig; world: WorldPhysics; belief: BeliefState; emotions: Emotion; satisfaction: Satisfaction; memories?: readonly RuntimeMemory[] }
 
 export function runtimeSeed(servings?: Readonly<Record<string, number>>): RuntimeSeed {
   const initial = openBreakfastWorld(climateSource, "water");
@@ -127,5 +129,6 @@ export function deviceRuntimeSeed(menus: MealMenus = mealMenus): RuntimeSeed {
     },
     world: { ...seed.world, at: worldTime(0), local, region, regionHistory: [region] },
     belief: openBelief(actorId),
+    memories: earlyMemories(actorId),
   };
 }

@@ -11,7 +11,10 @@ interface MemorySource {
 
 export interface ExperienceMemory extends MemorySource {
   type: "experience";
-  occurredAt: WorldTime;
+  // Null for a time before the recorded world, described only by `period`.
+  occurredAt: WorldTime | null;
+  period?: string;
+  learnedFrom?: string;
   summary: string;
   observedFeatures: readonly string[];
   locationId?: string;
@@ -57,6 +60,8 @@ export interface MemoryQuery {
   type?: MemoryContent["type"];
   from?: WorldTime;
   to?: WorldTime;
+  // Only memories from before the recorded world.
+  undated?: boolean;
 }
 
 export function normalizeTags(tags: readonly string[]): string[] {
@@ -92,10 +97,11 @@ export function memorySubjects(content: MemoryContent): string[] {
 export function rankMemories(memories: readonly RuntimeMemory[], agentId: string, query: MemoryQuery, at: WorldTime): RuntimeMemory[] {
   const tags = normalizeTags(query.tags ?? []);
   const matches = (memory: RuntimeMemory) => tags.filter(tag => memory.tags.includes(tag)).length;
-  const time = (memory: RuntimeMemory) => memory.occurredAt ?? memory.createdAt;
+  // An undated memory precedes every recorded day.
+  const time = (memory: RuntimeMemory) => memory.occurredAt ?? -Infinity;
   const order = (a: RuntimeMemory, b: RuntimeMemory) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const candidates = memories.filter(memory => memory.agentId === agentId && isRemembered(memory, at) &&
-    (!query.type || memory.content.type === query.type) &&
+    (!query.type || memory.content.type === query.type) && (!query.undated || memory.occurredAt === null) &&
     (query.from === undefined || time(memory) >= query.from) && (query.to === undefined || time(memory) < query.to) &&
     (!tags.length && !query.subject || matches(memory) > 0 || !!query.subject && memorySubjects(memory.content).includes(query.subject)));
   // The repository uses this same candidate order before loading at most 100 rows.

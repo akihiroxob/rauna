@@ -14,7 +14,25 @@ import { SqliteRuntime, type RuntimeTrigger, type StoredRuntime } from "./sqlite
 // The new life simulation has its own SQLite-backed world. The existing chat
 // demo keeps its previous storage and API until the conversation integration.
 export class MilnaRuntime extends DurableObject<RuntimeModelEnv> {
-  private readonly repository = new SqliteRuntime(this.ctx.storage);
+  private repository = new SqliteRuntime(this.ctx.storage);
+
+  constructor(ctx: DurableObjectState, env: RuntimeModelEnv) {
+    super(ctx, env);
+    const before = Date.parse(env.MILNA_RESET_BEFORE ?? "");
+    if (before <= Date.now()) void ctx.blockConcurrencyWhile(() => this.resetWorld(before));
+  }
+
+  // A deployment can discard a test world. A world created after the
+  // configured time is kept, so leaving the setting in place is harmless.
+  private async resetWorld(before: number) {
+    const createdAt = this.repository.createdAt();
+    if (createdAt === undefined || createdAt >= before) return;
+    const device = await this.ctx.storage.get("device-clock");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    if (device) await this.ctx.storage.put("device-clock", true);
+    this.repository = new SqliteRuntime(this.ctx.storage);
+  }
 
   private present(stored: StoredRuntime, processedEvents = 0) {
     const { state, config, checkpoint } = stored;

@@ -69,8 +69,9 @@ export function searchMemory(sql: SqlStorage, agentId: string, query: MemoryQuer
     args.push(`person:${counterpart}`);
   }
   if (query.type) { filters.push("m.type=?"); args.push(query.type); }
-  if (query.from !== undefined) { filters.push("COALESCE(m.occurred_at,m.created_at)>=?"); args.push(query.from); }
-  if (query.to !== undefined) { filters.push("COALESCE(m.occurred_at,m.created_at)<?"); args.push(query.to); }
+  if (query.from !== undefined) { filters.push("m.occurred_at>=?"); args.push(query.from); }
+  if (query.to !== undefined) { filters.push("(m.occurred_at IS NULL OR m.occurred_at<?)"); args.push(query.to); }
+  if (query.undated) filters.push("m.occurred_at IS NULL");
   const matches: string[] = [];
   if (tags.length) { matches.push(`${matchCount}>0`); args.push(...tags); }
   if (query.subject) {
@@ -80,7 +81,9 @@ export function searchMemory(sql: SqlStorage, agentId: string, query: MemoryQuer
   if (matches.length) filters.push(`(${matches.join(" OR ")})`);
   const rows = sql.exec<Row>(`SELECT m.*, ${matchCount} AS matched_tags FROM memories m WHERE ${filters.join(" AND ")}
     ORDER BY matched_tags DESC,m.importance DESC,m.created_at DESC,m.id LIMIT 100`, ...tags, ...args).toArray();
-  return rankMemories(rows.map(row => decodeMemory(sql, row)), agentId, query, at);
+  const memories = rows.map(row => decodeMemory(sql, row));
+  // The speaker chooses among all of the bounded early memories.
+  return query.undated ? memories : rankMemories(memories, agentId, query, at);
 }
 
 // Only use after a real sharing event is accepted. Mere recall has no effect.
@@ -88,7 +91,9 @@ export function reinforceSharedMemory(sql: SqlStorage, agentId: string, id: stri
   const row = sql.exec<Row>("SELECT * FROM memories WHERE id=? AND agent_id=?", id, agentId).toArray()[0];
   if (!row) return undefined;
   const memory = decodeMemory(sql, row);
-  if (!isRemembered(memory, at) || sql.exec<Row>("SELECT 1 FROM memory_reinforcements WHERE memory_id=? AND turn_id=?", id, turnId).toArray().length) return memory;
+  // Early memories never fade. Linking a turn to them would let erasing that
+  // conversation erase the memory as well.
+  if (memory.occurredAt === null || !isRemembered(memory, at) || sql.exec<Row>("SELECT 1 FROM memory_reinforcements WHERE memory_id=? AND turn_id=?", id, turnId).toArray().length) return memory;
   const updated = strengthenMemory(memory, at);
   sql.exec("INSERT INTO memory_reinforcements VALUES (?,?)", id, turnId);
   const content = { ...updated.content, sourceIds: [...new Set([...updated.content.sourceIds, turnId])] };

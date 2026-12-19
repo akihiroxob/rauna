@@ -83,6 +83,11 @@ export class SqliteRuntime {
     });
   }
 
+  createdAt(): number | undefined {
+    const row = this.storage.sql.exec<Row>("SELECT MIN(committed_at) AS at FROM simulation_commits").one();
+    return row.at === null ? undefined : number(row, "at");
+  }
+
   private current(worldId: string): Row | undefined {
     const data = this.storage.sql.exec<Row>(`SELECT r.*, c.simulated_to,c.committed_at,c.rules_version,c.rng_state,c.phase
       FROM runtime_state r JOIN simulation_commits c ON c.id=r.commit_id`).toArray();
@@ -354,7 +359,7 @@ export class SqliteRuntime {
         const subjects = memory.content.type === "knowledge" ? [memory.content.subject] :
           memory.content.type === "experience" ? memory.content.subjects : [];
         if (subjects.some(subject => subject.startsWith("person:") && subject !== `person:${sender}`)) continue;
-        if (result.size >= 8) break;
+        if (!request.undated && result.size >= 8) break;
         result.set(memory.id, memory);
       }
     }
