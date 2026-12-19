@@ -12,7 +12,7 @@ const NOTICE_AFTER: Duration = Duration::from_secs(4);
 pub const WORDS: [&str; 3] = [
     "あれ？　かがみが\n光ってる……！",
     "わあ、だれかいる！\nわたし、ミルナ。\nラウナにすんでるの。",
-    "ねえ、お話ししよう！\n下のマイクをおすと、\n声がとどくよ。",
+    "えへへ、\nちょっとドキドキする。",
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
