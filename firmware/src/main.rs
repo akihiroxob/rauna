@@ -189,6 +189,9 @@ fn main() {
         Ok(()) => println!("Touch initialized"),
         Err(error) => println!("Touch initialization failed: {error}"),
     }
+    if let Err(error) = inbox_client::yield_to_screen() {
+        println!("Network threads keep the default priority: {error}");
+    }
     let mut previous_screen = first_screen;
     let mut previous_levels = initial;
     let mut previous_committed = initial;
@@ -397,6 +400,13 @@ fn main() {
         let mut inbox_input = show_messages
             && release
                 .is_some_and(|release| inbox_view.release(release, &inbox, online, wall_time));
+        // 描画が遅れた間に続けて押したキーは、まとめて反映してから1回だけ描く。
+        while show_messages && inbox_view.is_typing() {
+            let Some(release) = navigation.lock().unwrap().take_release() else {
+                break;
+            };
+            inbox_input |= inbox_view.release(release, &inbox, online, wall_time);
+        }
         if let Some(sync) = inbox_sync.as_mut()
             && sync.can_send()
             && !voice.as_ref().is_some_and(Voice::is_busy)
@@ -510,6 +520,9 @@ fn main() {
                     display.draw_changed_rows(&preview_frame, &next);
                 }
                 preview_frame = next;
+                if inbox_input && !inbox_view.is_typing() {
+                    navigation.lock().unwrap().drop_releases();
+                }
             }
         } else if wifi_view.is_some() || clock != previous_clock && clock.is_some() {
             let next = if let Some(face) = clock {

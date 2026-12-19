@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 
-use esp_idf_svc::sys::{ESP_ERR_NO_MEM, EspError};
+use esp_idf_svc::sys::{ESP_ERR_NO_MEM, EspError, vTaskPrioritySet};
 use rauna_app::audio::{self, LEVEL_SAMPLES, Recording, SAMPLE_RATE};
 
 unsafe extern "C" {
@@ -38,7 +38,11 @@ impl Mic {
         let worker = thread::Builder::new()
             .name("rauna-mic".into())
             .stack_size(8192)
-            .spawn(move || record(&state))?;
+            .spawn(move || {
+                // 通信と違い、遅れると音が途切れる。
+                unsafe { vTaskPrioritySet(std::ptr::null_mut(), 5) };
+                record(&state)
+            })?;
         Ok(Self {
             shared,
             worker: Some(worker),

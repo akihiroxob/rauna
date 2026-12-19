@@ -1,9 +1,12 @@
+use std::collections::VecDeque;
+
 use crate::levels::{Level, Levels, SLIDER_END, SLIDER_START};
 
 use crate::talk::art::MIC;
 use crate::wifi::{Credentials, Setup, Wifi};
 use crate::wifi_keyboard::{self, Mode, PressedKey};
 
+const MAX_RELEASES: usize = 16;
 pub const DISPLAY_SIZE: i32 = 466;
 const EDGE_WIDTH: i32 = 56;
 const EDGE_HALF_SPAN: i32 = 104;
@@ -76,7 +79,8 @@ pub struct Navigation {
     levels: Levels,
     committed_levels: Levels,
     wifi: Wifi,
-    release: Option<Release>,
+    /// まだ画面に反映していない操作。描画が遅れても、続けて押したキーを失わない。
+    releases: VecDeque<Release>,
     touched: bool,
     forget_taps: u8,
     unread_envelope: bool,
@@ -148,13 +152,18 @@ impl Navigation {
     /// 接続や会話の画面を、操作以外の理由で切り替える。
     pub fn show(&mut self, screen: Screen) {
         self.cancel_pointer();
-        self.release = None;
+        self.releases.clear();
         self.wifi_for_connection = screen == Screen::Setting(Setting::Wifi);
         self.screen = screen;
     }
 
     pub fn take_release(&mut self) -> Option<Release> {
-        self.release.take()
+        self.releases.pop_front()
+    }
+
+    /// 画面が変わる前に押した操作を、次の画面の操作として扱わない。
+    pub fn drop_releases(&mut self) {
+        self.releases.clear();
     }
 
     /// 前回から画面に触れたか。指を止めて触れ続けている間も含む。
@@ -277,13 +286,16 @@ impl Navigation {
                         } else {
                             next
                         };
-                        self.release = None;
+                        self.releases.clear();
                     } else if matches!(
                         self.screen,
                         Screen::Main | Screen::Messages | Screen::Talk | Screen::Connecting
                     ) && gesture.furthest_distance_squared != i32::MAX
                     {
-                        self.release = Some(release);
+                        if self.screen != Screen::Messages || self.releases.len() >= MAX_RELEASES {
+                            self.releases.clear();
+                        }
+                        self.releases.push_back(release);
                     }
                 }
             }
@@ -576,6 +588,28 @@ mod tests {
         nav.set_messages_context(true, false);
         gesture(&mut nav, (445, 233), (233, 233));
         assert_eq!(nav.screen(), Screen::Main);
+    }
+
+    #[test]
+    fn keys_pressed_while_the_screen_is_late_are_all_kept_in_order() {
+        let mut nav = Navigation::default();
+        gesture(&mut nav, (20, 233), (233, 233));
+        assert_eq!(nav.screen(), Screen::Messages);
+        nav.set_messages_context(false, true);
+        for x in [120, 220, 320] {
+            gesture(&mut nav, (x, 200), (x, 200));
+        }
+        let taps = std::iter::from_fn(|| nav.take_release()).map(|release| release.end.x);
+        assert_eq!(taps.collect::<Vec<_>>(), [120, 220, 320]);
+        gesture(&mut nav, (120, 200), (120, 200));
+        nav.drop_releases();
+        assert!(nav.take_release().is_none());
+        // ほかの画面では、最後の操作だけを使う。
+        nav.show(Screen::Talk);
+        gesture(&mut nav, (120, 200), (120, 200));
+        gesture(&mut nav, (220, 200), (220, 200));
+        assert_eq!(nav.take_release().map(|release| release.end.x), Some(220));
+        assert!(nav.take_release().is_none());
     }
 
     #[test]

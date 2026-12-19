@@ -2,8 +2,8 @@ use super::{
     Inbox, Message,
     api::{SendRequest, SendResult},
     compose::{
-        BACK, CONVERT, Compose, DELETE, EDIT, Edit, KEYS, NEWLINE, REVIEW, Rect, SEND,
-        candidate_rect, demo_candidates, key_rect, tail,
+        BACK, CONVERT, Compose, DELETE, EDIT, Edit, KEYS, REVIEW, Rect, SEND, candidate_rect,
+        demo_candidates, key_rect, tail,
     },
     thread::{self, BOTTOM, LEFT, RIGHT, SEND_BUTTON, TIMESTAMP_FONT_PX, TOP},
 };
@@ -63,6 +63,8 @@ pub struct View {
     max_scroll: usize,
     demo: bool,
     compose: Option<Compose>,
+    /// 入力画面の背景。キーを押すたびに展開し直すと、表示が遅れる。
+    compose_background: Vec<u8>,
     sent: Vec<Message>,
 }
 
@@ -109,6 +111,10 @@ impl View {
             self.scroll = None;
         }
         true
+    }
+
+    pub fn is_typing(&self) -> bool {
+        self.compose.as_ref().is_some_and(Compose::is_typing)
     }
 
     pub fn is_detail(&self) -> bool {
@@ -220,10 +226,14 @@ impl View {
         if let Some(id) = self.contact.as_deref() {
             if let Some(contact) = inbox.contacts.iter().find(|contact| contact.id == id) {
                 if let Some(compose) = &self.compose {
-                    let mut frame = decode_background(THREAD)?;
+                    if self.compose_background.is_empty() {
+                        self.compose_background = decode_background(THREAD)?;
+                    }
+                    let mut frame = self.compose_background.clone();
                     draw_compose(&mut frame, compose, &contact.name, self.demo, online);
                     return Ok(frame);
                 }
+                self.compose_background = Vec::new();
                 let frame = decode_background(if online { THREAD } else { THREAD_OFFLINE })?;
                 return Ok(self.draw_thread(
                     frame,
@@ -426,7 +436,6 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str, demo: bool, onl
         compose_button(frame, key_rect(index), &label, false);
     }
     compose_button(frame, DELETE, "削除", false);
-    compose_button(frame, NEWLINE, "改行", false);
     compose_button(frame, CONVERT, "変換", compose.can_convert());
     compose_button(frame, REVIEW, "内容を確認", compose.can_review());
     for (Rect(x, y, w, h), label, selected) in compose.flick_tiles() {

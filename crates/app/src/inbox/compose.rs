@@ -44,8 +44,9 @@ pub const CONVERT: Rect = Rect(96, 356, 128, 55);
 pub const REVIEW: Rect = Rect(242, 356, 128, 55);
 pub const SEND: Rect = Rect(242, 340, 128, 57);
 pub const EDIT: Rect = Rect(96, 340, 128, 57);
-pub const DELETE: Rect = Rect(396, 205, 47, 42);
-pub const NEWLINE: Rect = Rect(392, 261, 48, 42);
+pub const DELETE: Rect = Rect(390, 186, 54, 116);
+/// 画面の端まで反応させ、キーとの間だけをあける。
+const DELETE_HIT: Rect = Rect(392, 166, 68, 158);
 pub const BACK: Rect = Rect(8, 193, 58, 80);
 
 #[derive(Default)]
@@ -182,7 +183,7 @@ impl Compose {
             self.review = true;
             return Edit::Changed;
         }
-        if hit(DELETE) {
+        if DELETE_HIT.button_tap(release) {
             let value = if self.reading.is_empty() {
                 &mut self.body
             } else {
@@ -191,15 +192,6 @@ impl Compose {
             return if value.pop().is_some() {
                 self.pending = None;
                 Edit::Changed
-            } else {
-                Edit::Unchanged
-            };
-        }
-        if hit(NEWLINE) {
-            // 確認画面に全文を表示できる行数に収める。
-            let breaks = self.body.matches('\n').count() + self.reading.matches('\n').count();
-            return if breaks < 3 {
-                self.push('\n')
             } else {
                 Edit::Unchanged
             };
@@ -269,6 +261,10 @@ impl Compose {
     }
     pub fn is_review(&self) -> bool {
         self.review
+    }
+    /// キーボードを出しているか。
+    pub fn is_typing(&self) -> bool {
+        !self.review && self.candidates.is_empty()
     }
     pub fn is_sending(&self) -> bool {
         matches!(self.send, SendState::Queued | SendState::Sending)
@@ -398,6 +394,29 @@ mod tests {
         assert_eq!(draft.candidates(), ["きょうあ"]);
         assert!(!draft.can_review());
         assert!(draft.body().is_empty());
+    }
+
+    #[test]
+    fn a_slightly_slipped_finger_still_deletes_one_character() {
+        let mut draft = Compose {
+            reading: "あい".into(),
+            ..Default::default()
+        };
+        let Rect(x, y, width, _) = DELETE;
+        let release = Release {
+            start: Point {
+                x: (x + width / 2) as i32,
+                y: (y + 4) as i32,
+            },
+            end: Point {
+                x: (x - 3) as i32,
+                y: (y - 5) as i32,
+            },
+            tap: false,
+            near_tap: true,
+        };
+        assert!(matches!(draft.input(release), Edit::Changed));
+        assert_eq!(draft.reading(), "あ");
     }
 
     #[test]

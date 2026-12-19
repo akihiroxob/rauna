@@ -21,6 +21,9 @@ def unsafe_frames(lines):
             remaining = 0
         elif re.search(r"\bentry\s+a1,", line):
             remaining = 8
+        elif re.search(r"\bretw(?:\.n)?\b", line):
+            # A short function ends here. What follows may be its literals.
+            remaining = 0
         elif remaining:
             remaining -= 1
             if re.search(r"\badd(?:\.n)?\s+a1,\s*a1,\s*a\d+\b", line):
