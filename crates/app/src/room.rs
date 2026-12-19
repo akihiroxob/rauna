@@ -147,6 +147,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use chrono::DateTime;
+    use serde_json::Value;
 
     use super::*;
 
@@ -219,6 +220,66 @@ mod tests {
         assert_eq!(occupancy("2026-12-14T15:21:00+09:00"), Empty);
         assert_eq!(occupancy("2026-12-14T20:40:00+09:00"), Present);
         assert_eq!(occupancy("2026-12-14T21:00:00+09:00"), Sleeping);
+    }
+
+    /// Worker と共有する予定表と試験データ。
+    #[test]
+    fn the_room_follows_the_plan_shared_with_the_worker() {
+        let plan: Value =
+            serde_json::from_str(include_str!("../../../assets/schedule/milna-plan.json")).unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/milna-plan.json")).unwrap();
+        assert!(!cases.is_empty());
+        for case in &cases {
+            let japan = case["japan"].as_str().unwrap();
+            let time = DateTime::parse_from_rfc3339(japan).unwrap();
+            let epoch = DateTime::parse_from_rfc3339("2026-01-01T00:00:00+09:00").unwrap();
+            assert_eq!(
+                (time - epoch).num_seconds(),
+                case["worldSeconds"],
+                "{japan}"
+            );
+
+            let day = plan["days"][case["day"].as_str().unwrap()]
+                .as_array()
+                .unwrap();
+            let minute = time.hour() * 60 + time.minute();
+            let next =
+                day.partition_point(|event| event["start"].as_u64().unwrap() <= minute.into());
+            let event = &day[next - 1];
+            assert_eq!(event["id"], case["event"], "{japan}");
+            assert_eq!(event["place"], case["place"], "{japan}");
+            assert_eq!(event["wear"], case["wear"], "{japan}");
+
+            // その日の予定が、終日、部屋の表示と揃う。
+            let midnight =
+                time - chrono::TimeDelta::seconds(time.num_seconds_from_midnight().into());
+            for minute in 0..24 * 60 {
+                let next = day.partition_point(|event| event["start"].as_u64().unwrap() <= minute);
+                let event = &day[next - 1];
+                let at = midnight + chrono::TimeDelta::minutes(minute as i64);
+                let room = RoomState::at(UNIX_EPOCH + Duration::from_secs(at.timestamp() as u64));
+                let expected = match (event["id"].as_str(), event["place"].as_str()) {
+                    (Some("bedtime"), _) => Occupancy::Sleeping,
+                    (_, Some("home-2f/milna")) => Occupancy::Present,
+                    _ => Occupancy::Empty,
+                };
+                assert_eq!(room.occupancy, expected, "{japan}, minute {minute}");
+                let wear = match room.attire {
+                    Attire::Home => "home",
+                    Attire::Pajamas => "pajamas",
+                    Attire::Uniform | Attire::SummerUniform => "uniform",
+                    Attire::Outing | Attire::WinterOuting | Attire::Dress => "casual",
+                };
+                assert_eq!(event["wear"], wear, "{japan}, minute {minute}");
+            }
+            let room = match state(japan).occupancy {
+                Occupancy::Present => "present",
+                Occupancy::Empty => "empty",
+                Occupancy::Sleeping => "sleeping",
+            };
+            assert_eq!(case["room"], room, "{japan}");
+        }
     }
 
     #[test]
