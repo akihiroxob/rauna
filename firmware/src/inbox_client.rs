@@ -116,8 +116,7 @@ impl Credentials {
         Ok(read_body(&mut connection, 4096))
     }
 
-    fn get(&self, path: &str) -> Result<Vec<u8>, ()> {
-        let mut connection = Self::connection(TIMEOUT).map_err(|_| ())?;
+    fn get(&self, connection: &mut EspHttpConnection, path: &str) -> Result<Vec<u8>, ()> {
         let url = format!("{}{path}", self.origin);
         connection
             .initiate_request(Method::Get, &url, &[("Authorization", &self.authorization)])
@@ -126,7 +125,7 @@ impl Credentials {
         if connection.status() != 200 {
             return Err(());
         }
-        read_body(&mut connection, MAX_BODY).ok_or(())
+        read_body(connection, MAX_BODY).ok_or(())
     }
 
     fn talk(&self, call: &Call) -> Result<Option<Response>, EspError> {
@@ -165,8 +164,13 @@ impl Credentials {
 
     fn sync(&self, after: u64) -> Result<PageUpdate, ()> {
         let started = Instant::now();
-        let page = self.get(&format!("/v1/sync?after={after}&limit=1&include_sent=1"))?;
-        let contacts = self.get("/v1/contacts")?;
+        // つなぐたびに暗号の計算で数秒かかるので、1つの接続で続けて尋ねる。
+        let mut connection = Self::connection(TIMEOUT).map_err(|_| ())?;
+        let page = self.get(
+            &mut connection,
+            &format!("/v1/sync?after={after}&limit=1&include_sent=1"),
+        )?;
+        let contacts = self.get(&mut connection, "/v1/contacts")?;
         println!("Inbox sync: {} ms", started.elapsed().as_millis());
         api::decode(after, &page, &contacts).map_err(|_| ())
     }

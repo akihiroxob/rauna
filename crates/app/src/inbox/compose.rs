@@ -180,9 +180,18 @@ impl Compose {
                 reading: self.reading.clone(),
             });
         }
-        if REVIEW.button_tap(release) && self.can_review() {
-            self.review = true;
-            return Edit::Changed;
+        if REVIEW.button_tap(release) {
+            if !self.reading.is_empty() {
+                // 変換していない読みは、かなのまま本文に入れる。
+                self.pending = None;
+                self.body.push_str(&std::mem::take(&mut self.reading));
+                return Edit::Changed;
+            }
+            if self.can_review() {
+                self.review = true;
+                return Edit::Changed;
+            }
+            return Edit::Unchanged;
         }
         if DELETE_HIT.button_tap(release) {
             let value = if self.reading.is_empty() {
@@ -347,6 +356,14 @@ impl Compose {
     pub fn can_convert(&self) -> bool {
         self.pending.is_none() && !self.reading.is_empty()
     }
+    /// 打っている間は「決定」、確定したあとは「内容を確認」のボタンになる。
+    pub fn next_button(&self) -> (&'static str, bool) {
+        if self.reading.is_empty() {
+            ("内容を確認", self.can_review())
+        } else {
+            ("決定", true)
+        }
+    }
     pub fn can_review(&self) -> bool {
         self.reading.is_empty() && !self.body.trim().is_empty()
     }
@@ -388,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_conversion_does_not_replace_the_new_reading_or_enable_review() {
+    fn stale_conversion_does_not_replace_the_new_reading() {
         let mut draft = Compose {
             reading: "きょう".into(),
             ..Default::default()
@@ -403,7 +420,6 @@ mod tests {
         assert!(draft.resolve(latest.id, vec![]));
         assert!(!draft.resolve(old.id, demo_candidates(&old.reading)));
         assert_eq!(draft.candidates(), ["きょうあ"]);
-        assert!(!draft.can_review());
         assert!(draft.body().is_empty());
     }
 
@@ -451,12 +467,36 @@ mod tests {
     }
 
     #[test]
+    fn unconverted_kana_is_decided_first_and_then_reviewed() {
+        let mut draft = Compose {
+            body: "今日は".into(),
+            reading: "たのしかった".into(),
+            ..Default::default()
+        };
+        assert_eq!(draft.next_button(), ("決定", true));
+        // 変換を待っている間でも決定でき、あとから届いた候補は使わない。
+        let Edit::Convert(request) = draft.input(press(CONVERT)) else {
+            panic!("conversion expected")
+        };
+        assert!(matches!(draft.input(press(REVIEW)), Edit::Changed));
+        assert!(!draft.is_review());
+        assert!(!draft.resolve(request.id, vec!["楽しかった".into()]));
+        assert_eq!(draft.next_button(), ("内容を確認", true));
+        assert!(matches!(draft.input(press(REVIEW)), Edit::Changed));
+        assert!(draft.is_review());
+        assert!(
+            matches!(draft.input(press(SEND)), Edit::Sent(text) if text == "今日はたのしかった")
+        );
+        let mut empty = Compose::default();
+        assert!(matches!(empty.input(press(REVIEW)), Edit::Unchanged));
+    }
+
+    #[test]
     fn selecting_a_candidate_commits_it_and_send_requires_review() {
         let mut draft = Compose {
             reading: "きょうはたのしかった".into(),
             ..Default::default()
         };
-        assert!(matches!(draft.input(press(REVIEW)), Edit::Unchanged));
         let Edit::Convert(request) = draft.input(press(CONVERT)) else {
             panic!("conversion expected")
         };

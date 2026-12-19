@@ -469,7 +469,8 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str, demo: bool, onl
         compose.convert_label(),
         compose.can_convert(),
     );
-    compose_button(frame, REVIEW, "内容を確認", compose.can_review());
+    let (label, active) = compose.next_button();
+    compose_button(frame, REVIEW, label, active);
     for (Rect(x, y, w, h), label, selected) in compose.flick_tiles() {
         let (fill, ink) = if selected {
             (SENT, SENT_INK)
