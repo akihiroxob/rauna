@@ -259,12 +259,6 @@ impl View {
             Ending::Reached(Side::Milna) => "ゴール！勝ったよ！",
             Ending::Draw => "引き分けだね！",
         };
-        if ending.winner() == Some(Side::Child)
-            && let Some(game) = &self.game
-        {
-            let wins = &mut self.record.wins[game.strength() as usize];
-            *wins = wins.saturating_add(1);
-        }
         self.record.game = None;
     }
 
@@ -322,14 +316,6 @@ impl View {
                 Entry::Help => "遊び方",
             };
             text::at(frame, rect.0 + 20, baseline, label, ink);
-            if let Entry::Start(strength) = entry {
-                let wins = self.record.wins[strength as usize];
-                if wins > 0 {
-                    let wins = format!("{wins}勝");
-                    let left = rect.0 + rect.2 - 20 - text::width(&wins);
-                    text::at(frame, left, baseline, &wins, GOLD);
-                }
-            }
         }
     }
 
@@ -481,7 +467,7 @@ fn swiped_back(release: Release) -> bool {
         release.end.x - release.start.x,
         release.end.y - release.start.y,
     );
-    release.start.x < 56 && dx >= 80 && dx * 2 >= dy.abs() * 3
+    release.start.x < 140 && dx >= 80 && dx * 2 >= dy.abs() * 3
 }
 
 #[cfg(test)]

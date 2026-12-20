@@ -8,8 +8,14 @@ use crate::wifi_keyboard::{self, Mode, PressedKey};
 
 const MAX_RELEASES: usize = 16;
 pub const DISPLAY_SIZE: i32 = 466;
-const EDGE_WIDTH: i32 = 56;
-const EDGE_HALF_SPAN: i32 = 104;
+/// 画面を切り替えるスワイプを始められる、端からの幅。
+/// 速くはらうと、最初に読める位置はすでに端から離れている。
+const EDGE_WIDTH: i32 = 140;
+const EDGE_HALF_SPAN: i32 = 150;
+/// 丸い画面のふちに触れたとき、センサーが画面の少し外と報告する幅。
+const RIM: i32 = 30;
+/// 戻るの矢印を押せる範囲。絵は左端から少し離れているが、ふちまで受け付ける。
+pub(crate) const BACK_HIT: (std::ops::Range<i32>, std::ops::Range<i32>) = (0..78, 173..293);
 const SWIPE_DISTANCE: u32 = 80;
 const TAP_RADIUS_SQUARED: i32 = 12 * 12;
 /// 本体情報を続けてタップすると、初めて開く前の状態に戻す回数。
@@ -55,6 +61,21 @@ impl Point {
         let x = 2 * self.x + 1 - DISPLAY_SIZE;
         let y = 2 * self.y + 1 - DISPLAY_SIZE;
         x * x + y * y <= DISPLAY_SIZE * DISPLAY_SIZE
+    }
+
+    /// ふちの少し外側なら、画面の中の一番近い点に寄せる。
+    fn onto_display(self) -> Self {
+        let center = (DISPLAY_SIZE - 1) as f32 / 2.0;
+        let (x, y) = (self.x as f32 - center, self.y as f32 - center);
+        let distance = x.hypot(y);
+        if self.inside_display() || distance > (DISPLAY_SIZE / 2 + RIM) as f32 {
+            return self;
+        }
+        let scale = (center - 1.0) / distance;
+        Self {
+            x: (center + x * scale).round() as i32,
+            y: (center + y * scale).round() as i32,
+        }
     }
 }
 
@@ -203,6 +224,7 @@ impl Navigation {
         self.touched |= !matches!(event, PointerEvent::Cancel);
         match event {
             PointerEvent::Down(start) => {
+                let start = start.onto_display();
                 self.cancel_pointer();
                 if start.inside_display()
                     && (SLIDER_START - 18..=SLIDER_END + 18).contains(&start.x)
@@ -230,10 +252,11 @@ impl Navigation {
                 if let Some(level) = self.slider {
                     self.levels.set_from_x(level, point.x);
                 } else if let Some(gesture) = self.gesture.as_mut() {
-                    gesture.moved_to(point);
+                    gesture.moved_to(point.onto_display());
                 }
             }
             PointerEvent::Up(end) => {
+                let end = end.onto_display();
                 self.wifi.set_pressed_key(None);
                 if let Some(level) = self.slider.take() {
                     self.levels.set_from_x(level, end.x);
@@ -328,7 +351,7 @@ impl Navigation {
                 }
                 true
             }
-            Screen::WifiNetworks if tap && hits(8..76, 182..280) => {
+            Screen::WifiNetworks if tap && hits(BACK_HIT.0, BACK_HIT.1) => {
                 self.wifi.leave();
                 self.screen = Screen::Setting(Setting::Wifi);
                 true
@@ -359,7 +382,7 @@ impl Navigation {
                 }
                 true
             }
-            Screen::WifiSetup if tap && hits(8..76, 182..280) => {
+            Screen::WifiSetup if tap && hits(BACK_HIT.0, BACK_HIT.1) => {
                 self.wifi.leave_setup();
                 self.screen = Screen::WifiNetworks;
                 true
@@ -482,7 +505,7 @@ fn tap(screen: Screen, start: Point, end: Point) -> Option<Screen> {
         Screen::Setting(_)
             if [start, end]
                 .iter()
-                .all(|point| (8..76).contains(&point.x) && (182..280).contains(&point.y)) =>
+                .all(|point| BACK_HIT.0.contains(&point.x) && BACK_HIT.1.contains(&point.y)) =>
         {
             Some(Screen::Settings)
         }
@@ -574,6 +597,27 @@ mod tests {
             gesture(&mut nav, reverse_edge, (233, 233));
             assert_eq!(nav.screen(), Screen::Main);
         }
+    }
+
+    #[test]
+    fn a_fast_or_rim_swipe_still_opens_each_screen() {
+        // ふちに触れて画面の少し外と報告された点と、速くはらって内側から届いた点。
+        for (start, end, screen) in [
+            ((465, 160), (300, 170), Screen::Game),
+            ((340, 250), (200, 250), Screen::Game),
+            ((0, 300), (150, 290), Screen::Messages),
+            ((125, 233), (260, 233), Screen::Messages),
+            ((160, 2), (170, 150), Screen::Clock),
+            ((233, 335), (233, 200), Screen::Settings),
+        ] {
+            let mut nav = Navigation::default();
+            gesture(&mut nav, start, end);
+            assert_eq!(nav.screen(), screen, "{start:?}");
+        }
+        let mut nav = Navigation::default();
+        nav.show(Screen::Setting(Setting::DeviceInfo));
+        gesture(&mut nav, (0, 180), (3, 185));
+        assert_eq!(nav.screen(), Screen::Settings);
     }
 
     #[test]

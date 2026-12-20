@@ -47,7 +47,8 @@ pub const EDIT: Rect = Rect(96, 340, 128, 57);
 pub const DELETE: Rect = Rect(390, 186, 54, 116);
 /// 画面の端まで反応させ、キーとの間だけをあける。
 const DELETE_HIT: Rect = Rect(392, 166, 68, 158);
-pub const BACK: Rect = Rect(8, 193, 58, 80);
+/// 戻るの矢印。`ui::BACK_HIT` と同じ範囲。
+pub const BACK: Rect = Rect(0, 173, 78, 120);
 
 #[derive(Default)]
 pub struct Compose {
@@ -139,8 +140,7 @@ impl Compose {
         let Release {
             start, end, tap, ..
         } = release;
-        let hit = |rect: Rect| tap && rect.contains(start) && rect.contains(end);
-        if hit(BACK) {
+        if release.near_tap && BACK.contains(start) && BACK.contains(end) {
             if self.review || !self.candidates.is_empty() {
                 self.review = false;
                 self.candidates.clear();

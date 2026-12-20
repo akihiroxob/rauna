@@ -166,7 +166,7 @@ fn leaving_midway_continues_from_the_childs_turn_even_after_sleep() {
 }
 
 #[test]
-fn a_finished_game_counts_the_win_once_and_can_start_again() {
+fn a_finished_game_is_not_resumed_and_can_start_again() {
     let now = Instant::now();
     let mut view = playing(now);
     // ミルナのねこの前に、くまを持ち込んだ形を作る。
@@ -179,11 +179,12 @@ fn a_finished_game_counts_the_win_once_and_can_start_again() {
     view.game = view.record.saved_match();
     view.update(drag(square(4), square(1)), now);
     assert_eq!(view.words, "負けたー！強いね！");
-    assert_eq!(view.record.wins, [0, 1, 0]);
     assert_eq!(view.record.game, None);
     view.update(None, now + THINKING * 2);
+    // 終わったあとは、こまを動かせない。
+    let finished = *view.game.as_ref().unwrap().position();
     view.update(drag(square(10), square(6)), now);
-    assert_eq!(view.record.wins, [0, 1, 0]);
+    assert_eq!(*view.game.as_ref().unwrap().position(), finished);
     view.update(tap(RIGHT_BUTTON), now);
     let game = view.game.as_ref().unwrap();
     assert_eq!(*game.position(), Position::default());

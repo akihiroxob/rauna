@@ -205,7 +205,8 @@ impl View {
             self.scroll = (next < self.max_scroll).then_some(next);
             return next != current;
         }
-        release.tap && self.tap(release.end, inbox)
+        let backs = release.near_tap && BACK.contains(release.start) && BACK.contains(release.end);
+        (release.tap || backs) && self.tap(release.end, inbox)
     }
 
     pub fn tap(&mut self, point: Point, inbox: &Inbox) -> bool {

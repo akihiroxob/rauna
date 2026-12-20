@@ -128,7 +128,7 @@ pub fn ring(frame: &mut [u8], y: i32, radius: i32, step: usize) {
 
 /// 戻るの矢印。絵より広い範囲で受け付ける。
 pub fn back_tapped(release: Release) -> bool {
-    release.tap && BACK.contains(release.start) && BACK.contains(release.end)
+    release.near_tap && BACK.contains(release.start) && BACK.contains(release.end)
 }
 
 /// 本文と補助の2行。`y` はベースライン。

@@ -89,14 +89,12 @@ impl Match {
     }
 }
 
-pub const SAVED: usize = 9 + ENCODED;
+pub const SAVED: usize = 3 + ENCODED;
 const VERSION: u8 = 1;
 
 /// 眠っても残す記録。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Record {
-    /// 強さごとに、子どもが勝った回数。
-    pub wins: [u16; 3],
     /// 遊び方を見たか。
     pub taught: bool,
     pub game: Option<(Strength, Position)>,
@@ -106,13 +104,10 @@ impl Record {
     pub fn encode(&self) -> [u8; SAVED] {
         let mut bytes = [0; SAVED];
         bytes[0] = VERSION;
-        for (pair, wins) in bytes[1..7].chunks_mut(2).zip(self.wins) {
-            pair.copy_from_slice(&wins.to_le_bytes());
-        }
-        bytes[7] = u8::from(self.taught);
+        bytes[1] = u8::from(self.taught);
         if let Some((strength, position)) = &self.game {
-            bytes[8] = 1 + *strength as u8;
-            bytes[9..].copy_from_slice(&position.encode());
+            bytes[2] = 1 + *strength as u8;
+            bytes[3..].copy_from_slice(&position.encode());
         }
         bytes
     }
@@ -125,15 +120,12 @@ impl Record {
         if bytes[0] != VERSION {
             return Self::default();
         }
-        let wins =
-            std::array::from_fn(|at| u16::from_le_bytes([bytes[1 + at * 2], bytes[2 + at * 2]]));
-        let strength = usize::from(bytes[8])
+        let strength = usize::from(bytes[2])
             .checked_sub(1)
             .and_then(|at| Strength::ALL.get(at).copied());
-        let position = bytes[9..].try_into().ok().and_then(Position::decode);
+        let position = bytes[3..].try_into().ok().and_then(Position::decode);
         Self {
-            wins,
-            taught: bytes[7] != 0,
+            taught: bytes[1] != 0,
             game: strength.zip(position),
         }
     }
@@ -194,15 +186,14 @@ mod tests {
         let mut position = Position::default();
         position.play(step(7, 4));
         let record = Record {
-            wins: [3, 300, 0],
             taught: true,
             game: Some((Strength::Strong, position)),
         };
         assert_eq!(Record::decode(&record.encode()), record);
         let mut broken = record.encode();
-        broken[10] = 99;
+        broken[4] = 99;
         let decoded = Record::decode(&broken);
-        assert_eq!(decoded.wins, record.wins);
+        assert!(decoded.taught);
         assert_eq!(decoded.game, None);
         assert_eq!(Record::decode(&[]), Record::default());
         broken[0] = 9;
