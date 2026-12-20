@@ -8,7 +8,7 @@ inbox-demo = []
 inbox-provision = []
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 
 [profile.dev]
 opt-level = "z"

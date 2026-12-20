@@ -82,6 +82,11 @@ pub fn centered(frame: &mut [u8], y: usize, text: &str, color: u16) {
     draw(frame, x, y - BASELINE, text, color);
 }
 
+/// 左端を決めて描く。`y` はベースライン。
+pub fn at(frame: &mut [u8], x: usize, y: usize, text: &str, color: u16) {
+    draw(frame, x, y - BASELINE, text, color);
+}
+
 fn draw(frame: &mut [u8], mut x: usize, y: usize, text: &str, color: u16) {
     let count = usize::from(u16::from_le_bytes([FONT[0], FONT[1]]));
     let (codes, masks) = FONT[2..].split_at(count * 2);

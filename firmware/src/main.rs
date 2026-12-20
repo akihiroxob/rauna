@@ -151,6 +151,7 @@ fn main() {
     let mut was_composing = false;
     let mut room_overlay = None;
     let mut talk: Option<talk::Talk> = None;
+    let mut game: Option<rauna_app::game::View> = None;
     let settings_store = settings_store.map(|store| Arc::new(Mutex::new(store)));
     let first_screen = initial_navigation.screen();
     let navigation = Arc::new(Mutex::new(initial_navigation));
@@ -387,6 +388,34 @@ fn main() {
         } else {
             talk = None;
         }
+        if screen == Screen::Game {
+            let game = game.get_or_insert_with(|| {
+                let saved = settings_store.as_ref().map(|store| {
+                    settings::load_game(&store.lock().unwrap()).unwrap_or_else(|error| {
+                        println!("Game could not be read: {error}");
+                        Vec::new()
+                    })
+                });
+                let seed = unsafe { esp_idf_svc::sys::esp_random() };
+                rauna_app::game::View::open(&saved.unwrap_or_default(), seed)
+            });
+            let leaves = game.update(release, now);
+            let thought = now.elapsed();
+            if thought.as_millis() >= 30 {
+                println!("Game: updated in {} ms", thought.as_millis());
+            }
+            if let Some(bytes) = game.take_save()
+                && let Some(store) = &settings_store
+                && let Err(error) = settings::save_game(&store.lock().unwrap(), &bytes)
+            {
+                println!("Game could not be saved: {error}");
+            }
+            if leaves {
+                navigation.lock().unwrap().show(Screen::Main);
+            }
+        } else {
+            game = None;
+        }
         if greeting {
             println!("Milna speaks first");
             talk = Some(talk::Talk::speak(&meeting::WORDS, now));
@@ -511,9 +540,14 @@ fn main() {
                 display.draw_room_rows(room.frame(), rows, overlay);
                 frames += 1;
             }
-        } else if matches!(screen, Screen::Connecting | Screen::Talk) {
+        } else if matches!(screen, Screen::Connecting | Screen::Talk | Screen::Game) {
             let connect_update = connecting.as_mut().and_then(connect::View::draw);
-            if let Some(next) = talk_update.or(connect_update) {
+            let drawing = Instant::now();
+            let game_update = game.as_mut().and_then(rauna_app::game::View::draw);
+            if game_update.is_some() {
+                println!("Game: drawn in {} ms", drawing.elapsed().as_millis());
+            }
+            if let Some(next) = talk_update.or(connect_update).or(game_update) {
                 // 部屋から切り替わった直後は、比べる画面がない。
                 if screen == previous_screen && preview_frame.len() == next.len() {
                     display.draw_changed_rows(&preview_frame, &next);

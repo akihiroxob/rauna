@@ -19,7 +19,7 @@ function plain(text: string): string {
 }
 
 // A conversion changes only how the text is written. Every kana must stay in
-// place, and each kanji or digit has to stand for at least one kana. This also
+// place, and each new kanji or digit has to stand for at least one kana. This also
 // rejects replies, paraphrases and additions made by the model. Without a
 // dictionary, a kanji can still take in a neighbouring kana (今日 for きょうは).
 export function readsAs(candidate: string, reading: string): boolean {
@@ -29,10 +29,9 @@ export function readsAs(candidate: string, reading: string): boolean {
     const next = new Set<number>();
     const converted = /[\p{Script=Han}々0-9]/u.test(character);
     for (const at of ends) {
-      if (!converted) {
-        if (target[at] === character) next.add(at + 1);
-        continue;
-      }
+      // A digit that was typed as a digit also stays as it is.
+      if (target[at] === character) next.add(at + 1);
+      if (!converted) continue;
       for (let length = 1; length <= 5 && at + length <= target.length; length++) {
         if (!/[ぁ-ゖー]/.test(target[at + length - 1]!)) break;
         next.add(at + length);

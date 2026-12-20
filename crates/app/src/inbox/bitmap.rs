@@ -205,7 +205,8 @@ impl View {
             self.scroll = (next < self.max_scroll).then_some(next);
             return next != current;
         }
-        release.tap && self.tap(release.end, inbox)
+        let backs = release.near_tap && BACK.contains(release.start) && BACK.contains(release.end);
+        (release.tap || backs) && self.tap(release.end, inbox)
     }
 
     pub fn tap(&mut self, point: Point, inbox: &Inbox) -> bool {
@@ -469,7 +470,8 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str, demo: bool, onl
         compose.convert_label(),
         compose.can_convert(),
     );
-    compose_button(frame, REVIEW, "内容を確認", compose.can_review());
+    let (label, active) = compose.next_button();
+    compose_button(frame, REVIEW, label, active);
     for (Rect(x, y, w, h), label, selected) in compose.flick_tiles() {
         let (fill, ink) = if selected {
             (SENT, SENT_INK)

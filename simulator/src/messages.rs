@@ -156,13 +156,15 @@ mod tests {
         assert_ne!(pixels[top_tile], SENT);
         assert!(view.edit(press(130, 330), true));
         assert!(view.edit(press(130, 330), true));
-        assert!(!view.edit(press(300, 385), true));
         assert!(view.edit(press(150, 385), true));
         assert!(view.edit(press(230, 170), true));
         assert!(view.edit(press(300, 385), true));
         assert!(view.sent.is_empty());
         assert!(view.edit(press(145, 390), true));
         assert!(view.edit(press(230, 198), true));
+        // 打っている間は「決定」になり、確認画面には進まない。
+        assert!(view.edit(press(300, 385), true));
+        assert!(!view.compose.as_ref().unwrap().is_review());
         assert!(view.edit(press(420, 225), true));
         assert!(view.edit(press(300, 385), true));
         assert!(view.edit(press(300, 390), true));

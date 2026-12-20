@@ -105,7 +105,8 @@ pub(super) fn draw(
         compose.convert_label(),
         compose.can_convert(),
     );
-    button(pixels, REVIEW, "内容を確認", compose.can_review());
+    let (label, active) = compose.next_button();
+    button(pixels, REVIEW, label, active);
     for (rect @ Rect(x, y, w, h), label, selected) in compose.flick_tiles() {
         let (fill, ink) = if selected {
             (SENT, SENT_INK)
