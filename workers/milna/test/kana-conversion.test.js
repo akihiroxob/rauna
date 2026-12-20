@@ -10,10 +10,12 @@ test("a candidate must read exactly as the kana that was typed", () => {
   for (const [candidate, reading] of [
     ["今日は楽しかった", "きょうはたのしかった"], ["ラーメン食べたい！", "らーめんたべたい！"], ["3時に行くね", "さんじにいくね"],
     ["一緒に遊ぼう", "いっしょにあそぼう"], ["橋", "はし"], ["時々", "ときどき"],
+    ["算数のテスト100点だった", "さんすうのてすと100てんだった"], ["3時に行くね", "3じにいくね"],
   ]) assert.ok(readsAs(candidate, reading), candidate);
   for (const [candidate, reading] of [
     ["今日はとても楽しかった", "きょうはたのしかった"], ["今日は楽しかったよ", "きょうはたのしかった"], ["晴れです。", "きょうのてんきは？"],
     ["楽しい", "たのしいよ"], ["OK", "おっけー"], ["楽しい😊", "たのしい"],
+    ["テスト90点", "てすと100てん"], ["テスト点", "てすと100てん"],
   ]) assert.ok(!readsAs(candidate, reading), candidate);
 });
 
