@@ -62,6 +62,19 @@ pub fn save_met(levels: &Path, met: bool) -> io::Result<()> {
     std::fs::write(path, [])
 }
 
+/// 将棋の記録。まだなければ空を返す。
+pub fn load_game(levels: &Path) -> Vec<u8> {
+    std::fs::read(levels.with_file_name("game")).unwrap_or_default()
+}
+
+pub fn save_game(levels: &Path, bytes: &[u8]) -> io::Result<()> {
+    let path = levels.with_file_name("game");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

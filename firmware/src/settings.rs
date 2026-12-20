@@ -50,6 +50,21 @@ pub fn save_met(nvs: &EspDefaultNvs, met: bool) -> Result<(), EspError> {
     nvs.set_u8(MET_KEY, u8::from(met))
 }
 
+const GAME_KEY: &str = "game";
+
+/// 将棋の記録。まだなければ空を返す。
+pub fn load_game(nvs: &EspDefaultNvs) -> Result<Vec<u8>, EspError> {
+    let mut blob = [0; 64];
+    Ok(nvs
+        .get_blob(GAME_KEY, &mut blob)?
+        .map(<[u8]>::to_vec)
+        .unwrap_or_default())
+}
+
+pub fn save_game(nvs: &EspDefaultNvs, bytes: &[u8]) -> Result<(), EspError> {
+    nvs.set_blob(GAME_KEY, bytes)
+}
+
 const NETWORK_KEY: &str = "wifi-network";
 
 pub fn load_network(nvs: &EspDefaultNvs) -> Result<Option<rauna_app::wifi::Credentials>, EspError> {

@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod clock;
 pub mod connect;
+pub mod game;
 pub mod inbox;
 pub mod levels;
 pub mod meeting;

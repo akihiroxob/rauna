@@ -143,6 +143,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         navigation.show(Screen::Connecting);
     }
     let mut talk: Option<talk::Talk> = None;
+    let mut game: Option<rauna_app::game::View> = None;
     let is_room = matches!(scene, MainScene::Room(_));
     let first = || {
         is_room
@@ -338,6 +339,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 navigation.show(Screen::Talk);
             }
         }
+        if navigation.screen() == Screen::Game {
+            let game = game.get_or_insert_with(|| {
+                let saved = settings_path.as_deref().map(settings::load_game);
+                let seed = wall_time
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(1, |time| time.subsec_nanos());
+                rauna_app::game::View::open(&saved.unwrap_or_default(), seed)
+            });
+            let leaves = game.update(release, now);
+            if let Some(bytes) = game.take_save()
+                && let Some(path) = &settings_path
+                && let Err(error) = settings::save_game(path, &bytes)
+            {
+                eprintln!("Game could not be saved: {error}");
+            }
+            if leaves {
+                navigation.show(Screen::Main);
+            }
+        }
+        if navigation.screen() != Screen::Game {
+            game = None;
+        }
         let wifi = navigation.wifi();
         let current = navigation.screen();
         let show_messages = current == Screen::Messages;
@@ -420,6 +443,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         } else if current == Screen::Connecting {
             if let Some(frame) = connecting.draw() {
+                ui::copy_preview(&frame, &mut screen)?;
+            }
+        } else if let Some(game) = &mut game {
+            if let Some(frame) = game.draw() {
                 ui::copy_preview(&frame, &mut screen)?;
             }
         } else if let Some(talk) = &mut talk {

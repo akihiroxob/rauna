@@ -27,6 +27,8 @@ pub enum Screen {
     Connecting,
     /// ミルナとの音声会話。
     Talk,
+    /// ミルナと遊ぶ将棋。
+    Game,
     Setting(Setting),
     WifiNetworks,
     WifiSetup,
@@ -289,7 +291,11 @@ impl Navigation {
                         self.releases.clear();
                     } else if matches!(
                         self.screen,
-                        Screen::Main | Screen::Messages | Screen::Talk | Screen::Connecting
+                        Screen::Main
+                            | Screen::Messages
+                            | Screen::Talk
+                            | Screen::Connecting
+                            | Screen::Game
                     ) && gesture.furthest_distance_squared != i32::MAX
                     {
                         if self.screen != Screen::Messages || self.releases.len() >= MAX_RELEASES {
@@ -461,6 +467,7 @@ fn swipe(screen: Screen, start: Point, end: Point) -> Option<Screen> {
         (Main, Down) => Some(Clock),
         (Main, Up) => Some(Settings),
         (Main, Right) => Some(Messages),
+        (Main, Left) => Some(Game),
         (Clock, Up) | (Settings, Down) | (Messages, Left) => Some(Main),
         _ => None,
     }
@@ -570,6 +577,19 @@ mod tests {
     }
 
     #[test]
+    fn the_game_opens_from_the_right_edge_and_owns_its_gestures() {
+        let mut nav = Navigation::default();
+        gesture(&mut nav, (445, 233), (233, 233));
+        assert_eq!(nav.screen(), Screen::Game);
+        // 駒を引っぱる操作と戻る操作は、ゲームの画面が受け取る。
+        for (start, end) in [((20, 233), (233, 233)), ((150, 350), (150, 270))] {
+            gesture(&mut nav, start, end);
+            assert_eq!(nav.screen(), Screen::Game);
+            assert!(!nav.take_release().unwrap().near_tap);
+        }
+    }
+
+    #[test]
     fn unread_envelope_opens_the_list_and_only_the_list_exits_at_the_edge() {
         let mut nav = Navigation::default();
         gesture(&mut nav, (31, 233), (31, 233));
@@ -625,10 +645,9 @@ mod tests {
     }
 
     #[test]
-    fn ignores_right_edge_center_short_diagonal_and_outside_gestures() {
+    fn ignores_center_short_diagonal_and_outside_gestures() {
         let mut nav = Navigation::default();
         for (start, end) in [
-            ((445, 233), (233, 233)),
             ((180, 180), (180, 300)),
             ((233, 20), (233, 90)),
             ((233, 20), (345, 140)),
