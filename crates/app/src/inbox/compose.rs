@@ -23,7 +23,7 @@ impl Rect {
 }
 
 const LIMIT: usize = 60;
-const MAX_CANDIDATES: usize = 3;
+const MAX_CANDIDATES: usize = 4;
 // 入力画面を閉じて開き直したあとも、前の画面の応答と識別できるようにする。
 static NEXT_CONVERSION: AtomicU32 = AtomicU32::new(1);
 pub const KEYS: [[char; 5]; 12] = [
@@ -77,6 +77,7 @@ struct FlickPreview {
     direction: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConversionRequest {
     pub id: u32,
     // 候補の取得に必要な読みだけを渡し、すでに確定した本文は送らない。
@@ -333,6 +334,16 @@ impl Compose {
         self.send = SendState::Failed;
         true
     }
+    pub fn is_converting(&self, id: u32) -> bool {
+        self.pending == Some(id)
+    }
+    pub fn convert_label(&self) -> &'static str {
+        if self.pending.is_some() {
+            "変換中"
+        } else {
+            "変換"
+        }
+    }
     pub fn can_convert(&self) -> bool {
         self.pending.is_none() && !self.reading.is_empty()
     }
@@ -342,7 +353,7 @@ impl Compose {
 }
 
 pub fn candidate_rect(index: usize) -> Rect {
-    Rect(90, 145 + index * 65, 286, 52)
+    Rect(90, 138 + index * 62, 286, 54)
 }
 
 pub fn tail(text: &str, count: usize) -> &str {
@@ -420,6 +431,26 @@ mod tests {
     }
 
     #[test]
+    fn all_three_candidates_and_the_reading_itself_can_be_chosen() {
+        let mut draft = Compose {
+            reading: "はし".into(),
+            ..Default::default()
+        };
+        let Edit::Convert(request) = draft.input(press(CONVERT)) else {
+            panic!("conversion expected")
+        };
+        assert_eq!(draft.convert_label(), "変換中");
+        let values = ["橋", "箸", "端", "梯"].map(String::from).to_vec();
+        assert!(draft.resolve(request.id, values));
+        assert_eq!(draft.candidates(), ["橋", "箸", "端", "はし"]);
+        assert!(matches!(
+            draft.input(press(candidate_rect(3))),
+            Edit::Changed
+        ));
+        assert_eq!(draft.body(), "はし");
+    }
+
+    #[test]
     fn selecting_a_candidate_commits_it_and_send_requires_review() {
         let mut draft = Compose {
             reading: "きょうはたのしかった".into(),
@@ -471,7 +502,7 @@ mod tests {
     }
 }
 
-/// デモ・テスト用の候補。本番の日本語変換サービスとは接続しない。
+/// デモ・テスト用の候補。実機では Worker に尋ねる。
 pub fn demo_candidates(reading: &str) -> Vec<String> {
     let samples: &[&str] = match reading {
         "きょう" => &["今日", "京"],

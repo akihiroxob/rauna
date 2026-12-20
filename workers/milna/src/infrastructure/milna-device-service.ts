@@ -3,7 +3,8 @@ import { stableId } from "../domain/experience-learning.js";
 import { readConversationInput } from "../application/runtime-conversation.js";
 import type { MilnaRuntime } from "./milna-runtime.js";
 import { hasSignal, validateWav, whisper } from "./whisper.js";
-import type { RuntimeModelEnv } from "./runtime-model-config.js";
+import { convertKana, readReading } from "../application/kana-conversion.js";
+import { runtimeModel, type RuntimeModelEnv } from "./runtime-model-config.js";
 
 interface Env extends RuntimeModelEnv {
   RUNTIME: DurableObjectNamespace<MilnaRuntime>;
@@ -32,6 +33,17 @@ export class MilnaDeviceService extends WorkerEntrypoint<Env> {
     const runtime = this.env.RUNTIME.getByName("device:" + scope);
     const path = new URL(request.url).pathname;
     if (request.method === "GET" && path === "/v1/rauna/session") return json(await runtime.deviceSession());
+    if (request.method === "POST" && path === "/v1/rauna/convert") {
+      const reading = readReading(await request.json().catch(() => null));
+      if (!reading) return json({ code: "INVALID_READING" }, 400);
+      const model = runtimeModel(this.env);
+      if (!model) return json({ code: "CONVERSION_UNAVAILABLE" }, 503);
+      try {
+        return json({ candidates: await convertKana(model, reading) });
+      } catch {
+        return json({ code: "CONVERSION_UNAVAILABLE" }, 503);
+      }
+    }
     if (request.method === "POST" && path === "/v1/rauna/chat") {
       const body = await request.json().catch(() => null);
       const input = readConversationInput({ ...(body && typeof body === "object" ? body : {}), deviceId: scope });

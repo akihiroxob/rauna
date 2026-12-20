@@ -277,7 +277,7 @@ impl View {
             Edit::Unchanged => false,
             Edit::Changed => true,
             Edit::Convert(request) => {
-                // 端末内の候補を添える。読みは外部へ送らない。
+                // Mac では内蔵の候補だけを使う。実機は Worker に尋ねる。
                 let candidates = rauna_app::inbox::compose::demo_candidates(&request.reading);
                 self.compose
                     .as_mut()

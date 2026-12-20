@@ -1,4 +1,4 @@
-use super::{Change, Contact, Message};
+use super::{Change, Contact, Message, compose::ConversionRequest};
 use serde::{Deserialize, Serialize};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -135,6 +135,56 @@ impl SendTask {
             accepted,
         })
     }
+}
+
+/// 変換の候補を、描画を止めずに受け取る。
+pub struct ConvertTask {
+    id: u32,
+    worker: Option<JoinHandle<Vec<String>>>,
+}
+
+impl ConvertTask {
+    pub fn start(
+        request: ConversionRequest,
+        transmit: impl FnOnce(&str) -> Option<Vec<u8>> + Send + 'static,
+    ) -> Self {
+        let ConversionRequest { id, reading } = request;
+        let worker = std::thread::Builder::new()
+            .name("rauna-convert".into())
+            .stack_size(16384)
+            .spawn(move || {
+                transmit(&reading)
+                    .and_then(|body| serde_json::from_slice::<Candidates>(&body).ok())
+                    .map(|body| body.candidates)
+                    .unwrap_or_default()
+            })
+            .ok();
+        Self { id, worker }
+    }
+
+    /// 終わったら、要求の番号と候補を返す。失敗したときの候補は空。
+    pub fn poll(&mut self) -> Option<(u32, Vec<String>)> {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
+            return None;
+        }
+        let candidates = self.worker.take().and_then(|worker| worker.join().ok());
+        Some((self.id, candidates.unwrap_or_default()))
+    }
+}
+
+pub fn conversion_json(reading: &str) -> Vec<u8> {
+    serde_json::json!({ "reading": reading })
+        .to_string()
+        .into_bytes()
+}
+
+#[derive(Deserialize)]
+struct Candidates {
+    candidates: Vec<String>,
 }
 
 pub struct PageUpdate {

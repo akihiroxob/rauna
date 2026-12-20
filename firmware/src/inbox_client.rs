@@ -12,8 +12,9 @@ use esp_idf_svc::nvs::EspDefaultNvs;
 use esp_idf_svc::sys::{EspError, esp_crt_bundle_attach, esp_fill_random, vTaskPrioritySet};
 use rauna_app::inbox::{
     Inbox,
-    api::{self, PageUpdate, SendRequest, SendResult, SendTask},
+    api::{self, ConvertTask, PageUpdate, SendRequest, SendResult, SendTask},
     cache,
+    compose::ConversionRequest,
 };
 use rauna_app::talk::voice::{self, Call, Response, Transport};
 
@@ -22,6 +23,7 @@ use crate::inbox_cache::Cache;
 const MAX_BODY: usize = 48 * 1024;
 const HISTORY_LIMIT: usize = 12;
 const TIMEOUT: Duration = Duration::from_secs(5);
+const CONVERSION_TIMEOUT: Duration = Duration::from_secs(12);
 const TRANSCRIPTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -89,6 +91,29 @@ impl Credentials {
         connection.write_all(&body)?;
         connection.initiate_response()?;
         Ok(connection.status() == 204)
+    }
+
+    fn convert(&self, reading: &str) -> Result<Option<Vec<u8>>, EspError> {
+        let mut connection = Self::connection(CONVERSION_TIMEOUT)?;
+        let url = format!("{}/v1/rauna/convert", self.origin);
+        let body = api::conversion_json(reading);
+        let length = body.len().to_string();
+        connection.initiate_request(
+            Method::Post,
+            &url,
+            &[
+                ("Authorization", &self.authorization),
+                ("Content-Type", "application/json"),
+                ("Content-Length", &length),
+            ],
+        )?;
+        connection.write_all(&body)?;
+        connection.initiate_response()?;
+        if connection.status() != 200 {
+            println!("Conversion was not available: {}", connection.status());
+            return Ok(None);
+        }
+        Ok(read_body(&mut connection, 4096))
     }
 
     fn get(&self, path: &str) -> Result<Vec<u8>, ()> {
@@ -191,6 +216,7 @@ pub struct Sync {
     cache: Cache,
     pending: Option<JoinHandle<Result<PageUpdate, ()>>>,
     sending: Option<SendTask>,
+    converting: Option<ConvertTask>,
     next: Instant,
     retry: Duration,
     connected: bool,
@@ -211,6 +237,7 @@ impl Sync {
             cache,
             pending: None,
             sending: None,
+            converting: None,
             next: Instant::now(),
             retry: Duration::from_secs(5),
             connected: false,
@@ -219,7 +246,7 @@ impl Sync {
     }
 
     pub fn can_send(&self) -> bool {
-        self.pending.is_none() && self.sending.is_none()
+        self.pending.is_none() && self.sending.is_none() && self.converting.is_none()
     }
 
     pub fn is_sending(&self) -> bool {
@@ -232,6 +259,22 @@ impl Sync {
             credentials.send(request).unwrap_or(false)
         })?);
         Ok(())
+    }
+
+    pub fn start_conversion(&mut self, request: ConversionRequest) {
+        let credentials = self.credentials.clone();
+        self.converting = Some(ConvertTask::start(request, move |reading| {
+            credentials.convert(reading).unwrap_or_else(|error| {
+                println!("Conversion failed: {error}");
+                None
+            })
+        }));
+    }
+
+    pub fn poll_conversion(&mut self) -> Option<(u32, Vec<String>)> {
+        let result = self.converting.as_mut()?.poll()?;
+        self.converting = None;
+        Some(result)
     }
 
     pub fn poll_send(&mut self) -> Option<SendResult> {
@@ -256,7 +299,7 @@ impl Sync {
         viewing: bool,
     ) -> Option<bool> {
         // 同期と送信で TLS 接続や通信スレッドを同時に増やさない。
-        if self.sending.is_some() {
+        if self.sending.is_some() || self.converting.is_some() {
             return None;
         }
         let reconnected = !std::mem::replace(&mut self.connected, ready) && ready;

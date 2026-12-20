@@ -2,8 +2,8 @@ use super::{
     Inbox, Message,
     api::{SendRequest, SendResult},
     compose::{
-        BACK, CONVERT, Compose, DELETE, EDIT, Edit, KEYS, REVIEW, Rect, SEND, candidate_rect,
-        demo_candidates, key_rect, tail,
+        BACK, CONVERT, Compose, ConversionRequest, DELETE, EDIT, Edit, KEYS, REVIEW, Rect, SEND,
+        candidate_rect, demo_candidates, key_rect, tail,
     },
     thread::{self, BOTTOM, LEFT, RIGHT, SEND_BUTTON, TIMESTAMP_FONT_PX, TOP},
 };
@@ -65,6 +65,8 @@ pub struct View {
     compose: Option<Compose>,
     /// 入力画面の背景。キーを押すたびに展開し直すと、表示が遅れる。
     compose_background: Vec<u8>,
+    /// まだ Worker に尋ねていない変換。
+    conversion: Option<ConversionRequest>,
     sent: Vec<Message>,
 }
 
@@ -98,6 +100,23 @@ impl View {
             .take_send(self.contact.as_deref()?, make_key, online)
     }
 
+    /// 変換を尋ねる。通信できなければ、かなのまま確定できるようにする。
+    pub fn take_conversion(&mut self, online: bool) -> Option<ConversionRequest> {
+        let request = self.conversion.take()?;
+        let compose = self.compose.as_ref()?;
+        if online && compose.is_converting(request.id) {
+            return Some(request);
+        }
+        self.finish_conversion(request.id, Vec::new());
+        None
+    }
+
+    pub fn finish_conversion(&mut self, id: u32, candidates: Vec<String>) -> bool {
+        self.compose
+            .as_mut()
+            .is_some_and(|compose| compose.resolve(id, candidates))
+    }
+
     pub fn finish_send(&mut self, result: SendResult) -> bool {
         if !self
             .compose
@@ -111,6 +130,10 @@ impl View {
             self.scroll = None;
         }
         true
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.compose.is_some()
     }
 
     pub fn is_typing(&self) -> bool {
@@ -138,6 +161,10 @@ impl View {
             return match compose.input(release) {
                 Edit::Unchanged => false,
                 Edit::Changed => true,
+                Edit::Convert(request) if !self.demo => {
+                    self.conversion = Some(request);
+                    true
+                }
                 Edit::Convert(request) => {
                     compose.resolve(request.id, demo_candidates(&request.reading))
                 }
@@ -436,7 +463,12 @@ fn draw_compose(frame: &mut [u8], compose: &Compose, name: &str, demo: bool, onl
         compose_button(frame, key_rect(index), &label, false);
     }
     compose_button(frame, DELETE, "削除", false);
-    compose_button(frame, CONVERT, "変換", compose.can_convert());
+    compose_button(
+        frame,
+        CONVERT,
+        compose.convert_label(),
+        compose.can_convert(),
+    );
     compose_button(frame, REVIEW, "内容を確認", compose.can_review());
     for (Rect(x, y, w, h), label, selected) in compose.flick_tiles() {
         let (fill, ink) = if selected {
@@ -618,6 +650,42 @@ mod tests {
     use super::*;
     use crate::inbox::{Change, demo_inbox, thread::jst_demo_time};
     use crate::ui::{Navigation, PointerEvent};
+
+    #[test]
+    fn the_device_asks_the_worker_once_and_can_keep_the_kana_when_offline() {
+        let tap = |Rect(x, y, width, height): Rect| {
+            let point = Point {
+                x: (x + width / 2) as i32,
+                y: (y + height / 2) as i32,
+            };
+            Release {
+                start: point,
+                end: point,
+                tap: true,
+                near_tap: true,
+            }
+        };
+        let inbox = Inbox::default();
+        let mut view = View {
+            contact: Some("papa".into()),
+            compose: Some(Compose::default()),
+            ..View::new(false)
+        };
+        assert!(view.release(tap(key_rect(0)), &inbox, true, None));
+        assert!(view.release(tap(CONVERT), &inbox, true, None));
+        let request = view.take_conversion(true).unwrap();
+        assert_eq!(request.reading, "あ");
+        assert!(view.take_conversion(true).is_none());
+        assert!(view.is_typing());
+        assert!(view.finish_conversion(request.id, vec!["亜".into()]));
+        assert!(!view.is_typing());
+
+        view.compose = Some(Compose::default());
+        assert!(view.release(tap(key_rect(1)), &inbox, true, None));
+        assert!(view.release(tap(CONVERT), &inbox, true, None));
+        assert!(view.take_conversion(false).is_none());
+        assert_eq!(view.compose.unwrap().candidates(), ["か"]);
+    }
 
     #[test]
     fn renders_demo_thread_with_both_bubble_colors_and_timestamps() {

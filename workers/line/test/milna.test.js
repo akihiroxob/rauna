@@ -59,6 +59,10 @@ test("authenticated LINE gateway isolates Milna worlds and rejects revoked devic
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "audio/wav",
       "X-Request-Id": id, "X-Conversation-Id": body.conversationId }, body: audio,
   });
+  // Conversion needs a model, which this offline fixture does not have.
+  assert.equal((await request("/v1/rauna/convert", undefined, { reading: "はし" })).status, 401);
+  assert.equal((await request("/v1/rauna/convert", tokens[0], { reading: "" })).status, 400);
+  assert.equal((await request("/v1/rauna/convert", tokens[0], { reading: "はし" })).status, 503);
   const accepted = await voice(wav);
   assert.equal(accepted.status, 202, await accepted.clone().text());
   assert.equal((await accepted.json()).transcript, "こんにちは！");
