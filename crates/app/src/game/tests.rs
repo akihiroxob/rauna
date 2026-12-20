@@ -180,7 +180,18 @@ fn a_finished_game_is_not_resumed_and_can_start_again() {
     view.update(drag(square(4), square(1)), now);
     assert_eq!(view.words, "負けたー！強いね！");
     assert_eq!(view.record.game, None);
-    view.update(None, now + THINKING * 2);
+    // 盤を少し見せてから演出を始め、しばらくすると止まる。
+    view.draw();
+    view.update(None, now + Duration::from_millis(100));
+    assert!(view.draw().is_none());
+    view.update(None, now + Duration::from_secs(2));
+    let first = view.draw().unwrap();
+    view.update(None, now + Duration::from_secs(3));
+    assert!(view.draw().is_some_and(|next| next != first));
+    view.update(None, now + Duration::from_secs(60));
+    assert!(view.draw().is_some());
+    view.update(None, now + Duration::from_secs(90));
+    assert!(view.draw().is_none());
     // 終わったあとは、こまを動かせない。
     let finished = *view.game.as_ref().unwrap().position();
     view.update(drag(square(10), square(6)), now);

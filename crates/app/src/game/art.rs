@@ -20,6 +20,8 @@ const SIZE: usize = DISPLAY_SIZE as usize;
 const BACKGROUND: &[u8] = include_bytes!("../../../../assets/ui/game.rgb565.zlib");
 const PIECES: &[u8] = include_bytes!("../../../../assets/ui/game-pieces.zlib");
 const HELD: &[u8] = include_bytes!("../../../../assets/ui/game-held.zlib");
+pub const CATS: &[u8] = include_bytes!("../../../../assets/ui/game-cats.zlib");
+pub const BANNERS: &[u8] = include_bytes!("../../../../assets/ui/game-banners.zlib");
 const PIECE: usize = 76;
 const HELD_PIECE: usize = 56;
 /// RGB565 の2バイトと、不透明度の1バイト。
@@ -63,14 +65,15 @@ pub struct Art {
     held: Vec<u8>,
 }
 
+pub fn unpack(source: &[u8], length: usize) -> Vec<u8> {
+    let bytes =
+        decompress_to_vec_zlib_with_limit(source, length).expect("Decoding the game art failed");
+    assert_eq!(bytes.len(), length);
+    bytes
+}
+
 impl Default for Art {
     fn default() -> Self {
-        let unpack = |source, length| {
-            let bytes = decompress_to_vec_zlib_with_limit(source, length)
-                .expect("Decoding the game pieces failed");
-            assert_eq!(bytes.len(), length);
-            bytes
-        };
         Self {
             background: decode_background(BACKGROUND).expect("Decoding the game screen failed"),
             pieces: unpack(PIECES, 10 * PIECE * PIECE * TEXEL),
@@ -188,7 +191,7 @@ fn sprite(frame: &mut [u8], x: usize, y: usize, size: usize, sheet: &[u8], index
     }
 }
 
-fn blend(color: u16, below: u16, alpha: u32) -> u16 {
+pub fn blend(color: u16, below: u16, alpha: u32) -> u16 {
     if alpha == 255 {
         return color;
     }

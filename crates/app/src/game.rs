@@ -1,6 +1,7 @@
 //! Wi-Fi なしでミルナと遊ぶ、3×4マスの将棋。
 
 mod art;
+mod finale;
 pub mod opponent;
 pub mod play;
 pub mod rules;
@@ -8,6 +9,7 @@ pub mod rules;
 use std::time::{Duration, Instant};
 
 use art::{Art, LEFT_BUTTON, Mark, NEXT_BUTTON, RIGHT_BUTTON};
+use finale::Finale;
 use opponent::{Dice, Strength};
 use play::{Match, Record, SAVED};
 use rules::{Ending, Kind, Move, Piece, Position, SQUARES, Side, Source};
@@ -52,6 +54,7 @@ pub struct View {
     selected: Option<Source>,
     /// ミルナが指す時刻。
     reply_at: Option<Instant>,
+    finale: Option<Finale>,
     words: &'static str,
     dice: Dice,
     dirty: bool,
@@ -73,6 +76,7 @@ impl View {
             record,
             selected: None,
             reply_at: None,
+            finale: None,
             words: "",
             dice: Dice::new(seed),
             dirty: true,
@@ -92,8 +96,12 @@ impl View {
     pub fn update(&mut self, release: Option<Release>, now: Instant) -> bool {
         if self.reply_at.is_some_and(|at| now >= at) {
             self.reply_at = None;
-            self.reply();
+            self.reply(now);
         }
+        self.dirty |= self
+            .finale
+            .as_mut()
+            .is_some_and(|finale| finale.update(now));
         let Some(release) = release else {
             return false;
         };
@@ -135,6 +143,7 @@ impl View {
     fn enter(&mut self, entry: Entry) {
         self.dirty = true;
         self.selected = None;
+        self.finale = None;
         match entry {
             Entry::Help => self.scene = Scene::Help(0),
             Entry::Continue => {
@@ -157,7 +166,8 @@ impl View {
         let ended = game.ending().is_some();
         // 盤の端を押したつもりの指を、下のボタンに渡さない。
         let source = source_at(game.position(), release);
-        let target = art::square_at(release.end);
+        // 演出の間は盤が見えていないので、ボタンだけを受け付ける。
+        let target = art::square_at(release.end).filter(|_| !ended);
         if target.is_none() && LEFT_BUTTON.button_tap(release) {
             if std::mem::take(&mut self.reply_at).is_some() {
                 // ミルナが指す前にやめたら、自分の番まで戻しておく。
@@ -165,6 +175,7 @@ impl View {
             }
             if ended {
                 self.game = None;
+                self.finale = None;
             }
             self.scene = Scene::Menu;
             self.selected = None;
@@ -199,7 +210,7 @@ impl View {
             self.selected = None;
             self.dirty = true;
             if let Some(ending) = game.ending() {
-                self.finish(ending);
+                self.finish(ending, now);
             } else {
                 self.reply_at = Some(now + THINKING);
                 self.words = if captured {
@@ -216,7 +227,7 @@ impl View {
         }
     }
 
-    fn reply(&mut self) {
+    fn reply(&mut self, now: Instant) {
         let Some(game) = self.game.as_mut() else {
             return;
         };
@@ -227,7 +238,7 @@ impl View {
         game.play(next);
         self.dirty = true;
         if let Some(ending) = game.ending() {
-            self.finish(ending);
+            self.finish(ending, now);
         } else {
             self.keep();
             self.say_turn(if captured {
@@ -251,7 +262,8 @@ impl View {
         };
     }
 
-    fn finish(&mut self, ending: Ending) {
+    fn finish(&mut self, ending: Ending, now: Instant) {
+        self.finale = Some(Finale::new(ending, now));
         self.words = match ending {
             Ending::Caught(Side::Child) => "負けたー！強いね！",
             Ending::Reached(Side::Child) => "ゴールだ！負けたー",
@@ -292,7 +304,28 @@ impl View {
         match self.scene {
             Scene::Menu => self.draw_menu(&mut frame),
             Scene::Help(page) => self.draw_help(&mut frame, page),
-            Scene::Board => self.draw_board(&mut frame),
+            Scene::Board => {
+                let mut finale = self.finale.take();
+                match finale.as_mut().filter(|finale| finale.is_showing()) {
+                    Some(finale) => {
+                        let words = self.words;
+                        frame = finale.draw(
+                            || {
+                                self.draw_board(&mut frame);
+                                frame
+                            },
+                            words,
+                        );
+                        self.draw_buttons(&mut frame);
+                    }
+                    None => {
+                        text::centered(&mut frame, 50, self.words, INK);
+                        self.draw_board(&mut frame);
+                        self.draw_buttons(&mut frame);
+                    }
+                }
+                self.finale = finale;
+            }
         }
         Some(frame)
     }
@@ -324,7 +357,6 @@ impl View {
             return;
         };
         let position = game.position();
-        text::centered(frame, 50, self.words, INK);
         let targets: Vec<_> = position
             .moves()
             .into_iter()
@@ -358,6 +390,12 @@ impl View {
                     .hand(frame, side, kind, position.held(side, kind), selected);
             }
         }
+    }
+
+    fn draw_buttons(&self, frame: &mut [u8]) {
+        let Some(game) = &self.game else {
+            return;
+        };
         art::button(frame, LEFT_BUTTON, "やめる", false);
         if game.ending().is_some() {
             art::button(frame, RIGHT_BUTTON, "もう一回", true);
