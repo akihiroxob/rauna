@@ -533,7 +533,8 @@ test("P0-5b: normal conversation calls once, recall calls twice, and genuine cla
     provider: "ollama", model: "fixture",
     async complete(request) {
       calls.push(request.payload);
-      const { question, memories, beliefs } = request.payload;
+      const { question, memories = [] } = request.payload;
+      assert.ok(!request.payload.activities && !request.payload.beliefs);
       let output;
       if (question === "こんにちは！") output = modelOutput("social", "こんにちは！お話ししよう。");
       else if (question === "わたしの好きな食べ物は桃だよ") output = modelOutput("social", "桃が好きなんだね！", {
@@ -544,7 +545,7 @@ test("P0-5b: normal conversation calls once, recall calls twice, and genuine cla
         assert.equal(memories.length, 1);
         assert.equal(memories[0].value, "桃");
         assert.equal(memories[0].subject, "相手");
-        assert.ok(!JSON.stringify({ memories, beliefs }).includes(deviceId));
+        assert.ok(!JSON.stringify(request.payload).includes(deviceId));
         output = modelOutput("knowledge", "好きな食べ物は桃って教えてくれたよ。", { usedFactIds: [memories[0].id] });
       }
       return { output, inputTokens: 123, outputTokens: 20 };
@@ -603,9 +604,10 @@ test("P0-5b: unknown grounding, fabricated meal and unsafe text are rejected; fo
   const forced = await send("こんにちは！", modelRuntimeConversation(stub, "two-stage"));
   assert.deepEqual(forced.model.calls.map(call => call.phase), ["understand", "recall_reply"]);
   assert.equal(forced.source, "model");
-  const input = turn("朝なに食べた？", received);
+  const input = turn("今日はもう何か食べたの？", received);
   store.acceptConversation(worldId, input, start + 480, received);
   const fabricated = modelRuntimeConversation({ ...stub, async complete(request) {
+    if (request.payload.state) return { output: modelOutput("meal", "", { period: "today" }), inputTokens: 10, outputTokens: 10 };
     const actual = request.payload.activities.find(activity => activity.kind === "consume" && activity.label === "リンゴ");
     assert.ok(actual);
     return { output: modelOutput("meal", "朝はステーキを食べたよ。", { period: "today", usedFactIds: [actual.id] }), inputTokens: 10, outputTokens: 10 };

@@ -1,5 +1,5 @@
 use rauna_app::inbox::compose::{
-    CONVERT, Compose, DELETE, EDIT, KEYS, NEWLINE, REVIEW, SEND, candidate_rect, key_rect, tail,
+    CONVERT, Compose, DELETE, EDIT, KEYS, REVIEW, SEND, candidate_rect, key_rect, tail,
 };
 
 use super::{CARD, INK, MUTED, Rect, SENT, SENT_INK, TextFlow, draw_text, rounded, text};
@@ -99,7 +99,6 @@ pub(super) fn draw(
         button(pixels, key_rect(index), &label, false);
     }
     button(pixels, DELETE, "削除", false);
-    button(pixels, NEWLINE, "改行", false);
     button(pixels, CONVERT, "変換", compose.can_convert());
     button(pixels, REVIEW, "内容を確認", compose.can_review());
     for (rect @ Rect(x, y, w, h), label, selected) in compose.flick_tiles() {

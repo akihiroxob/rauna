@@ -1,14 +1,19 @@
+use std::collections::VecDeque;
+
 use crate::levels::{Level, Levels, SLIDER_END, SLIDER_START};
 
 use crate::talk::art::MIC;
 use crate::wifi::{Credentials, Setup, Wifi};
 use crate::wifi_keyboard::{self, Mode, PressedKey};
 
+const MAX_RELEASES: usize = 16;
 pub const DISPLAY_SIZE: i32 = 466;
 const EDGE_WIDTH: i32 = 56;
 const EDGE_HALF_SPAN: i32 = 104;
 const SWIPE_DISTANCE: u32 = 80;
 const TAP_RADIUS_SQUARED: i32 = 12 * 12;
+/// 本体情報を続けてタップすると、初めて開く前の状態に戻す回数。
+const FORGET_TAPS: u8 = 7;
 const DELETE_TAP_RADIUS_SQUARED: i32 = 26 * 26;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -74,8 +79,10 @@ pub struct Navigation {
     levels: Levels,
     committed_levels: Levels,
     wifi: Wifi,
-    release: Option<Release>,
+    /// まだ画面に反映していない操作。描画が遅れても、続けて押したキーを失わない。
+    releases: VecDeque<Release>,
     touched: bool,
+    forget_taps: u8,
     unread_envelope: bool,
     message_detail: bool,
     /// 部屋にマイクを出しているか。出していない間はタップも受け付けない。
@@ -145,18 +152,32 @@ impl Navigation {
     /// 接続や会話の画面を、操作以外の理由で切り替える。
     pub fn show(&mut self, screen: Screen) {
         self.cancel_pointer();
-        self.release = None;
+        self.releases.clear();
         self.wifi_for_connection = screen == Screen::Setting(Setting::Wifi);
         self.screen = screen;
     }
 
     pub fn take_release(&mut self) -> Option<Release> {
-        self.release.take()
+        self.releases.pop_front()
+    }
+
+    /// 画面が変わる前に押した操作を、次の画面の操作として扱わない。
+    pub fn drop_releases(&mut self) {
+        self.releases.clear();
     }
 
     /// 前回から画面に触れたか。指を止めて触れ続けている間も含む。
     pub fn take_touched(&mut self) -> bool {
         std::mem::take(&mut self.touched) || self.gesture.is_some() || self.slider.is_some()
+    }
+
+    /// 本体情報の隠し操作で、初めて会う前に戻すよう頼まれたか。
+    pub fn take_forget(&mut self) -> bool {
+        let requested = self.forget_taps >= FORGET_TAPS;
+        if requested {
+            self.forget_taps = 0;
+        }
+        requested
     }
 
     pub fn message_contact(&self) -> Option<(Point, Point)> {
@@ -250,6 +271,14 @@ impl Navigation {
                                 .flatten()
                         })
                     };
+                    self.forget_taps = if self.screen == Screen::Setting(Setting::DeviceInfo)
+                        && is_tap
+                        && next.is_none()
+                    {
+                        self.forget_taps + 1
+                    } else {
+                        0
+                    };
                     if let Some(next) = next {
                         let checks_connection = std::mem::take(&mut self.wifi_for_connection);
                         self.screen = if checks_connection {
@@ -257,13 +286,16 @@ impl Navigation {
                         } else {
                             next
                         };
-                        self.release = None;
+                        self.releases.clear();
                     } else if matches!(
                         self.screen,
                         Screen::Main | Screen::Messages | Screen::Talk | Screen::Connecting
                     ) && gesture.furthest_distance_squared != i32::MAX
                     {
-                        self.release = Some(release);
+                        if self.screen != Screen::Messages || self.releases.len() >= MAX_RELEASES {
+                            self.releases.clear();
+                        }
+                        self.releases.push_back(release);
                     }
                 }
             }
@@ -559,6 +591,28 @@ mod tests {
     }
 
     #[test]
+    fn keys_pressed_while_the_screen_is_late_are_all_kept_in_order() {
+        let mut nav = Navigation::default();
+        gesture(&mut nav, (20, 233), (233, 233));
+        assert_eq!(nav.screen(), Screen::Messages);
+        nav.set_messages_context(false, true);
+        for x in [120, 220, 320] {
+            gesture(&mut nav, (x, 200), (x, 200));
+        }
+        let taps = std::iter::from_fn(|| nav.take_release()).map(|release| release.end.x);
+        assert_eq!(taps.collect::<Vec<_>>(), [120, 220, 320]);
+        gesture(&mut nav, (120, 200), (120, 200));
+        nav.drop_releases();
+        assert!(nav.take_release().is_none());
+        // ほかの画面では、最後の操作だけを使う。
+        nav.show(Screen::Talk);
+        gesture(&mut nav, (120, 200), (120, 200));
+        gesture(&mut nav, (220, 200), (220, 200));
+        assert_eq!(nav.take_release().map(|release| release.end.x), Some(220));
+        assert!(nav.take_release().is_none());
+    }
+
+    #[test]
     fn the_microphone_opens_the_conversation_only_while_shown() {
         let mut nav = Navigation::default();
         gesture(&mut nav, (MIC.x, MIC.y), (MIC.x, MIC.y));
@@ -612,6 +666,30 @@ mod tests {
             gesture(&mut nav, (26, 233), (26, 233));
             assert_eq!(nav.screen(), Screen::Settings);
         }
+    }
+
+    #[test]
+    fn only_repeated_taps_on_the_device_info_ask_to_forget() {
+        let mut nav = Navigation {
+            screen: Screen::Setting(Setting::DeviceInfo),
+            ..Navigation::default()
+        };
+        let tap = |nav: &mut Navigation| gesture(nav, (233, 233), (233, 233));
+        for _ in 1..FORGET_TAPS {
+            tap(&mut nav);
+        }
+        assert!(!nav.take_forget());
+        // ほかの操作をはさんだら、初めから数え直す。
+        gesture(&mut nav, (26, 233), (26, 233));
+        gesture(&mut nav, (233, 296), (233, 296));
+        assert_eq!(nav.screen(), Screen::Setting(Setting::DeviceInfo));
+        tap(&mut nav);
+        assert!(!nav.take_forget());
+        for _ in 1..FORGET_TAPS {
+            tap(&mut nav);
+        }
+        assert!(nav.take_forget());
+        assert!(!nav.take_forget());
     }
 
     #[test]

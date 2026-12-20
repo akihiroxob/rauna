@@ -170,6 +170,23 @@ impl View {
         view
     }
 
+    /// ミルナから話しかける。`pages` の1つを1ページに出す。
+    pub fn speak(pages: &[&str], now: Instant) -> Self {
+        let mut view = Self::open(false, now);
+        let mut lines = Vec::new();
+        for page in pages {
+            let start = lines.len();
+            lines.extend(text::wrap(page, LINE_WIDTH));
+            debug_assert!(lines.len() <= start + LINES_PER_PAGE);
+            lines.resize(start + LINES_PER_PAGE, String::new());
+        }
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        view.enter(Phase::Reply { lines, page: 0 }, now);
+        view
+    }
+
     fn record(&mut self, now: Instant) {
         self.samples = 0;
         self.levels.clear();
@@ -526,7 +543,13 @@ fn draw_reply(backdrop: &mut Backdrop, lines: &[String], page: usize) -> Vec<u8>
         _ => (art::REPLY_MIDDLE, 132),
     };
     let mut frame = backdrop.frame(source);
-    let shown = &lines[page_lines(lines, page)];
+    let mut shown = &lines[page_lines(lines, page)];
+    // 短いページを次のページと分ける空行は、高さに数えない。
+    while let [rest @ .., last] = shown
+        && last.is_empty()
+    {
+        shown = rest;
+    }
     let top = center - (shown.len() - 1) * LINE_HEIGHT / 2;
     draw_lines(&mut frame, top, shown);
     if pages > 1 {

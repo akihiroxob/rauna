@@ -314,7 +314,8 @@ export function initializeRuntime(dayOffset = 0, seed = runtimeSeed()): { config
   let state: RuntimeState = {
     execution: beginExecution(world), belief, intention: null, emotions, satisfaction,
     activityBase: { at: world.at, sequence: 0, decisions: 0 }, conversationBoundary: null,
-    learning: openLearning(belief.facts), memory: openMemory(),
+    learning: openLearning(belief.facts),
+    memory: { ...openMemory(), pending: Object.fromEntries((seed.memories ?? []).map(memory => [memory.id, memory])) },
     preferences: config.prior.preferences, commitments: [], evidence: [], retryAt: null, replanPending: false, scheduleGoals: [], activities: [],
     supplies: config.resources.map(resource => ({ entityId: resource.id, at: world.at, servings: resource.nutrition.servings })),
   };

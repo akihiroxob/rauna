@@ -46,19 +46,22 @@ function incomingEvents(events: unknown[]): IncomingEvent[] {
     const userId = source?.userId;
     const eventId = event?.webhookEventId;
     const timestamp = event?.timestamp;
-    if (source?.type !== "user" || !identifier(userId) || !identifier(eventId)) continue;
+    const conversationId = source?.type === "group" ? source.groupId : source?.type === "user" ? userId : undefined;
+    if (!identifier(conversationId) || !identifier(eventId)) continue;
+    // LINE may omit the person except when a message is sent.
+    const senderId = identifier(userId) ? userId : undefined;
     if (typeof timestamp !== "number" || !Number.isSafeInteger(timestamp) || timestamp < 0) continue;
 
     if (event?.type === "message") {
       const message = object(event.message);
-      if (message?.type === "text" && identifier(message.id) && typeof message.text === "string") {
+      if (senderId && message?.type === "text" && identifier(message.id) && typeof message.text === "string") {
         incoming.push({ kind: "create", eventId, messageId: message.id, text: message.text,
-          occurredAtMs: timestamp, senderId: userId });
+          occurredAtMs: timestamp, senderId, conversationId });
       }
     } else if (event?.type === "unsend") {
       const messageId = object(event.unsend)?.messageId;
       if (identifier(messageId)) {
-        incoming.push({ kind: "delete", eventId, messageId, occurredAtMs: timestamp, senderId: userId });
+        incoming.push({ kind: "delete", eventId, messageId, occurredAtMs: timestamp, conversationId });
       }
     }
   }

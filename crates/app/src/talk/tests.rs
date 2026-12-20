@@ -190,6 +190,30 @@ fn a_reply_to_words_sent_before_sleeping_opens_without_recording() {
 }
 
 #[test]
+fn milna_speaks_first_one_thought_per_page() {
+    let now = Instant::now();
+    let words = crate::meeting::WORDS;
+    let mut view = View::speak(&words, now);
+    assert!(commands(&mut view).is_empty());
+    let Phase::Reply { lines, .. } = &view.phase else {
+        panic!("Milna is not speaking");
+    };
+    for (page, words) in words.iter().enumerate() {
+        // 改行は本文のとおりで、幅に合わせた折り返しは起きない。
+        let shown = lines[page_lines(lines, page)].join("\n");
+        assert_eq!(shown.trim_end(), *words);
+    }
+    for _ in 1..words.len() {
+        assert!(view.shows_room() && view.acting() == Acting::Talking);
+        assert!(view.draw().is_some());
+        view.release(at(NEXT.x, NEXT.y), false, now);
+        assert!(commands(&mut view).is_empty());
+    }
+    view.release(at(NEXT.x, NEXT.y), false, now);
+    assert_eq!(commands(&mut view), [Command::Leave(Screen::Main)]);
+}
+
+#[test]
 fn milna_thinks_then_talks_until_each_page_is_read() {
     let now = Instant::now();
     let mut view = sent(now);

@@ -1,12 +1,13 @@
 type IncomingMetadata = {
   eventId: string;
   messageId: string;
-  senderId: string;
+  // The LINE group, or the person in a one-to-one chat.
+  conversationId: string;
   occurredAtMs: number;
 };
 
 export type IncomingEvent = IncomingMetadata & (
-  | { kind: "create"; text: string }
+  | { kind: "create"; text: string; senderId: string }
   | { kind: "delete" }
 );
 

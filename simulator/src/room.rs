@@ -69,8 +69,12 @@ impl Preview {
         self.lid_closed
     }
 
-    pub fn shows_mic(time: SystemTime) -> bool {
-        RoomState::at(time).shows_mic()
+    pub fn notice(&mut self) {
+        self.room.notice();
+    }
+
+    pub fn is_here(&self) -> bool {
+        self.room.is_here()
     }
 
     pub fn call(&mut self) {
@@ -79,12 +83,12 @@ impl Preview {
 
     pub fn draw(
         &mut self,
-        time: SystemTime,
+        state: RoomState,
         acting: Acting,
         pixels: &mut [u32],
         dt_ms: f32,
     ) -> Result<(), &'static str> {
-        self.room.draw(RoomState::at(time), acting, dt_ms)?;
+        self.room.draw(state, acting, dt_ms)?;
         copy_preview(self.room.frame(), pixels)
     }
 }
@@ -98,7 +102,8 @@ mod tests {
     fn room_clears_the_model_when_milna_leaves() {
         let mut preview = Preview::new().unwrap();
         let mut frame = vec![0; WIDTH * HEIGHT];
-        let time = |index: usize| UNIX_EPOCH + Duration::from_secs(SCENARIOS[index].1);
+        let time =
+            |index: usize| RoomState::at(UNIX_EPOCH + Duration::from_secs(SCENARIOS[index].1));
 
         preview
             .draw(time(1), Acting::Resting, &mut frame, 0.0)

@@ -39,6 +39,14 @@ impl Talk {
         }
     }
 
+    /// ミルナから話しかける。
+    pub fn speak(words: &[&str], now: Instant) -> Self {
+        Self {
+            view: View::speak(words, now),
+            ..Self::open(false, false, now)
+        }
+    }
+
     /// 会話を離れるときに、次の画面を返す。`free` が偽の間は、新しい通信を始めない。
     pub fn update(
         &mut self,

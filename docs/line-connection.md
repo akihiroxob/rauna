@@ -69,6 +69,16 @@ JS
 
 別の Worker には `RAUNA_INBOX_URL` と `RAUNA_INBOX_TOKEN` で接続先と端末トークンを渡す。HTTP で接続できるのはループバックだけで、公開先では HTTPS を使う。
 
+## グループを使う
+
+グループも連絡先の1件として扱い、端末には「パパ」などと並べて表示する。届いた文の先頭には、送り主の表示名を「パパ：」のように付ける。表示するのは、同じ端末に連絡先として登録済みの人の文だけ。ほかの参加者の文は保存しない。端末から送ると、グループに届く。
+
+1. LINE Developers の「Messaging API設定」で、グループトークへの参加を許可する。初期値は無効。1つのグループに入れる公式アカウントは1つだけ。 [グループトーク](https://developers.line.biz/ja/docs/messaging-api/group-chats/)
+2. `workers/line` で `npx wrangler tail --env line` を開いたまま、公式アカウントをグループに招待し、参加者が1回ずつ発言する。未登録の人とグループの ID が `LINE unregistered source:` としてログに出る。本文は出ない。
+3. 人とグループを D1 の `contacts` に登録する。グループの ID（`C` で始まる）も `line_user_id` に入れる。
+
+端末から送る通数は「送信の回数×送る相手の人数」で数える。2人のグループに1回送ると2通になる。 [通数の数え方](https://developers.line.biz/ja/tips/2026/05/28/how-to-count-messages/)
+
 ## ESP32-S3 の接続設定
 
 Worker の HTTPS URL と、D1 に登録した端末のトークンを用意する。USB から設定を受け付けるファームウェアを `--features inbox-provision` 付きで書き込み、シリアルモニターを閉じる。起動から120秒以内に、ルートディレクトリで次のコマンドを実行する。Python には `pyserial` が必要。ポートと URL は実際の値に置き換える。

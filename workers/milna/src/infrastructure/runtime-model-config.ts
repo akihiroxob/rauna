@@ -7,6 +7,8 @@ export interface RuntimeModelEnv {
   MILNA_OLLAMA_MODEL?: string;
   MILNA_WORKERS_AI_MODEL?: string;
   MILNA_CONVERSATION_STRATEGY?: string;
+  // ISO 8601 time. Device worlds created earlier are erased once.
+  MILNA_RESET_BEFORE?: string;
   AI?: WorkersAiBinding;
 }
 

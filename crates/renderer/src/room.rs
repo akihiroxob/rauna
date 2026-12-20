@@ -60,6 +60,18 @@ impl Room {
         }
     }
 
+    /// 部屋にいるミルナが、初めてこちらに気づく。
+    pub fn notice(&mut self) {
+        if let Some((_, _, Model::Awake(milna))) = &mut self.model {
+            milna.notice();
+        }
+    }
+
+    /// 呼ばれたミルナが手前に来て、挨拶を終えているか。
+    pub fn is_here(&self) -> bool {
+        matches!(&self.model, Some((_, _, Model::Awake(milna))) if milna.is_here())
+    }
+
     pub fn draw(
         &mut self,
         state: RoomState,

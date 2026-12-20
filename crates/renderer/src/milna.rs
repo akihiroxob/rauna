@@ -129,6 +129,8 @@ enum Stage {
     Busy(f32),
     /// 次に過ごす場所へ歩いている。
     Strolling,
+    /// 顔を上げて、こちらに気づく。
+    Noticing,
     Coming,
     Greeting,
     /// 手前で待っている。自分の過ごし方に戻るまでの残り時間を持つ。
@@ -140,6 +142,7 @@ enum Motion {
     Idle,
     Hobby,
     Walk,
+    Notice,
     Greet,
     Think,
     Talk,
@@ -238,6 +241,16 @@ impl Milna {
         };
     }
 
+    /// 初めてこちらに気づく。顔を上げてから歩いてくる。
+    pub fn notice(&mut self) {
+        self.stage = Stage::Noticing;
+    }
+
+    /// 手前に来て、挨拶を終えているか。
+    pub fn is_here(&self) -> bool {
+        matches!(self.stage, Stage::Here(_))
+    }
+
     /// 次の予定の時刻になったら、していたことをやめて移る。
     pub fn follow(&mut self, pastime: Pastime) {
         if pastime == self.pastime {
@@ -267,6 +280,7 @@ impl Milna {
             (Acting::Thinking, _) => Motion::Think,
             (Acting::Talking, _) => Motion::Talk,
             (_, Stage::Coming | Stage::Strolling) => Motion::Walk,
+            (_, Stage::Noticing) => Motion::Notice,
             (_, Stage::Greeting) => Motion::Greet,
             (_, Stage::Busy(_)) => Motion::Hobby,
             (_, Stage::Here(_)) => Motion::Idle,
@@ -305,7 +319,7 @@ impl Milna {
         let target = match self.stage {
             Stage::Coming => Some(NEAR),
             Stage::Strolling => Some(hobby.place),
-            Stage::Busy(_) | Stage::Greeting | Stage::Here(_) => None,
+            Stage::Busy(_) | Stage::Noticing | Stage::Greeting | Stage::Here(_) => None,
         };
         let path = target.map(|[x, foot]| [x - self.place[0], (foot - self.place[1]) * DEPTH]);
         let direction = match (path, self.stage) {
@@ -337,6 +351,9 @@ impl Milna {
             return;
         }
         match self.stage {
+            Stage::Noticing if self.motion == Motion::Notice && self.clip_ends() => {
+                self.stage = Stage::Coming;
+            }
             Stage::Greeting if self.motion == Motion::Greet && self.clip_ends() => {
                 self.stage = Stage::Here(STAY_MS);
             }
@@ -379,6 +396,7 @@ impl Milna {
             Motion::Idle => &[Clip::Idle],
             Motion::Hobby => std::slice::from_ref(&self.hobby().clip),
             Motion::Walk => &[Clip::Stroll],
+            Motion::Notice => &[Clip::Curious],
             Motion::Greet => GREETING,
             Motion::Think => THINKING,
             Motion::Talk => TALKING,
@@ -636,6 +654,20 @@ mod tests {
                 assert_ne!(milna.hobby, hobby);
             }
         }
+    }
+
+    #[test]
+    fn milna_looks_up_before_coming_to_meet_someone_new() {
+        let mut milna = Milna::new(BACKGROUND, Attire::Home, Pastime::Reading).unwrap();
+        run(&mut milna, Acting::Resting, 1.0);
+        let place = milna.place;
+        milna.notice();
+        run(&mut milna, Acting::Resting, 0.5);
+        assert_eq!((milna.clip, milna.place), (Clip::Curious, place));
+        assert!(!milna.is_here());
+        run(&mut milna, Acting::Resting, 16.0);
+        assert!(milna.is_here());
+        assert_eq!(milna.place, NEAR);
     }
 
     #[test]

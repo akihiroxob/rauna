@@ -39,6 +39,17 @@ pub fn save_voice(nvs: &EspDefaultNvs, request: Option<&str>) -> Result<(), EspE
     }
 }
 
+const MET_KEY: &str = "met";
+
+/// ミルナと初めて会い終えたか。
+pub fn has_met(nvs: &EspDefaultNvs) -> Result<bool, EspError> {
+    Ok(nvs.get_u8(MET_KEY)?.unwrap_or(0) != 0)
+}
+
+pub fn save_met(nvs: &EspDefaultNvs, met: bool) -> Result<(), EspError> {
+    nvs.set_u8(MET_KEY, u8::from(met))
+}
+
 const NETWORK_KEY: &str = "wifi-network";
 
 pub fn load_network(nvs: &EspDefaultNvs) -> Result<Option<rauna_app::wifi::Credentials>, EspError> {

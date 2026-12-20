@@ -3,6 +3,7 @@ pub mod clock;
 pub mod connect;
 pub mod inbox;
 pub mod levels;
+pub mod meeting;
 pub mod preview;
 pub mod room;
 pub mod sleep;

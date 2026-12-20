@@ -3,12 +3,13 @@ use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use esp_idf_svc::hal::{cpu::Core, task::thread::ThreadSpawnConfiguration};
 use esp_idf_svc::http::{
     Method,
     client::{Configuration, EspHttpConnection, FollowRedirectsPolicy},
 };
 use esp_idf_svc::nvs::EspDefaultNvs;
-use esp_idf_svc::sys::{EspError, esp_crt_bundle_attach, esp_fill_random};
+use esp_idf_svc::sys::{EspError, esp_crt_bundle_attach, esp_fill_random, vTaskPrioritySet};
 use rauna_app::inbox::{
     Inbox,
     api::{self, PageUpdate, SendRequest, SendResult, SendTask},
@@ -104,6 +105,8 @@ impl Credentials {
     }
 
     fn talk(&self, call: &Call) -> Result<Option<Response>, EspError> {
+        // 会話中は、部屋の滑らかさよりも返事の早さを優先する。
+        unsafe { vTaskPrioritySet(std::ptr::null_mut(), 5) };
         let url = format!("{}{}", self.origin, call.path());
         let mut connection;
         if let Some(audio) = &call.audio {
@@ -136,8 +139,10 @@ impl Credentials {
     }
 
     fn sync(&self, after: u64) -> Result<PageUpdate, ()> {
+        let started = Instant::now();
         let page = self.get(&format!("/v1/sync?after={after}&limit=1&include_sent=1"))?;
         let contacts = self.get("/v1/contacts")?;
+        println!("Inbox sync: {} ms", started.elapsed().as_millis());
         api::decode(after, &page, &contacts).map_err(|_| ())
     }
 }
@@ -153,6 +158,17 @@ impl Transport for Credentials {
     fn random(&self) -> Option<[u8; 16]> {
         Some(random())
     }
+}
+
+/// 通信の準備は暗号の計算で数秒かかる。Rust のスレッドは描画とタッチより優先されるので、
+/// このあと呼び出し元から作るスレッドは、UI と別のコアの空き時間で動かす。
+pub fn yield_to_screen() -> Result<(), EspError> {
+    ThreadSpawnConfiguration {
+        priority: 1,
+        pin_to_core: Some(Core::Core1),
+        ..Default::default()
+    }
+    .set()
 }
 
 fn read_body(connection: &mut EspHttpConnection, limit: usize) -> Option<Vec<u8>> {

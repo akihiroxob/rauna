@@ -272,13 +272,14 @@ const actionText: Record<string, string> = {
 
 export function recentActivities(sql: SqlStorage, agentId: string, at: WorldTime): ConversationActivity[] {
   const from = Math.max(0, Math.floor(at / daySeconds) * daySeconds - daySeconds);
-  // Exclude repeated idle waits, predicted decisions and raw world mutations.
+  // Exclude idle waits, the small steps of an action, predicted decisions and
+  // raw world mutations. They would crowd out what Milna can talk about.
   // Keep the recorded labels, actual results and selected observations.
   return sql.exec<Row>(`SELECT id,occurred_at,type,kind,payload_json,details_json FROM agent_activities
     WHERE agent_id=? AND occurred_at>=? AND occurred_at<=? AND (
-      (type='action' AND kind<>'wait' AND json_extract(payload_json,'$.status')='completed') OR
+      (type='action' AND kind NOT IN ('wait','move','grasp','place') AND json_extract(payload_json,'$.status')='completed') OR
       (type='perception' AND (kind='weather' OR json_extract(payload_json,'$.fact.predicate')='nutrition.taste')
-        AND json_extract(details_json,'$.accepted')=1) OR type='summary')
+        AND json_extract(details_json,'$.accepted')=1))
     ORDER BY occurred_at DESC,sequence DESC LIMIT 200`, agentId, from, at).toArray().reverse().map(row => {
     const id = text(row, "id");
     const at = worldTime(number(row, "occurred_at"));
