@@ -25,7 +25,6 @@ const FRAME: Duration = Duration::from_millis(80);
 /// 跳ね続けると電池を使うので、しばらくしたら止める。
 const FRAMES: u32 = 100;
 
-const CAT: i32 = 120;
 const BANNER: (i32, i32) = (300, 100);
 /// 大きな文字が飛び出すときの、フレームごとの大きさ（%）。
 const POP: [i32; 6] = [30, 75, 118, 94, 104, 100];
@@ -38,7 +37,6 @@ pub struct Finale {
     shown: Option<u32>,
     /// 暗くした盤。毎回描き直さずに、この上へ重ねる。
     backdrop: Vec<u8>,
-    cats: Vec<u8>,
     banners: Vec<u8>,
 }
 
@@ -49,7 +47,6 @@ impl Finale {
             since: now + PAUSE,
             shown: None,
             backdrop: Vec::new(),
-            cats: unpack(art::CATS, 4 * (CAT * CAT * 3) as usize),
             banners: unpack(art::BANNERS, 3 * (BANNER.0 * BANNER.1 * 3) as usize),
         }
     }
@@ -84,30 +81,6 @@ impl Finale {
             Some(Side::Milna) => falling(&mut frame, step, 14, 5, &LEAVES, (11, 8)),
             None => falling(&mut frame, step, 18, 7, &CONFETTI, (6, 6)),
         }
-        let resting = step >= FRAMES as i32;
-        let jump = |offset: i32, height: i32| {
-            // 放物線を描いて跳ねる。
-            let at = (step + offset) % 8;
-            if resting {
-                0
-            } else {
-                at * (8 - at) * height / 16
-            }
-        };
-        // 喜ぶねこは偶数番、くやしいねこはその次に入っている。
-        match winner {
-            Some(side) => {
-                let cat = side as i32 * 2;
-                self.cat(&mut frame, (208, 234 - jump(0, 30)), cat, CAT);
-                let shiver = if resting { 0 } else { step % 2 * 4 - 2 };
-                let loser = side.other() as i32 * 2 + 1;
-                self.cat(&mut frame, (326 + shiver, 264), loser, CAT / 2);
-            }
-            None => {
-                self.cat(&mut frame, (170, 240 - jump(0, 20)), 0, 88);
-                self.cat(&mut frame, (296, 240 - jump(4, 20)), 2, 88);
-            }
-        }
         let (banner, reason) = match self.ending {
             Ending::Caught(Side::Child) => (0, "ミルナのねこをつかまえた！"),
             Ending::Reached(Side::Child) => (0, "一番おくまで行けた！"),
@@ -116,31 +89,26 @@ impl Finale {
             Ending::Draw => (2, "同じ形が3回出たよ"),
         };
         let scale = POP[(step as usize).min(POP.len() - 1)];
-        sprite(&mut frame, (233, 104), BANNER, &self.banners, banner, scale);
+        sprite(&mut frame, (233, 178), BANNER, &self.banners, banner, scale);
         if step as usize >= POP.len() - 1 {
             rounded(
                 &mut frame,
-                Rect(78, 312, 310, 80),
+                Rect(78, 256, 310, 80),
                 16,
                 0x1106,
                 0,
                 0..SIZE as usize,
             );
-            text::centered(&mut frame, 343, reason, GOLD);
+            text::centered(&mut frame, 287, reason, GOLD);
             // 勝ったことは盤の上で言ったので、次は遊びに誘う。
             let words = if winner == Some(Side::Milna) {
                 "もう一回やろう！"
             } else {
                 words
             };
-            text::centered(&mut frame, 378, words, INK);
+            text::centered(&mut frame, 322, words, INK);
         }
         frame
-    }
-
-    fn cat(&self, frame: &mut [u8], center: (i32, i32), index: i32, size: i32) {
-        let scale = size * 100 / CAT;
-        sprite(frame, center, (CAT, CAT), &self.cats, index, scale);
     }
 }
 

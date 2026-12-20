@@ -400,6 +400,10 @@ fn main() {
                 rauna_app::game::View::open(&saved.unwrap_or_default(), seed)
             });
             let leaves = game.update(release, now);
+            let thought = now.elapsed();
+            if thought.as_millis() >= 30 {
+                println!("Game: updated in {} ms", thought.as_millis());
+            }
             if let Some(bytes) = game.take_save()
                 && let Some(store) = &settings_store
                 && let Err(error) = settings::save_game(&store.lock().unwrap(), &bytes)
@@ -538,7 +542,11 @@ fn main() {
             }
         } else if matches!(screen, Screen::Connecting | Screen::Talk | Screen::Game) {
             let connect_update = connecting.as_mut().and_then(connect::View::draw);
+            let drawing = Instant::now();
             let game_update = game.as_mut().and_then(rauna_app::game::View::draw);
+            if game_update.is_some() {
+                println!("Game: drawn in {} ms", drawing.elapsed().as_millis());
+            }
             if let Some(next) = talk_update.or(connect_update).or(game_update) {
                 // 部屋から切り替わった直後は、比べる画面がない。
                 if screen == previous_screen && preview_frame.len() == next.len() {

@@ -55,8 +55,7 @@ impl Search {
                 value(position)
             });
         }
-        let (moves, count) = ordered(position);
-        for &next in moves[..count].iter().flatten() {
+        for next in ordered(position) {
             let mut after = *position;
             let score = match after.play(next) {
                 // 早く勝つ手と、遅く負ける手を選ぶ。
@@ -72,26 +71,20 @@ impl Search {
     }
 }
 
-const MAX_MOVES: usize = 96;
-
 /// 駒を取る手から先に調べると、残りを早く打ち切れる。
-fn ordered(position: &Position) -> ([Option<Move>; MAX_MOVES], usize) {
-    let mut moves = [None; MAX_MOVES];
-    let mut count = 0;
+/// 手の一覧は、深く読んでも本体のスタックがあふれないようにヒープに置く。
+fn ordered(position: &Position) -> Vec<Move> {
+    let mut moves = Vec::with_capacity(32);
     let mut captures = 0;
     position.for_each_move(|next| {
-        debug_assert!(count < MAX_MOVES);
-        if count == MAX_MOVES {
-            return;
-        }
-        moves[count] = Some(next);
+        moves.push(next);
         if position.captures(next).is_some() {
-            moves.swap(captures, count);
+            let last = moves.len() - 1;
+            moves.swap(captures, last);
             captures += 1;
         }
-        count += 1;
     });
-    (moves, count)
+    moves
 }
 
 fn value(position: &Position) -> i32 {

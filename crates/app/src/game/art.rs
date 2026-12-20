@@ -20,7 +20,6 @@ const SIZE: usize = DISPLAY_SIZE as usize;
 const BACKGROUND: &[u8] = include_bytes!("../../../../assets/ui/game.rgb565.zlib");
 const PIECES: &[u8] = include_bytes!("../../../../assets/ui/game-pieces.zlib");
 const HELD: &[u8] = include_bytes!("../../../../assets/ui/game-held.zlib");
-pub const CATS: &[u8] = include_bytes!("../../../../assets/ui/game-cats.zlib");
 pub const BANNERS: &[u8] = include_bytes!("../../../../assets/ui/game-banners.zlib");
 const PIECE: usize = 76;
 const HELD_PIECE: usize = 56;

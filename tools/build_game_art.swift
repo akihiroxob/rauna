@@ -157,30 +157,6 @@ try write("game-pieces.zlib", pieces(76, kinds: 0..<5))
 // 持ち駒になるのは、うさぎ、くま、どんぐりだけ。
 try write("game-held.zlib", pieces(56, kinds: 1..<4))
 
-// 勝負がついたときのねこ。子どもの喜ぶ顔とくやしい顔、ミルナの喜ぶ顔とくやしい顔の順。
-let happy = cat("""
-<path d="M26.5 41.5 Q30 36.5 33.5 41.5 M42.5 41.5 Q46 36.5 49.5 41.5" fill="none" stroke="#3a2a20" stroke-width="2.2" stroke-linecap="round"/>
-\(cheeks(46.5, 14))\(nose)<path d="M32.5 48.2 Q38 50 43.5 48.2 Q43 55.5 38 55.5 Q33 55.5 32.5 48.2 Z" fill="#a5413a" \(line)/><path d="M35 53.6 Q38 51.4 41 53.6 Q40 55.2 38 55.2 Q36 55.2 35 53.6 Z" fill="#f2958c"/>
-""")
-let sad = cat("""
-<path d="M27 38.5 L33 41 L27 43.5 M49 38.5 L43 41 L49 43.5" fill="none" stroke="#3a2a20" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-\(cheeks(47.5, 14))\(nose)<path d="M33.5 51.5 Q35 48.6 36.8 50.6 Q38 52 39.2 50.6 Q41 48.6 42.5 51.5" fill="none" \(line)/>
-<path d="M25 44.5 C21.5 49.5 22 53 25 53 C28 53 28.5 49.5 25 44.5 Z M51 44.5 C47.5 49.5 48 53 51 53 C54 53 54.5 49.5 51 44.5 Z" fill="#79c3ea" stroke="#3f86ad" stroke-width="1"/>
-""")
-func celebrant(_ face: String, milna: Bool, cheers: Bool) -> String {
-    let (fill, edge) = milna ? ("#a9cdd6", "#4f8494") : ("#f6e4b9", "#c08f3d")
-    let paw = "fill=\"#f6b469\" \(line)"
-    let paws = cheers
-        ? "<path d=\"M17 47 C8 43 6 34 9 28 C12 24 17 26 17 31 C17 36 20 40 24 42 Z M59 47 C68 43 70 34 67 28 C64 24 59 26 59 31 C59 36 56 40 52 42 Z\" \(paw)/>"
-        : "<ellipse cx=\"27\" cy=\"61\" rx=\"6\" ry=\"4.6\" \(paw)/><ellipse cx=\"49\" cy=\"61\" rx=\"6\" ry=\"4.6\" \(paw)/>"
-    return "<circle cx=\"38\" cy=\"40\" r=\"34.5\" fill=\"\(fill)\" stroke=\"\(edge)\" stroke-width=\"2\"/>" + (cheers ? paws + face : face + paws)
-}
-let celebrants = try [(happy, false, true), (sad, false, false), (happy, true, true), (sad, true, false)].flatMap { face, milna, cheers in
-    let body = celebrant(face, milna: milna, cheers: cheers)
-    return texels(try render(document(120, 120, "<g transform=\"scale(\(120.0 / 76))\">\(body)</g>"), width: 120, height: 120))
-}
-try write("game-cats.zlib", celebrants)
-
 // 勝ち、負け、引き分けの大きな文字。
 let banners = try [("勝ち！", "#ffd84d", "#b8461f"), ("負け…", "#bfe3f2", "#2d5f86"), ("引き分け", "#f6efd8", "#4f7a5c")].flatMap { label, fill, edge in
     let text = { (attributes: String) in
