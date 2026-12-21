@@ -8,6 +8,8 @@ use esp_idf_svc::sys::EspError;
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const WINDOW: usize = 8;
+/// 充電で電圧が上がっていくかを、シリアルログで追えるようにする。
+const REPORT_INTERVAL: Duration = Duration::from_secs(30);
 
 pub struct Battery {
     channel: AdcChannelDriver<'static, ADCCH3<ADCU1>, AdcDriver<'static, ADCU1>>,
@@ -15,7 +17,7 @@ pub struct Battery {
     next_sample: Instant,
     index: usize,
     percent: Option<u8>,
-    reading_reported: bool,
+    next_report: Instant,
 }
 
 impl Battery {
@@ -35,7 +37,7 @@ impl Battery {
             next_sample: Instant::now(),
             index: 0,
             percent: None,
-            reading_reported: false,
+            next_report: Instant::now(),
         })
     }
 
@@ -47,9 +49,17 @@ impl Battery {
             self.index = (self.index + 1) % WINDOW;
             if self.index == 0 {
                 self.percent = estimate(self.samples);
-                if !self.reading_reported {
-                    println!("Battery estimate: {:?}", self.percent);
-                    self.reading_reported = true;
+                if now >= self.next_report {
+                    self.next_report = now + REPORT_INTERVAL;
+                    let mut sorted = self.samples;
+                    sorted.sort_unstable();
+                    println!(
+                        "Battery: {} mV (range {}..{}), estimate {:?}",
+                        sorted[WINDOW / 2],
+                        sorted[0],
+                        sorted[WINDOW - 1],
+                        self.percent
+                    );
                 }
             }
         }
