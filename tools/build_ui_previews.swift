@@ -2,7 +2,7 @@ import AppKit
 import zlib
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let source = root.appendingPathComponent("handover_from_gpt/rauna_codex_handover/svg")
+let source = root.appendingPathComponent("handover/rauna_codex_handover/svg")
 let output = root.appendingPathComponent("assets/ui")
 let size = 466
 
@@ -402,7 +402,7 @@ for failed in [false, true] {
 }
 
 // 音声会話の画面。変わらない絵と文言だけを書き出し、波形や本文はアプリ側で描く。
-let voiceSource = root.appendingPathComponent("handover_from_gpt/Rauna_Voice_UI/svg")
+let voiceSource = root.appendingPathComponent("handover/Rauna_Voice_UI/svg")
 
 func readVoice(_ name: String) throws -> String {
     try String(contentsOf: voiceSource.appendingPathComponent(name + ".svg"), encoding: .utf8)

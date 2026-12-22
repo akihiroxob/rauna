@@ -1,6 +1,6 @@
 # 統合実装契約 rev.3 と現行実装の照合
 
-対象は `20271217_2_*` の実装契約と自己レビュー、旧 rev.2、現行の開発計画・実装。新資料の本文の日付はどちらも2026-12-17。このレビューでは本文のリビジョン表記に従い、rev.3 と呼ぶ。 [統合実装契約 rev.3](../handover_from_gpt/20271217_2_RAUNA_IMPLEMENTATION_SPEC_REV3.md) · [設計自己レビュー](../handover_from_gpt/20271217_2_RAUNA_DESIGN_SELF_REVIEW.md)
+対象は `20271217_2_*` の実装契約と自己レビュー、旧 rev.2、現行の開発計画・実装。新資料の本文の日付はどちらも2026-12-17。このレビューでは本文のリビジョン表記に従い、rev.3 と呼ぶ。 [統合実装契約 rev.3](../handover/20271217_2_RAUNA_IMPLEMENTATION_SPEC_REV3.md) · [設計自己レビュー](../handover/20271217_2_RAUNA_DESIGN_SELF_REVIEW.md)
 
 ## 先に決める項目
 

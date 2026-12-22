@@ -1,0 +1,223 @@
+{
+  "version": "B18.4",
+  "lods": {
+    "1": 512,
+    "2": 256
+  },
+  "outfits": [
+    "home",
+    "outing",
+    "dress",
+    "pajamas",
+    "uniform",
+    "uniform_summer",
+    "outing_winter"
+  ],
+  "variant_states": [
+    "uniform_scarf",
+    "outing_winter_plain"
+  ],
+  "default_boa": true,
+  "parts": {
+    "1": {
+      "body_home": {
+        "mesh": "meshes/lod1/body_home.bin",
+        "weights": "meshes/lod1/body_home.weights"
+      },
+      "outfit_home": {
+        "mesh": "meshes/lod1/outfit_home.bin",
+        "weights": "meshes/lod1/outfit_home.weights"
+      },
+      "atlas_home": "textures/lod1/atlas_home.rgb565",
+      "body_outing": {
+        "mesh": "meshes/lod1/body_outing.bin",
+        "weights": "meshes/lod1/body_outing.weights"
+      },
+      "outfit_outing": {
+        "mesh": "meshes/lod1/outfit_outing.bin",
+        "weights": "meshes/lod1/outfit_outing.weights"
+      },
+      "atlas_outing": "textures/lod1/atlas_outing.rgb565",
+      "body_dress": {
+        "mesh": "meshes/lod1/body_dress.bin",
+        "weights": "meshes/lod1/body_dress.weights"
+      },
+      "outfit_dress": {
+        "mesh": "meshes/lod1/outfit_dress.bin",
+        "weights": "meshes/lod1/outfit_dress.weights"
+      },
+      "atlas_dress": "textures/lod1/atlas_dress.rgb565",
+      "body_pajamas": {
+        "mesh": "meshes/lod1/body_pajamas.bin",
+        "weights": "meshes/lod1/body_pajamas.weights"
+      },
+      "outfit_pajamas": {
+        "mesh": "meshes/lod1/outfit_pajamas.bin",
+        "weights": "meshes/lod1/outfit_pajamas.weights"
+      },
+      "atlas_pajamas": "textures/lod1/atlas_pajamas.rgb565",
+      "body_uniform": {
+        "mesh": "meshes/lod1/body_uniform.bin",
+        "weights": "meshes/lod1/body_uniform.weights"
+      },
+      "outfit_uniform": {
+        "mesh": "meshes/lod1/outfit_uniform.bin",
+        "weights": "meshes/lod1/outfit_uniform.weights"
+      },
+      "atlas_uniform": "textures/lod1/atlas_uniform.rgb565",
+      "body_uniform_summer": {
+        "mesh": "meshes/lod1/body_uniform_summer.bin",
+        "weights": "meshes/lod1/body_uniform_summer.weights"
+      },
+      "outfit_uniform_summer": {
+        "mesh": "meshes/lod1/outfit_uniform_summer.bin",
+        "weights": "meshes/lod1/outfit_uniform_summer.weights"
+      },
+      "atlas_uniform_summer": "textures/lod1/atlas_uniform_summer.rgb565",
+      "body_uniform_scarf": {
+        "mesh": "meshes/lod1/body_uniform_scarf.bin",
+        "weights": "meshes/lod1/body_uniform_scarf.weights"
+      },
+      "outfit_uniform_scarf": {
+        "mesh": "meshes/lod1/outfit_uniform_scarf.bin",
+        "weights": "meshes/lod1/outfit_uniform_scarf.weights"
+      },
+      "atlas_uniform_scarf": "textures/lod1/atlas_uniform_scarf.rgb565",
+      "body_outing_winter": {
+        "mesh": "meshes/lod1/body_outing_winter.bin",
+        "weights": "meshes/lod1/body_outing_winter.weights"
+      },
+      "outfit_outing_winter": {
+        "mesh": "meshes/lod1/outfit_outing_winter.bin",
+        "weights": "meshes/lod1/outfit_outing_winter.weights"
+      },
+      "atlas_outing_winter": "textures/lod1/atlas_outing_winter.rgb565",
+      "atlas_outing_winter_plain": "textures/lod1/atlas_outing_winter_plain.rgb565"
+    },
+    "2": {
+      "body_home": {
+        "mesh": "meshes/lod2/body_home.bin",
+        "weights": "meshes/lod2/body_home.weights"
+      },
+      "outfit_home": {
+        "mesh": "meshes/lod2/outfit_home.bin",
+        "weights": "meshes/lod2/outfit_home.weights"
+      },
+      "atlas_home": "textures/lod2/atlas_home.rgb565",
+      "body_outing": {
+        "mesh": "meshes/lod2/body_outing.bin",
+        "weights": "meshes/lod2/body_outing.weights"
+      },
+      "outfit_outing": {
+        "mesh": "meshes/lod2/outfit_outing.bin",
+        "weights": "meshes/lod2/outfit_outing.weights"
+      },
+      "atlas_outing": "textures/lod2/atlas_outing.rgb565",
+      "body_dress": {
+        "mesh": "meshes/lod2/body_dress.bin",
+        "weights": "meshes/lod2/body_dress.weights"
+      },
+      "outfit_dress": {
+        "mesh": "meshes/lod2/outfit_dress.bin",
+        "weights": "meshes/lod2/outfit_dress.weights"
+      },
+      "atlas_dress": "textures/lod2/atlas_dress.rgb565",
+      "body_pajamas": {
+        "mesh": "meshes/lod2/body_pajamas.bin",
+        "weights": "meshes/lod2/body_pajamas.weights"
+      },
+      "outfit_pajamas": {
+        "mesh": "meshes/lod2/outfit_pajamas.bin",
+        "weights": "meshes/lod2/outfit_pajamas.weights"
+      },
+      "atlas_pajamas": "textures/lod2/atlas_pajamas.rgb565",
+      "body_uniform": {
+        "mesh": "meshes/lod2/body_uniform.bin",
+        "weights": "meshes/lod2/body_uniform.weights"
+      },
+      "outfit_uniform": {
+        "mesh": "meshes/lod2/outfit_uniform.bin",
+        "weights": "meshes/lod2/outfit_uniform.weights"
+      },
+      "atlas_uniform": "textures/lod2/atlas_uniform.rgb565",
+      "body_uniform_summer": {
+        "mesh": "meshes/lod2/body_uniform_summer.bin",
+        "weights": "meshes/lod2/body_uniform_summer.weights"
+      },
+      "outfit_uniform_summer": {
+        "mesh": "meshes/lod2/outfit_uniform_summer.bin",
+        "weights": "meshes/lod2/outfit_uniform_summer.weights"
+      },
+      "atlas_uniform_summer": "textures/lod2/atlas_uniform_summer.rgb565",
+      "body_uniform_scarf": {
+        "mesh": "meshes/lod2/body_uniform_scarf.bin",
+        "weights": "meshes/lod2/body_uniform_scarf.weights"
+      },
+      "outfit_uniform_scarf": {
+        "mesh": "meshes/lod2/outfit_uniform_scarf.bin",
+        "weights": "meshes/lod2/outfit_uniform_scarf.weights"
+      },
+      "atlas_uniform_scarf": "textures/lod2/atlas_uniform_scarf.rgb565",
+      "body_outing_winter": {
+        "mesh": "meshes/lod2/body_outing_winter.bin",
+        "weights": "meshes/lod2/body_outing_winter.weights"
+      },
+      "outfit_outing_winter": {
+        "mesh": "meshes/lod2/outfit_outing_winter.bin",
+        "weights": "meshes/lod2/outfit_outing_winter.weights"
+      },
+      "atlas_outing_winter": "textures/lod2/atlas_outing_winter.rgb565",
+      "atlas_outing_winter_plain": "textures/lod2/atlas_outing_winter_plain.rgb565"
+    }
+  },
+  "patch": {
+    "256": {
+      "rect": [
+        56,
+        32,
+        147,
+        56
+      ],
+      "data": {
+        "neutral": "expressions/256/neutral.rgb565",
+        "half": "expressions/256/half.rgb565",
+        "closed": "expressions/256/closed.rgb565",
+        "happy": "expressions/256/happy.rgb565",
+        "sleepy": "expressions/256/sleepy.rgb565",
+        "left": "expressions/256/left.rgb565",
+        "right": "expressions/256/right.rgb565",
+        "up": "expressions/256/up.rgb565",
+        "down": "expressions/256/down.rgb565",
+        "shy": "expressions/256/shy.rgb565",
+        "surprised": "expressions/256/surprised.rgb565",
+        "thinking": "expressions/256/thinking.rgb565",
+        "pleased": "expressions/256/pleased.rgb565"
+      }
+    },
+    "512": {
+      "rect": [
+        111,
+        64,
+        291,
+        110
+      ],
+      "data": {
+        "neutral": "expressions/512/neutral.rgb565",
+        "half": "expressions/512/half.rgb565",
+        "closed": "expressions/512/closed.rgb565",
+        "happy": "expressions/512/happy.rgb565",
+        "sleepy": "expressions/512/sleepy.rgb565",
+        "left": "expressions/512/left.rgb565",
+        "right": "expressions/512/right.rgb565",
+        "up": "expressions/512/up.rgb565",
+        "down": "expressions/512/down.rgb565",
+        "shy": "expressions/512/shy.rgb565",
+        "surprised": "expressions/512/surprised.rgb565",
+        "thinking": "expressions/512/thinking.rgb565",
+        "pleased": "expressions/512/pleased.rgb565"
+      }
+    }
+  },
+  "coordinate_system": "right-handed, z up, -y forward",
+  "viewer_sha256": "1bb80a39b955e3ba6961c0762195e97524a5c981d2457b924e68290b8cf40be3"
+}

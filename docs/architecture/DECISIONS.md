@@ -14,7 +14,7 @@
 
 以下は、分ける前に現行デモと rev.3 を比べた記録。
 
-通常会話は現行どおり LLM 1回を基本とする。Memory を探す場合は、引き継ぎ資料と同じく、まず検索条件を作り、Rauna が記憶を取得し、必要に応じて取得した根拠を使って LLM で返答を作る。根拠が見つからない場合などは、Rauna の定型文で返せる。返答に使う根拠の選択、事実性の検証、保存は Rauna が担う。 [現行の会話処理](../../workers/milna/src/index.ts) · [rev.3](../../handover_from_gpt/20271217_2_RAUNA_IMPLEMENTATION_SPEC_REV3.md)
+通常会話は現行どおり LLM 1回を基本とする。Memory を探す場合は、引き継ぎ資料と同じく、まず検索条件を作り、Rauna が記憶を取得し、必要に応じて取得した根拠を使って LLM で返答を作る。根拠が見つからない場合などは、Rauna の定型文で返せる。返答に使う根拠の選択、事実性の検証、保存は Rauna が担う。 [現行の会話処理](../../workers/milna/src/index.ts) · [rev.3](../../handover/20271217_2_RAUNA_IMPLEMENTATION_SPEC_REV3.md)
 
 | 観点 | 現行の Mac デモ | rev.3 §10.3 |
 | --- | --- | --- |

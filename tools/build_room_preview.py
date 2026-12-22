@@ -11,7 +11,7 @@ from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "assets" / "room"
-HANDOFF = ROOT / "handover_from_gpt" / "milna" / "Milna_B18_4_Codex"
+HANDOFF = ROOT / "handover" / "milna" / "Milna_B18_4_Codex"
 
 
 def write_background():
