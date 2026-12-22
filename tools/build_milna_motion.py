@@ -10,7 +10,7 @@ import sys
 from build_room_preview import trim
 
 ROOT = Path(__file__).resolve().parents[1]
-HANDOFF = ROOT / "handover_from_gpt" / "milna" / "Milna_B18_4_Codex"
+HANDOFF = ROOT / "handover" / "milna" / "Milna_B18_4_Codex"
 SOURCE = HANDOFF / "source"
 OUTPUT = ROOT / "assets" / "milna"
 A3D_TOOLS = Path.home() / "Workspace" / "rauna-3d-lab" / "a3d" / "tools"

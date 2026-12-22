@@ -6,10 +6,10 @@
 
 | 資料 | 実装で参照する内容 |
 |---|---|
-| [UI引き継ぎ](../handover_from_gpt/Rauna_UI_handover.md)・[画面SVG](../handover_from_gpt/rauna_codex_handover/svg/) | 画面遷移、時計、設定、通知、入力。本体情報の E5 署名は提供されたパスを使う |
-| [LINE引き継ぎ](../handover_from_gpt/Rauna_LINE_handover.md) | Workers・D1 と端末の同期、許可済み家族への送受信、キャッシュ、重複排除 |
-| [暦資料](../handover_from_gpt/rauna_codex_handover/reference/Rauna_time_calendar.md)・[エラ文字](../handover_from_gpt/rauna_codex_handover/reference/Rauna_ela_standard_v040.md)・[世界設定](../worldbuilding/README.md) | ラウナの暦、書体、ミルナの生活 |
-| [ミルナ B18.4](../handover_from_gpt/milna/Milna_B18_4_Codex_handover.md)・[素材仕様](../handover_from_gpt/milna/Milna_B18_4_Codex/docs/FORMAT.md) | 承認済みの外見と動作、GLB と原本の収録範囲 |
+| [UI引き継ぎ](../handover/20261210_Rauna_UI_handover.md)・[画面SVG](../handover/rauna_codex_handover/svg/) | 画面遷移、時計、設定、通知、入力。本体情報の E5 署名は提供されたパスを使う |
+| [LINE引き継ぎ](../handover/20261210_Rauna_LINE_handover.md) | Workers・D1 と端末の同期、許可済み家族への送受信、キャッシュ、重複排除 |
+| [暦資料](../handover/rauna_codex_handover/reference/Rauna_time_calendar.md)・[エラ文字](../handover/rauna_codex_handover/reference/Rauna_ela_standard_v040.md)・[世界設定](../worldbuilding/README.md) | ラウナの暦、書体、ミルナの生活 |
+| [ミルナ B18.4](../handover/milna/Milna_B18_4_Codex_handover.md)・[素材仕様](../handover/milna/Milna_B18_4_Codex/docs/FORMAT.md) | 承認済みの外見と動作、GLB と原本の収録範囲 |
 | ローカルの `~/Workspace/rauna-3d-lab` | ESP32-S3 と Mac の描画サンプル。下記のパスはこのサンプル内を指す |
 
 ## 描画サンプルの現状

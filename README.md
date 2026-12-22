@@ -2,15 +2,13 @@
 
 magical pet for my daughter
 
-## ファイル構成
-
-handover_from_gptディレクトリはGPTと議論した結果をCodex向けにまとめたもの
-
 ## 開発資料
 
 - [作業記録](docs/development-log.md)
 - [ミルナの生活シミュレーションと会話の開発計画](docs/development-plan.md)
 - [V1 基本設計](docs/architecture.md)
+- [設計判断の記録](docs/architecture/DECISIONS.md)
+- [引き継ぎ資料](handover/)
 
 ## 世界設定資料
 

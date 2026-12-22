@@ -57,7 +57,8 @@ Rust では `firmware/` と `simulator/` が共通クレートに依存し、`cr
 - [V1 基本設計](docs/architecture.md)
 - [生活シミュレーションと会話の開発計画](docs/development-plan.md)
 - [設計判断の記録](docs/architecture/DECISIONS.md)
-- [実装仕様書 rev.3](handover_from_gpt/20271217_2_RAUNA_IMPLEMENTATION_SPEC_REV3.md)（ローカルの引き継ぎ資料）
+- [実装仕様書 rev.3](handover/20271217_2_RAUNA_IMPLEMENTATION_SPEC_REV3.md)
+- [実装仕様書 rev.3 と現行実装の照合](docs/rauna-rev3-review.md)
 - [世界設定資料](worldbuilding/README.md)
 - [端末接続](docs/milna-device-connection.md)
 

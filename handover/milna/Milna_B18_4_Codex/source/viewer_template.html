@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ミルナ 3Dモデル閲覧用</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#ebe7dd;color:#26363a;font-family:system-ui,-apple-system,"Noto Sans",sans-serif}main{max-width:620px;margin:auto;padding:22px 16px 32px}h1{font-size:24px;margin:0 0 5px}p{font-size:14px;line-height:1.6;margin:4px 0 15px}.panel{padding:14px;background:#f8f6ef;border:1px solid #ceccc1;border-radius:18px;box-shadow:0 6px 20px #243c3d15}canvas{display:block;width:100%;height:auto;aspect-ratio:1;border-radius:50%;background:#273b40;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}.hint{margin:12px 0 8px;text-align:center;font-size:13px;color:#516366}.controls{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 0}button{font:inherit;font-size:13px;font-weight:600;padding:10px 14px;border-radius:8px;border:1px solid #b9c2b9;background:#fff;color:#284348;cursor:pointer}button.active{background:#284c4b;border-color:#284c4b;color:#fff}label{display:flex;align-items:center;gap:12px;font-size:13px;font-weight:600;padding:4px 10px 12px}input{flex:1;accent-color:#47766d}.meta{margin-top:14px;font-size:12px;color:#596767}.status{display:none;padding:12px;border:1px solid #ae7f67;border-radius:6px;background:#fff4df}.footer{font-size:12px;color:#607173;margin-top:13px;text-align:center}
+.motion-title{text-align:center;font-size:13px;color:#516366;font-weight:600;margin-top:12px}#motions button{padding:12px 14px}select{font:inherit;flex:1;padding:8px;border:1px solid #b9c2b9;border-radius:8px;background:#fff;color:#284348}.controls{margin:10px 0}.activity{text-align:center;background:#e6eadf;color:#34544a;border-radius:12px;padding:9px;font-size:13px;font-weight:600;margin:9px 0}#touchModes button{min-width:110px}canvas{cursor:pointer}</style>
+</head>
+<body><main>
+<h1>ミルナ B18.4 · ミルナの暮らし</h1>
+<p id="modelInfo">共通骨格・衣装分離 · 標準版 LOD1 · 6,348三角形</p>
+<div class="panel">
+<canvas id="view" width="466" height="466" aria-label="回転できるミルナ B18.4 · 口の動き"></canvas>
+<div class="status" id="status"></div>
+<div class="hint">タップすると挨拶や喜びを返します。指でなで続けると、離した後にお礼の仕草をします。</div>
+<div class="motion-title">衣装を切り替える（7着＋マフラー）</div><div class="controls"><button id="outfit_home" class="active">01 部屋着</button><button id="outfit_outing">02 お出かけ着</button><button id="outfit_dress">03 ワンピース</button><button id="outfit_pajamas">04 パジャマ</button><button id="outfit_uniform">05 冬制服</button><button id="outfit_uniform_summer">06 夏制服</button><button id="outfit_outing_winter">07 冬のお出かけ着</button><button id="boaToggle" disabled>ボア ON</button><button id="scarfToggle">マフラー OFF</button></div><div class="controls" id="touchModes"><button id="touch" class="active">ふれあう</button><button id="rotate">回転する</button></div><div id="activity" class="activity" aria-live="polite">いつものミルナ</div><label for="speedProfile">動きの速さ <select id="speedProfile"><option value="normal">従来の速さ（B15）</option><option value="balanced" selected>自然な速さ（おすすめ）</option><option value="lively">軽快な速さ</option></select></label><p id="speedHint" style="text-align:center;margin:0 0 10px;font-size:12px">反応は速め、睡眠中の呼吸・瞬きは従来どおり。</p><div class="motion-title">ミルナの暮らし</div><div class="controls"><button id="lifeAuto" class="active" aria-pressed="true">自発的な生活 ON</button><button data-motion="read_book">読書する</button><button data-motion="eat_snack">おやつを食べる</button><button data-motion="study">勉強する</button><button data-motion="draw_picture">お絵描きする</button><button data-motion="window_watch">窓の外を眺める</button><button data-motion="daily_walk">お散歩する</button></div><div class="hint">本やノート、おやつ、小さな窓を使う生活動作の試作です。</div><div class="motion-title">ミルナからのふれあい</div><div class="controls"><button id="socialAuto" class="active" aria-pressed="true">自発的なふれあい ON</button><button data-motion="notice_hello">気づいて挨拶</button><button data-motion="approach_friend">近寄って手を伸ばす</button><button data-motion="invite_pet">なでてほしい</button><button data-motion="thank_pet">なでなで、ありがとう</button></div><div class="hint">操作しなくても時々ミルナから反応します。睡眠・座る状態は維持します。</div><div class="motion-title">毎日のしぐさ・全身の感情（座る・眠るは続けます）</div><div class="controls" id="motions"><button data-motion="idle" class="active">立つ・起きる</button><button data-motion="walk">歩く</button><button data-motion="sit">座る</button><button data-motion="stretch">伸び〜</button><button data-motion="sleep">すやすや眠る</button><button data-motion="wave">手を振る</button><button data-motion="cheer">両手で喜ぶ</button><button data-motion="step">足踏み</button><button data-motion="reach">手を差し出す</button><button data-motion="call">こっち見て！</button><button data-motion="happy">うれしい</button><button data-motion="sleepy">ねむい</button><button data-motion="look">きょろきょろ</button><button data-motion="pet">なでなで</button><button data-motion="ear_left">左耳がぴくっ</button><button data-motion="ear_right">右耳がぴくっ</button><button data-motion="curious">なあに？</button><button data-motion="relax">ほっとする</button><button data-motion="gaze_scan">目で追う・見回す</button><button data-motion="shy">照れる</button><button data-motion="surprised">びっくり</button><button data-motion="thinking">考える</button><button data-motion="pleased">満足そう</button><button data-motion="static">静止</button></div><div class="controls"><button id="pause">一時停止</button><button id="reset">最初から</button></div><label>口の動き <select id="mouthMode"><option value="auto">しぐさに連動</option><option value="closed">閉じる（従来）</option><option value="open">開ける</option><option value="talk">おしゃべり（無音）</option><option value="smile">開口笑顔</option><option value="chew">もぐもぐ</option><option value="yawn">あくび</option><option value="surprise">驚き</option></select></label><label>表情のみ確認（デバッグ） <select id="expression"><option value="auto">しぐさに連動</option><option value="neutral">いつもの目</option><option value="half">半目（瞬き途中）</option><option value="closed">閉じ目</option><option value="happy">にっこり</option><option value="sleepy">眠そう</option><option value="left">左を見る</option><option value="right">右を見る</option><option value="up">上を見る</option><option value="down">下を見る</option><option value="shy">照れ顔</option><option value="surprised">きょとん</option><option value="thinking">考え中</option><option value="pleased">満足</option></select></label><div class="controls" aria-label="モデル詳細度"><button id="lod1" class="active">標準 · 6,348面</button><button id="lod2">軽量 · 3,804面</button></div>
+<div class="controls" id="angles"><button data-angle="0">正面</button><button data-angle="30">斜め</button><button data-angle="90">横</button><button data-angle="180">背面</button><button data-angle="270">反対側</button></div>
+<div class="controls"><button id="full" class="active">全身</button><button id="face">顔アップ</button><button id="spin">自動回転</button><button id="paw">肉球を見る</button></div>
+<label for="zoom">拡大<input type="range" id="zoom" min="0.8" max="2.0" value="1.0" step="0.05"></label>
+</div>
+<div class="meta">B18.4：6つの生活動作と小物の試作を追加。既存の27動作・7衣装・骨格を維持。冬のお出かけ着はボア襟ありを初期設定。WebGL試作。ESP32-S3・A3Dは未検証。</div>
+<div class="footer">Rauna · Milna B18.4</div>
+</main>
+<script>
+(function(){
+const canvas=document.getElementById('view'),status=document.getElementById('status');
+function fail(s){status.style.display="block";status.textContent=s;}
+function decode(s){let b=atob(s),r=new Uint8Array(b.length);for(let i=0;i<b.length;i++)r[i]=b.charCodeAt(i);return r;}
+const RIG=__MILNA_RIG__;
+const PATCH=__MILNA_PATCH__;
+let gl=canvas.getContext('webgl',{alpha:false,antialias:true,depth:true,preserveDrawingBuffer:true});
+if(!gl){fail('このブラウザはWebGLによる3D描画に対応していません。MacのBlenderでもモデルを確認できます。');return;}
+try{
+let idx=new Uint16Array(0);
+function parseMesh(encoded){
+const mesh=decode(encoded),dv=new DataView(mesh.buffer);
+if(String.fromCharCode(...mesh.slice(0,4))!=='MLN1')throw Error('メッシュの形式が不正です');
+const V=dv.getUint32(4,true),T=dv.getUint32(8,true),S=dv.getUint32(12,true),verts=new Float32Array(V*8);
+if(S!==14||mesh.length!==16+V*S+T*6)throw Error('メッシュの長さが不正です');
+for(let i=0;i<V;i++){const p=16+i*S,j=i*8;for(let k=0;k<3;k++)verts[j+k]=dv.getInt16(p+k*2,true)/4096;for(let k=0;k<3;k++)verts[j+3+k]=dv.getInt8(p+6+k)/127;verts[j+6]=dv.getUint16(p+10,true)/65535;verts[j+7]=dv.getUint16(p+12,true)/65535;}
+let ii=new Uint16Array(T*3);for(let i=0;i<ii.length;i++)ii[i]=dv.getUint16(16+V*S+i*2,true);
+return {verts,idx:ii,T};
+}
+function parseTexture(encoded,size){
+const tx=decode(encoded),td=new DataView(tx.buffer),tex=new Uint16Array(size*size);
+if(tx.length!==size*size*2)throw Error('テクスチャの長さが不正です');
+for(let i=0;i<tex.length;i++)tex[i]=td.getUint16(i*2,true);
+return tex;
+}
+function shader(type,src){let sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;}
+const vertex=`attribute vec3 p;attribute vec3 n;attribute vec2 uv;attribute vec3 skin;uniform mat4 bones[18];uniform mediump float garmentPass;uniform mediump vec2 mouth;uniform vec4 camera;uniform vec2 sc;uniform vec3 target;varying vec2 vuv;varying float light;
+mat4 pick(float i){if(i<0.5)return bones[0];if(i<1.5)return bones[1];if(i<2.5)return bones[2];if(i<3.5)return bones[3];if(i<4.5)return bones[4];if(i<5.5)return bones[5];if(i<6.5)return bones[6];if(i<7.5)return bones[7];if(i<8.5)return bones[8];if(i<9.5)return bones[9];if(i<10.5)return bones[10];if(i<11.5)return bones[11];if(i<12.5)return bones[12];if(i<13.5)return bones[13];if(i<14.5)return bones[14];if(i<15.5)return bones[15];if(i<16.5)return bones[16];return bones[17];}
+
+float mouthX(vec2 t){return abs(t.x-.5)/.030;}
+float mouthTop(float q){return .334+.014*sin(3.14159265*clamp(q,0.,1.))-.005*q;}
+float mouthGap(float q,vec2 m){
+ float top=mouthTop(q), arc=pow(max(0.,1.-q*q),mix(.78,.48,m.y));
+ float legacy=m.x*max(0.,.329+.061*arc-top);
+ float bottom=.329+(.005+.056*m.x)*arc;
+ return mix(legacy,max(0.,bottom-top),smoothstep(.16,.42,m.x));
+}
+float mouthY(vec2 t,vec2 m){float q=mouthX(t);return (t.y-mouthTop(q))/max(.0004,mouthGap(q,m));}
+float mouthBlend(vec2 m){return smoothstep(.008,.12,m.x);}
+float mouthEdge(vec2 t,vec2 m){float q=mouthX(t),top=mouthTop(q),bot=top+mouthGap(q,m);return (1.-smoothstep(.94,1.01,q))*smoothstep(top-.0012,top+.0012,t.y)*(1.-smoothstep(bot-.0015,bot+.0015,t.y));}
+void main(){mat4 A=pick(skin.x);mat4 B=pick(skin.y);vec3 mp=p;vec2 t=vec2(uv.x,1.-uv.y);if(garmentPass<.5 && p.z>1.8 && p.y<-.35){float q=mouthX(t),y=mouthY(t,mouth),top=mouthTop(q);float gate=(1.-smoothstep(.85,1.3,q))*smoothstep(top+.001,top+.009,t.y)*(1.-smoothstep(.382,.407,t.y));float bowl=mouthEdge(t,mouth)*sin(3.14159265*clamp(y,0.,1.));mp.y+=.088*mouth.x*bowl;mp.z-=.053*mouth.x*gate;vec2 tc=vec2((t.x-.5)/.017,(y-.76)/.22);float tongue=exp(-dot(tc,tc));mp.y-=.028*mouth.x*tongue*bowl;}vec3 pp=(A*vec4(mp,1.0)*skin.z+B*vec4(mp,1.0)*(1.0-skin.z)).xyz;vec3 nn=normalize((A*vec4(n,0.0)*skin.z+B*vec4(n,0.0)*(1.0-skin.z)).xyz);if(garmentPass>0.5){float d=pp.z-0.008;if(d<0.012){pp.z=d<=-0.012?0.008:0.008+(d+0.012)*(d+0.012)/0.048;}}vec3 q=pp-target;float sa=camera.x,ca=camera.y,se=camera.z,ce=camera.w;
+float x=ca*q.x+sa*q.y;float y=-sa*se*q.x+ca*se*q.y+ce*q.z;float z=-sa*ce*q.x+ca*ce*q.y-se*q.z;
+gl_Position=vec4(x*sc.x,y*sc.y,z/5.0,1.0);
+vuv=vec2(uv.x,1.0-uv.y);float ambient=mix(.73,.81,smoothstep(1.63,1.70,p.z));light=ambient+(1.0-ambient)*max(0.0,dot(nn,normalize(vec3(-.316,-.691,.652))));}`;
+const fragment=`precision mediump float;uniform sampler2D atlas;uniform mediump vec2 mouth;uniform mediump float garmentPass;varying vec2 vuv;varying float light;
+
+float mouthX(vec2 t){return abs(t.x-.5)/.030;}
+float mouthTop(float q){return .334+.014*sin(3.14159265*clamp(q,0.,1.))-.005*q;}
+float mouthGap(float q,vec2 m){
+ float top=mouthTop(q), arc=pow(max(0.,1.-q*q),mix(.78,.48,m.y));
+ float legacy=m.x*max(0.,.329+.061*arc-top);
+ float bottom=.329+(.005+.056*m.x)*arc;
+ return mix(legacy,max(0.,bottom-top),smoothstep(.16,.42,m.x));
+}
+float mouthY(vec2 t,vec2 m){float q=mouthX(t);return (t.y-mouthTop(q))/max(.0004,mouthGap(q,m));}
+float mouthBlend(vec2 m){return smoothstep(.008,.12,m.x);}
+float mouthEdge(vec2 t,vec2 m){float q=mouthX(t),top=mouthTop(q),bot=top+mouthGap(q,m);return (1.-smoothstep(.94,1.01,q))*smoothstep(top-.0012,top+.0012,t.y)*(1.-smoothstep(bot-.0015,bot+.0015,t.y));}
+void main(){vec3 col=texture2D(atlas,vuv).rgb;float b=mouthBlend(mouth);if(garmentPass<.5 && vuv.y>.315 && vuv.y<.42 && abs(vuv.x-.5)<.055){float y=mouthY(vuv,mouth);float edge=mouthEdge(vuv,mouth);vec3 inside=mix(vec3(.16,.071,.072),vec3(.37,.13,.14),smoothstep(.12,.95,y));float tongue=1.-smoothstep(.80,1.04,length(vec2((vuv.x-.5)/.017,(y-.83)/.30)));inside=mix(inside,mix(vec3(.64,.25,.28),vec3(.86,.46,.45),smoothstep(.50,.95,y)),tongue);inside=mix(inside,vec3(.33,.14,.13),smoothstep(.87,1.,y));col=mix(col,inside,edge*b);}gl_FragColor=vec4(col*light,1.0);}`;
+let program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
+let vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);
+for(let [name,num,offset] of [['p',3,0],['n',3,12],['uv',2,24]]){let a=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,num,gl.FLOAT,false,32,offset);}
+let wb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,wb);let skinLoc=gl.getAttribLocation(program,'skin');gl.enableVertexAttribArray(skinLoc);gl.vertexAttribPointer(skinLoc,3,gl.FLOAT,false,12,0);
+let boneLoc=gl.getUniformLocation(program,'bones[0]');
+let ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);
+let texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_ALIGNMENT,2);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.uniform1i(gl.getUniformLocation(program,'atlas'),0);
+gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.clearColor(.13,.19,.20,1);
+const cam=gl.getUniformLocation(program,'camera'),sc=gl.getUniformLocation(program,'sc'),target=gl.getUniformLocation(program,'target');
+let yaw=30*Math.PI/180,pitch=3*Math.PI/180,zoom=1,portrait=false,spinning=false,raf=0,prevTime=0;
+// Milna B9 — persistent daily states and reversible transitions.
+const SPEED_PROFILES=__MILNA_SPEED_PROFILES__;
+Object.assign(SPEED_PROFILES.normal,{notice_hello:1,approach_friend:1,invite_pet:1,thank_pet:1});
+Object.assign(SPEED_PROFILES.balanced,{notice_hello:1.25,approach_friend:1.20,invite_pet:1.15,thank_pet:1.1});
+Object.assign(SPEED_PROFILES.lively,{notice_hello:1.45,approach_friend:1.35,invite_pet:1.30,thank_pet:1.2});
+function makeMilnaController(rig,rng=Math.random){
+  let speedProfile='balanced';
+  const rate=name=>SPEED_PROFILES[speedProfile][name]??1;
+  function setSpeedProfile(name){if(Object.prototype.hasOwnProperty.call(SPEED_PROFILES,name))speedProfile=name;return speedProfile;}
+  function advanceAction(a,dt){const d=(rig.daily_states||{})[a.name],r=rate(a.name);if(!d)return a.t+dt*r;if(a.t>=d.entry)return a.t+dt;const realToEntry=(d.entry-a.t)/r;return dt<=realToEntry?a.t+dt*r:d.entry+(dt-realToEntry);}
+  const zero=()=>({angles:rig.bones.map(()=>[0,0,0]),x:0,y:0,z:0,focus:1.645,face:'neutral'});
+  const clamp=x=>Math.max(0,Math.min(1,x)),smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
+  const coord=(p,k)=>p[k]??(k==='focus'?1.645:0);
+  const mix=(a,b,k,face)=>({angles:a.angles.map((v,i)=>v.map((x,j)=>x+(b.angles[i][j]-x)*k)),x:coord(a,'x')+(coord(b,'x')-coord(a,'x'))*k,y:coord(a,'y')+(coord(b,'y')-coord(a,'y'))*k,z:coord(a,'z')+(coord(b,'z')-coord(a,'z'))*k,cx:coord(a,'cx')+(coord(b,'cx')-coord(a,'cx'))*k,cy:coord(a,'cy')+(coord(b,'cy')-coord(a,'cy'))*k,focus:coord(a,'focus')+(coord(b,'focus')-coord(a,'focus'))*k,near:coord(a,'near')+(coord(b,'near')-coord(a,'near'))*k,face});
+  const halfBlend=(a,b,k)=>k<.25?a:k>.75?b:((a==='happy'||a==='closed'||a==='sleepy'||b==='happy'||b==='closed'||b==='sleepy')?'half':k<.5?a:b);
+  const daily=rig.daily_states||{};
+  function sample(name,t,loop=true){
+    const c=rig.clips[name];if(!c)return zero();
+    const fps=rig.motion_fps||30,time=loop?((t%c.duration)+c.duration)%c.duration:Math.max(0,Math.min(c.duration,t));
+    const x=time*fps,i=Math.min(c.samples.length-1,Math.floor(x)),u=x-i,a=c.samples[i],b=c.samples[Math.min(i+1,c.samples.length-1)];
+    return mix(a,b,u,a.face);
+  }
+  let clock=0,idleTime=0,action=null,recovery=null,exit=null,freeze=false,hold=false,prevEvent='',socialAuto=true,nextSocial=1.4,lastSocial='',petStarted=null,petPending=false,lifeAuto=true,nextLife=7,lastLife='';
+  const random=(lo,hi)=>lo+(hi-lo)*rng();
+  let nextEvent=random(3.5,6.5),blinkAt=random(.9,2.2);
+  const events=['ear_left','ear_right','ear_left','ear_right','curious','relax','step','stretch','gaze_scan'];
+  function idle(){const p=sample('idle',idleTime),d=clock-blinkAt;p.face=d>=0&&d<.24?(d>=.065&&d<.16?'closed':'half'):'neutral';return p}
+  function dailyT(a){const d=daily[a.name];return a.t<d.entry?a.t:d.loop_start+(a.t-d.entry)%(d.loop_end-d.loop_start)}
+  function pose(){
+    if(freeze)return zero();
+    const base=idle();
+    if(exit){
+      const t=Math.max(0,exit.start-exit.t),p=sample(exit.name,t,false);
+      const k=smooth(exit.t/.25);let r=mix(exit.from,p,k,halfBlend(exit.from.face,p.face,k));
+      const end=smooth(exit.t/Math.max(.001,exit.start));
+      if(exit.name==='sleep'&&end>.70)r.face=end>.92?'neutral':'half';
+      return r;
+    }
+    if(recovery){const k=smooth(recovery.t/.45);return mix(recovery.from,base,k,halfBlend(recovery.from.face,base.face,k))}
+    if(!action)return base;
+    const persistent=daily[action.name],p=sample(action.name,persistent?dailyT(action):action.t,action.name==='pet'&&hold),entry=smooth(action.t/.28);
+    let result=mix(action.from,p,entry,halfBlend(action.from.face,p.face,entry));
+    if(action.name==='sit'&&action.t>=persistent.entry&&base.face!=='neutral')result.face=base.face;
+    if(!persistent&&!(action.name==='pet'&&hold)){const k=smooth((rig.clips[action.name].duration-action.t)/.40);result=mix(base,result,k,halfBlend(base.face,result.face,k))}
+    return result;
+  }
+  function begin(name,held=false){
+     if(name!=='pet'&&!held){petStarted=null;petPending=false;}
+     if(name!=='idle')nextSocial=clock+random(14,23);
+    if(name==='static'){freeze=true;action=null;recovery=null;exit=null;hold=false;return}
+    if(!rig.clips[name]&&name!=='idle')return;
+    if(exit){exit.next=name;exit.held=held;return}
+    if(action&&daily[action.name]){
+      if(name===action.name)return;
+      const from=pose(),start=Math.min(action.t,daily[action.name].entry);
+      exit={name:action.name,t:0,start,from,next:name,held};action=null;hold=false;recovery=null;return;
+    }
+    const from=pose();freeze=false;hold=held&&name==='pet';recovery=null;
+    if(name==='idle'){action=null;hold=false;recovery={from,t:0};nextEvent=clock+random(3.8,7.5);return}
+    action={name,t:0,from};
+  }
+  function release(){
+     const wasPet=hold&&action&&action.name==='pet',longPet=wasPet&&clock-(petStarted??clock)>=.65;petStarted=null;petPending=false;
+    if(exit&&exit.next==='pet'){exit.next='idle';exit.held=false;return}
+    if(!hold)return;
+    const from=pose();hold=false;action=null;recovery={from,t:0};nextEvent=clock+random(4,8);if(longPet){begin('thank_pet');action.from=from;}
+  }
+  function stroke(){if(!(hold&&action&&action.name==='pet')&&!petPending){petStarted=clock;petPending=true;begin('pet',true)}}
+   function setSocialAuto(v){socialAuto=!!v;nextSocial=clock+random(10,18);return socialAuto;}
+  function setLifeAuto(v){lifeAuto=!!v;nextLife=clock+4;return lifeAuto;}
+  function step(dt){
+    dt=Math.max(0,Math.min(.25,dt));if(!dt||freeze)return pose();
+    clock+=dt;idleTime+=dt;if(clock>blinkAt+.24)blinkAt=clock+random(2.4,5.7);
+    if(exit){exit.t+=dt*rate(exit.name);if(exit.t>=exit.start){const old=exit;exit=null;const from=sample(old.name,0,false);recovery={from,t:0};begin(old.next,old.held)}}
+    else if(recovery){recovery.t+=dt;if(recovery.t>=.45)recovery=null;}
+    if(!exit&&action){
+      action.t=advanceAction(action,dt);if(!hold&&!daily[action.name]&&action.t>=rig.clips[action.name].duration){action=null;nextEvent=clock+random(4,8)}
+    }else if(!exit&&!action&&!recovery&&lifeAuto&&clock>=nextLife){const list=['read_book','eat_snack','study','draw_picture','window_watch','daily_walk'].filter(v=>v!==lastLife);lastLife=list[Math.floor(rng()*list.length)];nextLife=clock+random(18,28);begin(lastLife)}else if(!exit&&!action&&!recovery&&socialAuto&&clock>=nextSocial){const list=['notice_hello','approach_friend','invite_pet'].filter(v=>v!==lastSocial);lastSocial=list[Math.min(list.length-1,Math.floor(rng()*list.length))];begin(lastSocial)}else if(!exit&&!action&&!recovery&&clock>=nextEvent){const list=events.filter(v=>v!==prevEvent);prevEvent=list[Math.min(list.length-1,Math.floor(rng()*list.length))];const due=nextSocial;begin(prevEvent);nextSocial=due;}
+    return pose();
+  }
+  function reset(){clock=0;idleTime=0;action=null;recovery=null;exit=null;freeze=false;hold=false;prevEvent='';petStarted=null;petPending=false;nextSocial=1.4;lastSocial='';nextLife=7;lastLife='';blinkAt=random(.9,2.2);nextEvent=random(3.5,6.5)}
+  return {step,pose,begin,stroke,release,reset,setSocialAuto,setLifeAuto,setSpeedProfile,getSpeedProfile:()=>speedProfile,state:()=>({name:freeze?'static':exit?(exit.name==='sleep'?'waking':'standing'):action?action.name:recovery?'return':'idle',held:hold,time:action?action.t:idleTime,clock})};
+}
+if(typeof module!=='undefined'&&module.exports)module.exports={makeMilnaController,SPEED_PROFILES};
+
+const ctrl=makeMilnaController(RIG);let paused=false,over='auto',faceState='',sizeNow=512,touchMode='touch';
+document.getElementById('speedProfile').onchange=e=>{const name=ctrl.setSpeedProfile(e.target.value);document.getElementById('speedHint').textContent={normal:'B15と同じ速さ。',balanced:'反応は速め、睡眠中の呼吸・瞬きは従来どおり。',lively:'反応をさらに軽快に。睡眠中の呼吸・瞬きは従来どおり。'}[name];};
+const activityNames={read_book:"読書する",eat_snack:"おやつを食べる",study:"勉強する",draw_picture:"お絵描きする",window_watch:"窓の外を眺める",daily_walk:"お散歩する",notice_hello:'気づいて手を振る',approach_friend:'近寄って手を伸ばす',invite_pet:'なでてほしそう',thank_pet:'なでなで、ありがとう！',gaze_scan:'目で追う・見回す',shy:'照れる',surprised:'びっくり',thinking:'考える',pleased:'満足そう',idle:'いつものミルナ',call:'こっちを見ている',happy:'うれしい！',sleepy:'うとうと…',look:'きょろきょろ',ear_left:'左耳がぴくっ',ear_right:'右耳がぴくっ',curious:'なあに？',pet:'なでなで、気持ちいい',relax:'ほっとひと息',return:'いつもの姿へ',static:'静止中',wave:'手を振っている',cheer:'わーい！',step:'とことこ足踏み',reach:'手を差し出している',walk:'とことこ歩く',sit:'ちょこんと座っている',stretch:'のび〜っ',sleep:'すやすや…',waking:'ゆっくり起きている',standing:'立ち上がっている'};let lastActivity='';let socialEnabled=true;document.getElementById('socialAuto').onclick=()=>{socialEnabled=ctrl.setSocialAuto(!socialEnabled);const b=document.getElementById('socialAuto');b.textContent='自発的なふれあい '+(socialEnabled?'ON':'OFF');b.classList.toggle('active',socialEnabled);b.setAttribute('aria-pressed',String(socialEnabled));};
+let lifeEnabled=true;document.getElementById('lifeAuto').onclick=()=>{lifeEnabled=ctrl.setLifeAuto(!lifeEnabled);const b=document.getElementById('lifeAuto');b.textContent='自発的な生活 '+(lifeEnabled?'ON':'OFF');b.classList.toggle('active',lifeEnabled);b.setAttribute('aria-pressed',String(lifeEnabled));};
+const patchCache={};let lastFrame=0;
+function mm(a,b){let c=new Float32Array(16);for(let col=0;col<4;col++)for(let row=0;row<4;row++)for(let k=0;k<4;k++)c[col*4+row]+=a[k*4+row]*b[col*4+k];return c;}
+function local(e,p,dz){let [x,y,z]=e.map(v=>v*Math.PI/180),a=Math.cos(x),b=Math.sin(x),c=Math.cos(y),d=Math.sin(y),f=Math.cos(z),g=Math.sin(z);
+let r=new Float32Array([f*c,g*c,-d,0,f*d*b-g*a,g*d*b+f*a,c*b,0,f*d*a+g*b,g*d*a-f*b,c*a,0,0,0,0,1]);
+r[12]=p[0]-(r[0]*p[0]+r[4]*p[1]+r[8]*p[2]);r[13]=p[1]-(r[1]*p[0]+r[5]*p[1]+r[9]*p[2]);r[14]=p[2]-(r[2]*p[0]+r[6]*p[1]+r[10]*p[2])+dz;return r;}
+function setFace(f){if(faceState===f)return;const pack=PATCH[sizeNow];let [x,y,w,h]=pack.rect;let id=sizeNow+'_'+f;if(!patchCache[id]){const raw=decode(pack.data[f]),dv=new DataView(raw.buffer),ta=new Uint16Array(raw.length/2);for(let i=0;i<ta.length;i++)ta[i]=dv.getUint16(i*2,true);patchCache[id]=ta;}gl.bindTexture(gl.TEXTURE_2D,texture);gl.texSubImage2D(gl.TEXTURE_2D,0,x,y,w,h,gl.RGB,gl.UNSIGNED_SHORT_5_6_5,patchCache[id]);faceState=f;}
+
+const mouthLoc=gl.getUniformLocation(program,'mouth');
+let mouthMode='auto';
+function mouthPose(state,mode){
+ const t=state.time, c=state.clock, name=state.name;
+ const pulse=(a,b,x)=>{if(x<=a||x>=b)return 0;let q=(x-a)/(b-a);return Math.sin(Math.PI*q)**2;};
+ if(mode==='closed')return [0,.6];
+ if(mode==='open')return [.8,.7];
+ if(mode==='smile')return [.72,1];
+ if(mode==='talk')return [.10+.60*Math.pow(Math.abs(Math.sin(c*9+.35*Math.sin(c*3))),1.6),.45+.40*Math.sin(c*5)**2];
+ if(mode==='chew')return [.12+.30*Math.sin(c*8)**2,.7];
+ if(mode==='yawn')return [.95*pulse(0,3,c%3),.23];
+ if(mode==='surprise')return [.65,.05];
+ if(name==='eat_snack'){let a=0;for(const bite of [3.20]){a=Math.max(a,.62*pulse(bite-.45,bite+.20,t));if(t>bite+.2&&t<bite+1.5)a=Math.max(a,(.10+.20*Math.sin((t-bite)*17)**2)*Math.min(1,(bite+1.5-t)*5)); }return [a,.70];}
+ if(['call','notice_hello','thank_pet','happy','cheer'].includes(name))return [.45*pulse(.15,1.85,t),.94];
+ if(name==='sleepy')return [.82*pulse(.55,2.9,t),.28];
+ if(name==='surprised')return [.62*pulse(.04,1.50,t),.06];
+ return [0,.6];
+}
+const mouthSelect=document.getElementById('mouthMode');mouthSelect.onchange=()=>{mouthMode=mouthSelect.value;draw()};
+
+function updatePose(){const p=ctrl.pose();let angles=p.angles,z=p.z,expression=p.face;
+const mp=mouthPose(ctrl.state(),mouthMode);gl.uniform2f(mouthLoc,mp[0],mp[1]);const name=ctrl.state().name;if(lastActivity!==name){lastActivity=name;document.getElementById('activity').textContent=activityNames[name]||name;document.querySelectorAll('[data-motion]').forEach(b=>b.classList.toggle('active',b.dataset.motion===name));}
+let mats=[],flat=new Float32Array(16*RIG.bones.length);for(let i=0;i<RIG.bones.length;i++){let bone=RIG.bones[i];let m=local(angles[i],bone.pivot,i===0?z:0);if(i===0){m[12]+=p.x||0;m[13]+=p.y||0;}mats[i]=bone.parent<0?m:mm(mats[bone.parent],m);flat.set(mats[i],16*i);}gl.uniformMatrix4fv(boneLoc,false,flat);setFace(over==='auto'?expression:over);return p;}
+function resume(){mouthMode='auto';mouthSelect.value='auto';paused=false;over='auto';document.getElementById('expression').value='auto';document.getElementById('pause').textContent='一時停止'}
+function chooseMotion(m){resume();if(["walk","sit","stretch","sleep","approach_friend","read_book","eat_snack","study","draw_picture","window_watch","daily_walk"].includes(m)&&portrait){portrait=false;document.getElementById("full").classList.add("active");document.getElementById("face").classList.remove("active");}ctrl.begin(m);draw()}
+document.querySelectorAll('[data-motion]').forEach(b=>b.onclick=()=>chooseMotion(b.dataset.motion));
+document.getElementById('pause').onclick=()=>{paused=!paused;document.getElementById('pause').textContent=paused?'再生':'一時停止'};
+document.getElementById('reset').onclick=()=>{ctrl.reset();resume();draw()};
+function setTouchMode(m){ctrl.release();touchMode=m;document.getElementById('touch').classList.toggle('active',m==='touch');document.getElementById('rotate').classList.toggle('active',m==='rotate');canvas.style.cursor=m==='rotate'?'grab':'pointer';draw()}
+document.getElementById('touch').onclick=()=>setTouchMode('touch');document.getElementById('rotate').onclick=()=>setTouchMode('rotate');
+document.getElementById('expression').onchange=e=>{over=e.target.value;draw()};
+
+const PARTS=__MILNA_PARTS__;
+let lodNow=1,outfitNow="home",bodyIndexCount=0;
+function loadLod(n){
+const small=n===2,size=small?256:512;
+lodNow=n;const body=PARTS[n]["body_"+outfitNow],gar=PARTS[n]['outfit_'+outfitNow],b=parseMesh(body.mesh),g=parseMesh(gar.mesh);
+const verts=new Float32Array(b.verts.length+g.verts.length);verts.set(b.verts);verts.set(g.verts,b.verts.length);
+idx=new Uint16Array(b.idx.length+g.idx.length);idx.set(b.idx);for(let i=0;i<g.idx.length;i++)idx[b.idx.length+i]=g.idx[i]+b.verts.length/8;bodyIndexCount=b.idx.length;
+const m={verts,idx,T:b.T+g.T};
+gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,m.verts,gl.STATIC_DRAW);
+const bw=decode(body.weights),gw=decode(gar.weights),rawW=new Uint8Array(bw.length+gw.length);rawW.set(bw);rawW.set(gw,bw.length);if(rawW.length!==m.verts.length/8*4)throw Error('ウェイトの長さが不正です');let attrs=new Float32Array(rawW.length/4*3);for(let i=0;i<rawW.length/4;i++){attrs[i*3]=rawW[i*4];attrs[i*3+1]=rawW[i*4+1];attrs[i*3+2]=rawW[i*4+2]/255;}gl.bindBuffer(gl.ARRAY_BUFFER,wb);gl.bufferData(gl.ARRAY_BUFFER,attrs,gl.STATIC_DRAW);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
+gl.bindTexture(gl.TEXTURE_2D,texture);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,size,size,0,gl.RGB,gl.UNSIGNED_SHORT_5_6_5,parseTexture(PARTS[n]["atlas_"+(outfitNow==='outing_winter'&&!boaOn?'outing_winter_plain':outfitNow)],size));
+sizeNow=size;faceState='';document.getElementById('modelInfo').textContent='共通骨格・衣装分離 · '+(small?'軽量版 LOD2':'標準版 LOD1')+' · '+m.T.toLocaleString('ja-JP')+'三角形';
+document.getElementById('lod1').classList.toggle('active',!small);
+document.getElementById('lod2').classList.toggle('active',small);
+draw();
+}
+const wardrobeNames=['home','outing','dress','pajamas','uniform','uniform_summer','outing_winter'];
+let scarfOn=false, boaOn=true;
+function chooseOutfit(name){if(!wardrobeNames.includes(name))return;outfitNow=name==='uniform'&&scarfOn?'uniform_scarf':name;for(const n of wardrobeNames)document.getElementById('outfit_'+n).classList.toggle('active',n===name);const s=document.getElementById('scarfToggle');s.disabled=name!=='uniform';s.textContent='マフラー '+(name==='uniform'&&scarfOn?'ON':'OFF');s.classList.toggle('active',name==='uniform'&&scarfOn);const bt=document.getElementById('boaToggle');bt.disabled=name!=='outing_winter';bt.textContent='ボア '+(boaOn?'ON':'OFF');loadLod(lodNow);}
+for(const n of wardrobeNames)document.getElementById('outfit_'+n).onclick=()=>chooseOutfit(n);
+document.getElementById('scarfToggle').onclick=()=>{if(outfitNow==='uniform'||outfitNow==='uniform_scarf'){scarfOn=!scarfOn;chooseOutfit('uniform');}};
+document.getElementById('scarfToggle').disabled=true;document.getElementById('boaToggle').onclick=()=>{if(outfitNow==='outing_winter'){boaOn=!boaOn;chooseOutfit('outing_winter');}};
+document.getElementById('lod1').onclick=()=>loadLod(1);
+document.getElementById('lod2').onclick=()=>loadLod(2);
+
+const shadowV=`attribute vec2 p;varying vec2 q;void main(){q=p;gl_Position=vec4(p,0.0,1.0);}`;
+const shadowF=`precision mediump float;varying vec2 q;uniform vec4 oval;void main(){vec2 v=(q-oval.xy)/oval.zw;float a=max(0.,1.-dot(v,v));gl_FragColor=vec4(.075,.12,.13,a*a*.55);}`;
+const shadowProgram=gl.createProgram();gl.attachShader(shadowProgram,shader(gl.VERTEX_SHADER,shadowV));gl.attachShader(shadowProgram,shader(gl.FRAGMENT_SHADER,shadowF));gl.linkProgram(shadowProgram);if(!gl.getProgramParameter(shadowProgram,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(shadowProgram));
+const shadowBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,shadowBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+const shadowPos=gl.getAttribLocation(shadowProgram,'p'),shadowOval=gl.getUniformLocation(shadowProgram,'oval');
+function shadow(p,span,focus){
+ const lie=Math.abs(Math.sin(p.angles[0][1]*Math.PI/180)),x=(p.x||0)+1.38*lie-(p.cx||0),y=(p.y||0)-(p.cy||0);
+ let a=Math.cos(yaw)*(x-.10)+Math.sin(yaw)*y,b=-Math.sin(yaw)*Math.sin(pitch)*(x-.1)+Math.cos(yaw)*Math.sin(pitch)*y-Math.cos(pitch)*focus;
+ gl.useProgram(shadowProgram);gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.bindBuffer(gl.ARRAY_BUFFER,shadowBuf);gl.enableVertexAttribArray(shadowPos);gl.vertexAttribPointer(shadowPos,2,gl.FLOAT,false,0,0);
+ gl.uniform4f(shadowOval,a*2/span,b*2/span,(.85+.77*lie)*2/span,(.09+.25*Math.abs(Math.sin(pitch))+.06*lie)*2/span);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.disableVertexAttribArray(shadowPos);gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.useProgram(program);
+ gl.bindBuffer(gl.ARRAY_BUFFER,vb);for(let [name,num,offset] of [['p',3,0],['n',3,12],['uv',2,24]]){let a=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,num,gl.FLOAT,false,32,offset);}gl.bindBuffer(gl.ARRAY_BUFFER,wb);gl.enableVertexAttribArray(skinLoc);gl.vertexAttribPointer(skinLoc,3,gl.FLOAT,false,12,0);
+}
+
+const LIFE_PROPS=__MILNA_LIFE_PROPS__;
+const propV=`attribute vec3 p;attribute vec3 color;uniform vec4 camera;uniform vec2 sc;uniform vec3 target;uniform mat4 model;varying vec3 rgb;void main(){vec3 q=(model*vec4(p,1.)).xyz-target;float sa=camera.x,ca=camera.y,se=camera.z,ce=camera.w;gl_Position=vec4((ca*q.x+sa*q.y)*sc.x,(-sa*se*q.x+ca*se*q.y+ce*q.z)*sc.y,(-sa*ce*q.x+ca*ce*q.y-se*q.z)/5.,1.);rgb=color;}`;
+const propF=`precision mediump float;varying vec3 rgb;void main(){gl_FragColor=vec4(rgb,1.);}`;
+const propProgram=gl.createProgram();gl.attachShader(propProgram,shader(gl.VERTEX_SHADER,propV));gl.attachShader(propProgram,shader(gl.FRAGMENT_SHADER,propF));gl.linkProgram(propProgram);if(!gl.getProgramParameter(propProgram,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(propProgram));
+const propBuf={};for(const [id,v] of Object.entries(LIFE_PROPS.meshes)){let b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW);propBuf[id]={b,n:v.length/6};}
+function drawProps(span,focus,p){const state=ctrl.state(),tr=LIFE_PROPS.tracks[state.name];if(!tr||portrait)return;const frame=tr[Math.min(tr.length-1,Math.max(0,Math.round(state.time*LIFE_PROPS.fps)))];if(!frame.length)return;gl.useProgram(propProgram);const pa=gl.getAttribLocation(propProgram,'p'),co=gl.getAttribLocation(propProgram,'color');gl.uniform4f(gl.getUniformLocation(propProgram,'camera'),Math.sin(yaw),Math.cos(yaw),Math.sin(pitch),Math.cos(pitch));gl.uniform2f(gl.getUniformLocation(propProgram,'sc'),2/span,2/span);gl.uniform3f(gl.getUniformLocation(propProgram,'target'),.10+(p.cx||0),p.cy||0,focus);for(const item of frame){const mat=local(item.rot,[0,0,0],0);for(let j=0;j<12;j++)mat[j]*=item.scale;mat[12]=item.pos[0];mat[13]=item.pos[1];mat[14]=item.pos[2];gl.uniformMatrix4fv(gl.getUniformLocation(propProgram,'model'),false,mat);const a=propBuf[item.mesh];gl.bindBuffer(gl.ARRAY_BUFFER,a.b);gl.enableVertexAttribArray(pa);gl.vertexAttribPointer(pa,3,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(co);gl.vertexAttribPointer(co,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.TRIANGLES,0,a.n);}gl.disableVertexAttribArray(pa);gl.disableVertexAttribArray(co);gl.useProgram(program);gl.bindBuffer(gl.ARRAY_BUFFER,vb);for(let [name,num,offset] of [['p',3,0],['n',3,12],['uv',2,24]]){let a=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,num,gl.FLOAT,false,32,offset);}gl.bindBuffer(gl.ARRAY_BUFFER,wb);gl.enableVertexAttribArray(skinLoc);gl.vertexAttribPointer(skinLoc,3,gl.FLOAT,false,12,0);}
+
+const garmentPassLoc=gl.getUniformLocation(program,"garmentPass");
+function draw(){const p=updatePose();gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);let span=(portrait?2.08:ctrl.state().name==='window_watch'?4.4:3.72)/zoom*(1-.12*(p.near||0)*Math.max(0,Math.cos(yaw)));let focus=portrait?2.50:(p.focus??1.645);if(!portrait)shadow(p,span,focus);gl.uniform4f(cam,Math.sin(yaw),Math.cos(yaw),Math.sin(pitch),Math.cos(pitch));gl.uniform2f(sc,2/span,2/span);gl.uniform3f(target,portrait?0:(.10+(p.cx||0)),portrait?0:(p.cy||0),focus);gl.uniform1f(garmentPassLoc,0);gl.drawElements(gl.TRIANGLES,bodyIndexCount,gl.UNSIGNED_SHORT,0);gl.uniform1f(garmentPassLoc,1);gl.drawElements(gl.TRIANGLES,idx.length-bodyIndexCount,gl.UNSIGNED_SHORT,bodyIndexCount*2);drawProps(span,focus,p);}
+function stop(){spinning=false;document.getElementById('spin').classList.remove('active')}
+function tick(t){let dt=prevTime?Math.min(100,t-prevTime):0;prevTime=t;if(!paused)ctrl.step(dt/1000);if(spinning)yaw+=dt*.00045;if(t-lastFrame>=30){draw();lastFrame=t}raf=requestAnimationFrame(tick)}
+document.querySelectorAll('[data-angle]').forEach(b=>b.addEventListener('click',()=>{stop();yaw=Number(b.dataset.angle)*Math.PI/180;pitch=3*Math.PI/180;draw()}));
+document.getElementById('full').onclick=()=>{portrait=false;document.getElementById('full').classList.add('active');document.getElementById('face').classList.remove('active');draw()};
+document.getElementById('face').onclick=()=>{portrait=true;document.getElementById('face').classList.add('active');document.getElementById('full').classList.remove('active');draw()};
+document.getElementById('paw').onclick=()=>{stop();portrait=false;document.getElementById('full').classList.add('active');document.getElementById('face').classList.remove('active');yaw=60*Math.PI/180;pitch=-36*Math.PI/180;chooseMotion('wave')};
+document.getElementById('spin').onclick=()=>{if(spinning){stop();return;}spinning=true;document.getElementById('spin').classList.add('active')};
+document.getElementById('zoom').oninput=e=>{zoom=Number(e.target.value);draw()};
+let pointer=null,lastX=0,lastY=0,path=0,stroking=false,tapCount=0;
+canvas.addEventListener('pointerdown',e=>{if(pointer!==null)return;stop();pointer=e.pointerId;lastX=e.clientX;lastY=e.clientY;path=0;stroking=false;canvas.setPointerCapture(pointer)});
+canvas.addEventListener('pointermove',e=>{if(pointer!==e.pointerId)return;const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;path+=Math.hypot(dx,dy);
+if(touchMode==='rotate'){yaw+=dx*.013;pitch=Math.max(-.65,Math.min(.65,pitch+dy*.008));draw()}
+else if(!stroking&&path>Math.max(8,canvas.getBoundingClientRect().width*.024)){stroking=true;resume();ctrl.stroke();draw()}});
+function end(e){if(e.pointerId!==pointer)return;pointer=null;if(stroking){ctrl.release();stroking=false;draw()}else if(e.type==='pointerup'&&touchMode==='touch'&&path<12)chooseMotion(['notice_hello','invite_pet','happy'][tapCount++%3])}
+canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',end);canvas.addEventListener('lostpointercapture',end);
+canvas.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.8,Math.min(2,zoom*Math.exp(-e.deltaY*.0015)));document.getElementById('zoom').value=zoom;draw()},{passive:false});
+loadLod(1);document.documentElement.dataset.ready='true';raf=requestAnimationFrame(tick);
+}catch(e){fail('3D表示に失敗しました：'+e.message);console.error(e)}
+})();
+</script></body></html>

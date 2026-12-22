@@ -1,0 +1,153 @@
+{
+  "viewer_sha256": "1bb80a39b955e3ba6961c0762195e97524a5c981d2457b924e68290b8cf40be3",
+  "matches_original_viewer": true,
+  "bones": 18,
+  "clips": 33,
+  "files": [
+    {
+      "file": "glb/lod1/home.glb",
+      "triangles": 8448,
+      "vertices": 5679,
+      "bytes": 2020324,
+      "sha256": "b0eca8906323a18367c752709bdc0fd142ae9977cab78d8b7dfd2c64d03fbf91"
+    },
+    {
+      "file": "glb/lod1/outing.glb",
+      "triangles": 8448,
+      "vertices": 5771,
+      "bytes": 2015176,
+      "sha256": "83e8a2fe97ca9365a524f62b3e89fd4d8575c59b32e4e422fb67e62460e8184b"
+    },
+    {
+      "file": "glb/lod1/dress.glb",
+      "triangles": 8640,
+      "vertices": 5781,
+      "bytes": 2014932,
+      "sha256": "90aa85d1cf9c529973c7badc41f93557a7148c83fef99fdecdcf948cde951d6e"
+    },
+    {
+      "file": "glb/lod1/pajamas.glb",
+      "triangles": 8448,
+      "vertices": 5679,
+      "bytes": 2013868,
+      "sha256": "3257753b655bdecc6f052f525588a5a2ce1aa62fbe9baac985fb8aa6654f51dd"
+    },
+    {
+      "file": "glb/lod1/uniform.glb",
+      "triangles": 9216,
+      "vertices": 6170,
+      "bytes": 2036192,
+      "sha256": "c6ecc935a588cdaaf62baf7fce024bde5a3859a9a9642949d72d35ac28d30855"
+    },
+    {
+      "file": "glb/lod1/uniform_summer.glb",
+      "triangles": 9216,
+      "vertices": 6120,
+      "bytes": 2024304,
+      "sha256": "9a44ebb3db36f2e866dadc38d6274ecf537fa2cc476b6ef2ceebd272f07756bb"
+    },
+    {
+      "file": "glb/lod1/outing_winter.glb",
+      "triangles": 8448,
+      "vertices": 5771,
+      "bytes": 2000108,
+      "sha256": "79f9dee4e0c56538f8a76c40b89304fcf6f7ffa4d7a422174787e32a43480309"
+    },
+    {
+      "file": "glb/lod1/uniform_scarf.glb",
+      "triangles": 10128,
+      "vertices": 6697,
+      "bytes": 2068656,
+      "sha256": "21c793a2e90004b2313edbc2c928cd5445e53ae0c0e9f5a0d992eeb1ce5c7274"
+    },
+    {
+      "file": "glb/lod1/outing_winter_plain.glb",
+      "triangles": 8448,
+      "vertices": 5771,
+      "bytes": 1998976,
+      "sha256": "a4e35d69dde04b48983f8052b889b45a0726b3db8fe0a5c804be800488248ae5"
+    },
+    {
+      "file": "glb/lod2/home.glb",
+      "triangles": 4644,
+      "vertices": 3204,
+      "bytes": 1747976,
+      "sha256": "b84fd33e6f436c95144f052c20978f1ca97f451359279c2da161f0546f9c064a"
+    },
+    {
+      "file": "glb/lod2/outing.glb",
+      "triangles": 4644,
+      "vertices": 3272,
+      "bytes": 1749972,
+      "sha256": "a6809d1865e411a9ad54cd0e208e5588d933f326bf8fb47578ef1cbbcede382a"
+    },
+    {
+      "file": "glb/lod2/dress.glb",
+      "triangles": 4724,
+      "vertices": 3248,
+      "bytes": 1751476,
+      "sha256": "ef5a4fa20a352754c29cd728a494d01a83c16b32da135928baa8d9c92e41ee20"
+    },
+    {
+      "file": "glb/lod2/pajamas.glb",
+      "triangles": 4644,
+      "vertices": 3204,
+      "bytes": 1750960,
+      "sha256": "3b8572624b67b848a3f58779eaa1e6e7bac74641c1d9878d6d8e78d9ea67b327"
+    },
+    {
+      "file": "glb/lod2/uniform.glb",
+      "triangles": 5028,
+      "vertices": 3473,
+      "bytes": 1762372,
+      "sha256": "e35549467a4cd737e338bc2e3a4b747697683c873b065cf891e26d7002fbd774"
+    },
+    {
+      "file": "glb/lod2/uniform_summer.glb",
+      "triangles": 5028,
+      "vertices": 3435,
+      "bytes": 1757756,
+      "sha256": "786e208f77e11f2edc7508932f1441cd51fa46141ccab20fe061923c0c174dc4"
+    },
+    {
+      "file": "glb/lod2/outing_winter.glb",
+      "triangles": 4644,
+      "vertices": 3272,
+      "bytes": 1746828,
+      "sha256": "f0dda53c38b3857e80a0b0991bf02ef08e28794a28c484ee1479529c535395c4"
+    },
+    {
+      "file": "glb/lod2/uniform_scarf.glb",
+      "triangles": 5620,
+      "vertices": 3826,
+      "bytes": 1784224,
+      "sha256": "9705d59059b589c2e8f2cba3c59a6b53ff77239fe07ef84c297ca9b494563822"
+    },
+    {
+      "file": "glb/lod2/outing_winter_plain.glb",
+      "triangles": 4644,
+      "vertices": 3272,
+      "bytes": 1746484,
+      "sha256": "8c84841747b6c1968e8951699d48a88c6e6774eda79aa18fa3780ed92d826c6a"
+    }
+  ],
+  "max_rotation_matrix_error": 7.947680419340131e-08,
+  "max_skin_matrix_error": 1.7074797198368685e-07,
+  "glb_count": 18,
+  "keyframe_check": "all exported skeletal keys, root translations, skin matrices; not visual/interpolation or official glTF validator",
+  "original_patch_match": {
+    "rig": true,
+    "props": true,
+    "arm_weights": true
+  },
+  "mock_test": {
+    "passed": true,
+    "draw_calls": 10874,
+    "bone_palette_updates": 5437,
+    "wardrobe_lod_action_combinations": 84
+  },
+  "trimesh_static_load": [
+    "glb/lod1/home.glb",
+    "glb/lod2/uniform_scarf.glb"
+  ]
+}

@@ -1,6 +1,6 @@
 # メッセージ画面の引き継ぎと反映状況
 
-`handover_from_gpt/Rauna_Message_UI_handover.md` を、端末側のメッセージ画面の参照にする。付録のオンライン・オフラインの SVG は、既存の `rauna_codex_handover/svg/message.svg` と `message_offline.svg` と同じ。Worker と LINE の接続手順は [LINE メッセージの受信](line-connection.md) を参照する。
+`handover/20261214_Rauna_Message_UI_handover.md` を、端末側のメッセージ画面の参照にする。付録のオンライン・オフラインの SVG は、既存の `rauna_codex_handover/svg/message.svg` と `message_offline.svg` と同じ。Worker と LINE の接続手順は [LINE メッセージの受信](line-connection.md) を参照する。
 
 | 項目 | 反映状況 |
 | --- | --- |
