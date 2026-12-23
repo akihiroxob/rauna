@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 #define WIDTH 466
@@ -138,10 +139,14 @@ esp_err_t board_display_sleep(void) {
     return error;
 }
 
+// Draws screen rows rotated by a quarter turn. On the panel they become a
+// strip of whole columns. Rotating straight into the DMA buffer avoids a second
+// buffer in internal RAM, which the microphone and TLS also need.
 void board_display_draw_rows(
     int y,
     int rows,
-    const uint16_t *pixels
+    const uint16_t *pixels,
+    bool clockwise
 ) {
     ESP_ERROR_CHECK(
         (y >= 0 &&
@@ -152,18 +157,27 @@ void board_display_draw_rows(
         ? ESP_OK : ESP_ERR_INVALID_ARG
     );
 
+    // Clockwise: screen (x, y) is panel (HEIGHT - 1 - y, x).
+    // Counterclockwise: screen (x, y) is panel (y, WIDTH - 1 - x).
+    const int x = clockwise ? HEIGHT - y - rows : y;
+
     // The SH8601 expects each RGB565 pixel high byte first over SPI.
-    for (int i = 0; i < WIDTH * rows; ++i) {
-        dma_buffer[i] = __builtin_bswap16(pixels[i]);
+    for (int row = 0; row < rows; ++row) {
+        const uint16_t *line = pixels + row * WIDTH;
+        const int column = clockwise ? rows - 1 - row : row;
+        for (int i = 0; i < WIDTH; ++i) {
+            const int panel_y = clockwise ? i : WIDTH - 1 - i;
+            dma_buffer[panel_y * rows + column] = __builtin_bswap16(line[i]);
+        }
     }
 
     ESP_ERROR_CHECK(
         esp_lcd_panel_draw_bitmap(
             panel,
-            6,
-            y,
-            WIDTH + 6,
-            y + rows,
+            x + 6,
+            0,
+            x + rows + 6,
+            HEIGHT,
             dma_buffer
         )
     );
