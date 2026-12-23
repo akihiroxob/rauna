@@ -110,6 +110,18 @@ ESP32-S3 は本文とカーソルを1つのデータとして保存する。保�
 
 返信先は認証した端末に登録された有効な連絡先に限る。Worker はその連絡先を宛先にして LINE の Push API を呼ぶ。通信が途切れて同じ本文を再試行する場合は、同じ確認画面からもう一度「送信する」を押す。Worker は送信結果が未確定のとき、初回から23時間以内なら同じキーで再試行する。LINE が受け付けた本文を履歴に1件だけ保存する。金色の吹き出しは LINE が送信要求を受け付けたことを示す。確認中の本文は端末を再起動すると消える。[LINE のリトライ仕様](https://developers.line.biz/ja/docs/messaging-api/retrying-api-request/)
 
+## 本番のミルナと文字で話す
+
+端末の代わりに Mac のブラウザから、本番のミルナと文字で話して返事を確かめる。端末と同じ世界のミルナと話すので、話した内容はミルナの記憶に残り、Workers AI の無料枠も使う。会話 ID は端末とは別にするため、直前の話の流れは端末の会話とつながらない。
+
+`workers/line` で、Worker の HTTPS URL と、D1 に登録した端末のトークンを渡して起動する。
+
+```sh
+RAUNA_INBOX_URL=https://rauna-line.house-of-okayama.workers.dev RAUNA_INBOX_TOKEN=端末のトークン npm run chat-check
+```
+
+表示された `http://127.0.0.1:8790/` を開く。返事の下には、返答の作り方、モデルの呼び出し回数と処理時間、往復の時間、根拠にした事実の ID が出る。画面は `127.0.0.1` だけで開く。トークンは起動したプロセスが持ち、ブラウザには渡さない。ポートは `PORT` で変えられる。
+
 ## LINE 公式アカウントとの接続に必要な設定
 
 Wrangler の `line` 環境には公開 Worker `rauna-line` とリモート D1 を設定している。以下は `workers/line` から実行する。[Cloudflare の D1 コマンド](https://developers.cloudflare.com/workers/wrangler/commands/d1/)

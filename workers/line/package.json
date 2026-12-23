@@ -6,6 +6,7 @@
     "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=browser --format=esm --outfile=.build/worker.mjs",
     "test": "npm run build && npm run build --prefix ../milna && node --test",
     "demo": "npm run build && node tools/demo-inbox.mjs",
+    "chat-check": "node tools/chat-check.mjs",
     "db:local": "wrangler d1 migrations apply DB --local",
     "dev": "wrangler dev --local"
   },
