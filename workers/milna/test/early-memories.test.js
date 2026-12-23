@@ -112,6 +112,14 @@ test("family questions are answered from what Milna knows", async t => {
   assert.equal(reply.model.calls.length, 2);
 });
 
+test("her birthday is answered from what Milna knows", async t => {
+  const { store } = world(t);
+  const reply = await conversation(store)("ミルナの誕生日はいつ？", payload => ({
+    intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith("誕生日")).id],
+  }));
+  assert.equal(reply.text, "誕生日は2月22日だよ。");
+});
+
 test("a configured reset erases an older world once and keeps the new one", async t => {
   const persist = mkdtempSync(join(tmpdir(), "rauna-reset-"));
   t.after(() => rmSync(persist, { recursive: true, force: true }));

@@ -77,6 +77,7 @@ export function earlyMemories(agentId: string): RuntimeMemory[] {
 // 家族や街について、ミルナがいつも知っていること。
 export const milnaKnowledge: readonly string[] = [
   "ラウナの、ノラセラっていう街に住んでるよ。",
+  "誕生日は2月22日だよ。",
   "お父さんのアルノは、エラの機器の技術者だよ。",
   "お母さんのティレナは、植物の研究者なの。",
   "弟のノルは4歳だよ。",
