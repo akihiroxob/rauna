@@ -9,11 +9,16 @@ const NOTICE_AFTER: Duration = Duration::from_secs(4);
 
 /// 吹き出し1ページずつの言葉。通信できなくても話せるように、端末に持つ。
 /// 漢字は小学2年生までに習うものだけにする。
-pub const WORDS: [&str; 3] = [
+/// 最後に呼び名を聞く。答えは最初の会話として Worker に届き、Worker が呼び名として覚える。
+pub const WORDS: [&str; 4] = [
     "あれ？　かがみが\n光ってる……！",
     "わあ、だれかいる！\nわたし、ミルナ。\nラウナにすんでるの。",
     "えへへ、\nちょっとドキドキする。",
+    NICKNAME_QUESTION,
 ];
+
+/// 呼び名を聞く言葉。Worker の `nicknameQuestion` と同じ文にする。
+pub const NICKNAME_QUESTION: &str = "ねえ、あなたのこと、\nなんてよんだらいい？";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cue {
@@ -107,6 +112,12 @@ impl Meeting {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_worker_records_the_same_nickname_question() {
+        let worker = include_str!("../../../workers/milna/src/application/nickname.ts");
+        assert!(worker.contains(&format!("\"{}\"", super::NICKNAME_QUESTION.replace('\n', ""))));
+    }
+
     use super::*;
     use crate::room::Attire;
 

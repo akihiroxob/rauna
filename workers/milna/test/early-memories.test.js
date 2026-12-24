@@ -12,6 +12,8 @@ import { modelRuntimeConversation } from "../.build/test/application/runtime-mod
 import { expireHistory, searchMemory } from "../.build/test/infrastructure/runtime-memory-storage.mjs";
 import { driveRuntime } from "../.build/test/infrastructure/runtime-driver.mjs";
 import { repository, repositoryStorage } from "../scripts/local-runtime-store.mjs";
+import { milnaKnowledge } from "../.build/test/config/early-memories.mjs";
+import { worldTime } from "../.build/test/domain/time.mjs";
 
 const worldId = "milna-runtime-demo";
 const day = 86400;
@@ -36,8 +38,8 @@ function conversation(store) {
     const stamp = now.toString(16).padStart(12, "0");
     const requestId = `${stamp.slice(0, 8)}-${stamp.slice(8)}-7${randomUUID().slice(15)}`;
     store.acceptConversation(worldId, { deviceId, conversationId, requestId, text }, start, now);
-    const model = { provider: "ollama", model: "fixture", async complete({ payload }) {
-      return { output: { mode: "reply", period: "childhood", text: "架空の返答", usedFactIds: [], claims: [], memoryQueries: [], ...complete(payload) },
+    const model = { provider: "ollama", model: "fixture", async complete({ payload, system }) {
+      return { output: { mode: "reply", period: "childhood", text: "架空の返答", usedFactIds: [], claims: [], memoryQueries: [], ...complete(payload, system) },
         inputTokens: 1, outputTokens: 1 };
     } };
     await driveRuntime(store, worldId, start, "conversation", modelRuntimeConversation(model));
@@ -110,6 +112,45 @@ test("family questions are answered from what Milna knows", async t => {
   }));
   assert.equal(reply.text, "お父さんのアルノは、エラの機器の技術者だよ。");
   assert.equal(reply.model.calls.length, 2);
+});
+
+test("her birthday is answered from what Milna knows", async t => {
+  const { store } = world(t);
+  const reply = await conversation(store)("ミルナの誕生日はいつ？", payload => ({
+    intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith("誕生日")).id],
+  }));
+  assert.equal(reply.text, "誕生日は9月12日だよ。");
+});
+
+test("she knows who leads her country", async t => {
+  const { store } = world(t);
+  const reply = await conversation(store)("王様はだれ？", payload => ({
+    intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith("王様")).id],
+  }));
+  assert.equal(reply.text, "王様はレイル王だよ。");
+});
+
+test("she knows today's date, the calendar and money", async t => {
+  const { store } = world(t);
+  const ask = (text, starts) => conversation(store)(text, payload => ({
+    intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith(starts)).id],
+  }));
+  // Day 350 of 2026 (17 December, a Thursday) is the 21st of the twelfth month.
+  assert.equal(await ask("今日は何日？", "今日は").then(reply => reply.text), "今日は共暦2460年の12月21日、森の日だよ。");
+  assert.equal(await ask("お金の単位は？", "お金").then(reply => reply.text), "お金の単位はベミだよ。");
+});
+
+test("the date names the year-end days", () => {
+  const known = day => milnaKnowledge(worldTime(day * 86400 + 43200)).find(text => text.startsWith("今日は"));
+  assert.equal(known(360), "今日は共暦2460年の年渡りの振り返りの日、小月の日だよ。");
+  assert.match(known(364), /年渡りの迎光の日/);
+});
+
+test("she speaks two years older than her age", async t => {
+  const { store } = world(t);
+  const prompts = [];
+  await conversation(store)("こんにちは！", (payload, prompt) => { prompts.push(prompt); return { intent: "social", period: "any", text: "こんにちは！", usedFactIds: [] }; });
+  assert.match(prompts[0] ?? "", /8歳のミルナ。話し方と考え方は10歳くらい/);
 });
 
 test("a configured reset erases an older world once and keeps the new one", async t => {
@@ -195,4 +236,47 @@ test("a question about what she has done is answered from her memories, not offh
   const reply = await conversation(store)("けんかしたことある？", payload => !payload.memories
     ? { intent: "social", text: "一度もないよ。" } : { memory: payload.memories.find(memory => memory.text.startsWith("レノとけんか")).id });
   assert.match(reply.text, /^レノとけんかした/);
+});
+
+test("the answer to the meeting question becomes her friend's nickname, and can be corrected", async t => {
+  const { store } = world(t);
+  const deviceId = randomUUID(), conversationId = randomUUID();
+  const id = () => {
+    const stamp = Date.now().toString(16).padStart(12, "0");
+    return `${stamp.slice(0, 8)}-${stamp.slice(8)}-7${randomUUID().slice(15)}`;
+  };
+  const seen = [];
+  const talk = async (text, output, asked) => {
+    const requestId = id();
+    const now = Date.now();
+    if (asked) {
+      const lease = store.beginTranscription(worldId, { deviceId, conversationId, requestId, asked: "nickname" }, "a".repeat(64), now);
+      store.acceptTranscript(worldId, lease, text, start, now + 1);
+    } else store.acceptConversation(worldId, { deviceId, conversationId, requestId, text }, start, now);
+    const model = { provider: "ollama", model: "fixture", async complete({ payload, system }) {
+      seen.push({ payload, system });
+      return { output: { period: "any", usedFactIds: [], claims: [], ...output }, inputTokens: 1, outputTokens: 1 };
+    } };
+    await driveRuntime(store, worldId, start, "conversation", modelRuntimeConversation(model));
+    return store.conversationResult(deviceId, requestId).reply;
+  };
+  const answer = await talk("りん", { intent: "social", text: "りんちゃん、よろしくね！",
+    claims: [{ subject: "相手", predicate: "呼び名", value: "りん", sourceSpan: "りん" }] }, true);
+  assert.equal(answer.text, "りんちゃん、よろしくね！");
+  // The model read the device's question just before the answer.
+  const asked = seen[0].payload.recent.at(-1);
+  assert.deepEqual([asked.kind, asked.text], ["outgoing", "ねえ、あなたのこと、なんてよんだらいい？"]);
+  await talk("こんにちは！", { intent: "social", text: "こんにちは！" });
+  assert.match(seen[1].system, /友達の呼び名は『りん』/);
+  await talk("ちがうよ、まるまるだよ", { intent: "social", text: "まるまるちゃん、よろしくね！",
+    claims: [{ subject: "相手", predicate: "名前", value: "まるまる", sourceSpan: "まるまる", correct: true }] });
+  await talk("こんにちは！", { intent: "social", text: "こんにちは！" });
+  assert.match(seen[3].system, /友達の呼び名は『まるまる』/);
+});
+
+test("words that are not a name are not kept as a nickname", async t => {
+  const { store } = world(t);
+  const reply = await conversation(store)("ないしょだよ。何が好き？", () => ({ intent: "social", text: "そっか！",
+    claims: [{ subject: "相手", predicate: "呼び名", value: "ないしょだよ。何が好き？", sourceSpan: "ないしょだよ。何が好き？" }] }));
+  assert.equal(reply.text.startsWith("そっか！"), true);
 });

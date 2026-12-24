@@ -9,7 +9,20 @@ unsafe extern "C" {
     fn board_display_init();
     fn board_display_set_brightness(percent: u8) -> i32;
     fn board_display_sleep() -> i32;
-    fn board_display_draw_rows(y: i32, rows: i32, pixels: *const u16);
+    fn board_display_draw_rows(y: i32, rows: i32, pixels: *const u16, clockwise: bool);
+}
+
+/// 筐体に組み込んだ向きに合わせて、画面を 90 度回して表示する。
+/// `true` は時計回り、`false` は反時計回り。タッチ座標も同じ向きで戻す。
+const ROTATE_CLOCKWISE: bool = true;
+
+/// タッチパネルが返すパネル上の座標を、画面上の座標に戻す。
+pub fn panel_to_screen(x: usize, y: usize) -> (usize, usize) {
+    if ROTATE_CLOCKWISE {
+        (y, HEIGHT - 1 - x)
+    } else {
+        (WIDTH - 1 - y, x)
+    }
 }
 
 pub struct Display;
@@ -107,7 +120,10 @@ impl Display {
         assert!(rows > 0 && rows <= TILE_ROWS);
         assert!(y <= HEIGHT - rows);
         assert_eq!(pixels.len(), WIDTH * rows);
-        unsafe { board_display_draw_rows(y as i32, rows as i32, pixels.as_ptr()) };
+        // 回転は C 側で、DMA 用の領域へ直接書きながら行う。
+        unsafe {
+            board_display_draw_rows(y as i32, rows as i32, pixels.as_ptr(), ROTATE_CLOCKWISE)
+        };
     }
 }
 

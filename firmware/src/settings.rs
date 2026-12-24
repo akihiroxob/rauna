@@ -50,6 +50,19 @@ pub fn save_met(nvs: &EspDefaultNvs, met: bool) -> Result<(), EspError> {
     nvs.set_u8(MET_KEY, u8::from(met))
 }
 
+/// 会ったあと、呼び名の答えをまだ届けていないときの値。
+const AWAITING_NICKNAME: u8 = 2;
+
+/// 初めて会ったときに聞いた呼び名を、まだ答えていないか。
+pub fn awaits_nickname(nvs: &EspDefaultNvs) -> Result<bool, EspError> {
+    Ok(nvs.get_u8(MET_KEY)? == Some(AWAITING_NICKNAME))
+}
+
+/// 会い終えたことと、呼び名の答えを待っているかを保存する。
+pub fn save_nickname_pending(nvs: &EspDefaultNvs, pending: bool) -> Result<(), EspError> {
+    nvs.set_u8(MET_KEY, if pending { AWAITING_NICKNAME } else { 1 })
+}
+
 const GAME_KEY: &str = "game";
 
 /// 将棋の記録。まだなければ空を返す。

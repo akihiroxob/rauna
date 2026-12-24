@@ -36,6 +36,8 @@ pub struct Audio {
     pub recording: Arc<Mutex<Recording>>,
     /// 音声を送り終えたら `true` にする。
     pub uploaded: Arc<AtomicBool>,
+    /// 初めて会ったときに聞いた呼び名への答え。Worker はミルナの質問を履歴に足してから答える。
+    pub nickname: bool,
 }
 
 impl Call {
@@ -101,11 +103,13 @@ struct Exchange {
     failures: u8,
     received: bool,
     heard: bool,
+    nickname: bool,
 }
 
 impl Exchange {
     fn new(request: String, audio: Option<Audio>, now: Instant) -> Self {
         Self {
+            nickname: audio.as_ref().is_some_and(|audio| audio.nickname),
             request,
             upload: audio.is_some(),
             audio,
@@ -203,6 +207,10 @@ pub struct Voice {
     conversation: Option<String>,
     exchange: Option<Exchange>,
     running: Option<Running>,
+    /// 呼び名を聞いたあと、まだ答えの返事を受け取っていない。
+    nickname: bool,
+    /// 呼び名への答えの返事を受け取った。保存したら `false` に戻す。
+    named: bool,
 }
 
 impl Voice {
@@ -212,7 +220,19 @@ impl Voice {
             conversation: None,
             exchange: None,
             running: None,
+            nickname: false,
+            named: false,
         }
+    }
+
+    /// ミルナが呼び名を聞いた。次に送る録音を、その答えとして送る。
+    pub fn ask_nickname(&mut self) {
+        self.nickname = true;
+    }
+
+    /// 呼び名への答えの返事を受け取ったら、一度だけ `true` を返す。
+    pub fn take_named(&mut self) -> bool {
+        std::mem::take(&mut self.named)
     }
 
     /// 録音を送り始める。ID を作れないときは `false`。
@@ -231,6 +251,7 @@ impl Voice {
             conversation,
             recording: Arc::new(Mutex::new(recording)),
             uploaded: Arc::default(),
+            nickname: self.nickname,
         };
         self.exchange = Some(Exchange::new(request, Some(audio), now));
         true
@@ -295,6 +316,10 @@ impl Voice {
                 .as_mut()
                 .filter(|exchange| exchange.request == running.request)?;
             let update = exchange.receive(response, now);
+            if exchange.nickname && matches!(update, Some(Update::Reply(_))) {
+                self.nickname = false;
+                self.named = true;
+            }
             // 返事の待ちすぎは、同じ ID であとから確かめられるように残す。
             if matches!(&update, Some(Update::Reply(_) | Update::Failed(_)))
                 && update != Some(Update::Failed(Failure::Timeout))

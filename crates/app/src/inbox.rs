@@ -88,6 +88,21 @@ impl Inbox {
         messages
     }
 
+    /// 最後のメッセージが新しい連絡先から順に返す。送った文も数える。
+    /// メッセージのない連絡先は、サーバーが返した順で後ろに並べる。
+    pub fn contacts_by_recent(&self) -> Vec<&Contact> {
+        let mut latest = BTreeMap::new();
+        for message in self.messages.values() {
+            let time = latest.entry(message.contact_id.as_str()).or_insert(i64::MIN);
+            *time = (*time).max(message.occurred_at_ms);
+        }
+        let mut contacts: Vec<_> = self.contacts.iter().collect();
+        contacts.sort_by_key(|contact| {
+            std::cmp::Reverse(latest.get(contact.id.as_str()).copied().unwrap_or(i64::MIN))
+        });
+        contacts
+    }
+
     pub fn has_unread(&self) -> bool {
         !self.unread.is_empty()
     }
@@ -205,7 +220,7 @@ pub fn demo_inbox() -> Inbox {
             "3",
             "demo-papa",
             "土曜日に公園へ行こうね。",
-            thread::jst_demo_time(8, 0),
+            thread::jst_demo_time(7, 0),
         ),
     ]
     .into_iter()
@@ -221,4 +236,44 @@ pub fn demo_inbox() -> Inbox {
     .collect();
     inbox.apply(contacts.into(), changes, 3);
     inbox
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contacts_are_ordered_by_their_latest_message() {
+        let contact = |id: &str| Contact {
+            id: id.into(),
+            name: id.into(),
+        };
+        let message = |id: &str, contact_id: &str, occurred_at_ms, sent| {
+            Change::Created(Message {
+                id: id.into(),
+                contact_id: contact_id.into(),
+                text: String::new(),
+                occurred_at_ms,
+                sent,
+            })
+        };
+        let mut inbox = Inbox::default();
+        inbox.apply(
+            vec![contact("a"), contact("b"), contact("c"), contact("d")],
+            vec![message("1", "b", 10, false), message("2", "c", 20, false)],
+            2,
+        );
+        let order = |inbox: &Inbox| -> Vec<String> {
+            inbox
+                .contacts_by_recent()
+                .into_iter()
+                .map(|contact| contact.id.clone())
+                .collect()
+        };
+        assert_eq!(order(&inbox), ["c", "b", "a", "d"]);
+
+        // A reply the device sent also moves the contact to the top.
+        inbox.apply(inbox.contacts.clone(), vec![message("3", "b", 30, true)], 3);
+        assert_eq!(order(&inbox), ["b", "c", "a", "d"]);
+    }
 }

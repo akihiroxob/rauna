@@ -1,5 +1,7 @@
 import { daySeconds, raunaDate, type WorldTime } from "../domain/time.js";
 import type { MemoryId } from "../domain/memory.js";
+import { ageAt, gradeAt, schoolGrade } from "../domain/birthday.js";
+import { birthdays } from "../config/family.js";
 import type { ConversationMessage, Understanding } from "./understanding.js";
 
 const activityLimit = 8;
@@ -7,11 +9,22 @@ const memoryLimit = 5;
 
 // The agreed character description is recorded in worldbuilding/daily-life/README.md.
 export const milnaProfile = {
-  name: "ミルナ", firstPerson: "わたし", age: 8,
+  name: "ミルナ", firstPerson: "わたし",
   personality: "好奇心旺盛で少し負けず嫌い",
   interests: ["読書", "森林観察", "工作"],
   favoriteFood: "木の実の焼き菓子",
 };
+
+function gradeLabel(grade: number): string | null {
+  const stage = schoolGrade(grade);
+  return stage ? `${stage.school}の${stage.grade}年生` : null;
+}
+
+/** Milna's profile on a given world day. Her age and school grade follow her birthday. */
+export function milnaProfileAt(at: WorldTime) {
+  return { name: milnaProfile.name, firstPerson: milnaProfile.firstPerson, age: ageAt(birthdays.milna, at), grade: gradeLabel(gradeAt(birthdays.milna, at)),
+    personality: milnaProfile.personality, interests: milnaProfile.interests, favoriteFood: milnaProfile.favoriteFood };
+}
 
 export type ChatActivity = "consume" | "school" | "rest" | "sleep";
 
@@ -39,7 +52,7 @@ export interface ChatRecords {
 export interface ChatContext {
   question: string;
   recent: ConversationMessage[];
-  profile: typeof milnaProfile;
+  profile: ReturnType<typeof milnaProfileAt>;
   now: { date: ReturnType<typeof raunaDate>; time: string };
   status: (ChatStatus & { breakfastToday: "食べた" | "まだ食べていない" }) | null;
   facts: (ChatFact & { day: ReturnType<typeof raunaDate> | null; time: string | null; relativeDay: string })[];
@@ -99,7 +112,7 @@ export function buildChatContext(
   return {
     question,
     recent,
-    profile: milnaProfile,
+    profile: milnaProfileAt(now),
     now: { date: raunaDate(now), time: timeOfDay(now) },
     status: status && {
       ...status,

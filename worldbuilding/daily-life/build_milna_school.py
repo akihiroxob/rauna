@@ -170,7 +170,7 @@ def build():
 <section id="milna-home"><h2>ミルナの家</h2><div class="grid">{"".join(plans[:2])}</div>
 <p class="notes">南の通りから玄関に入り、靴と鞄を置く。玄関脇の階段で2階へ。1階の居間と台所・食堂、2階のミルナの部屋は北の庭に面する。工作室は玄関と同じ通り側にあり、廊下から入る。</p></section>
 <section id="norasera-school"><h2>ノラセラ初等学校</h2><div class="grid">{"".join(plans[2:])}</div>
-<p class="notes">北西の住宅街から西門に入り、昇降口で靴を替える。ミルナの2年教室は1階。昼は同じ階の食堂へ行く。体育館は1階の渡り廊下でつながり、2階には理科・エラ科学、工作・音楽の部屋がある。学校図書室は校内にあり、寄り道先の図書館は中央広場の先にある。</p></section>
+<p class="notes">北西の住宅街から西門に入り、昇降口で靴を替える。1階に1〜3年、2階に4〜6年の教室がある。ミルナは自分の学年の教室に通い、2460年度は1階の2年教室。昼は1階の食堂へ行く。体育館は1階の渡り廊下でつながり、2階には学習室、理科・エラ科学、工作・音楽の部屋もある。学校図書室は校内にあり、寄り道先の図書館は中央広場の先にある。</p></section>
 <section id="school-day"><h2>学校のある日の生活動線</h2><div class="schedule">
 <article><h3>起床から昼食まで</h3><ol class="timeline">{morning_items}</ol></article>
 <article><h3>昼食後の学校生活</h3><ol class="timeline">{school_items}</ol></article>

@@ -294,7 +294,12 @@ def build_calendar():
              "kind": "weekday" if index < week["standard_work_or_school_days"] else "weekend"}
             for index, key in enumerate(calendar["weekday_names"])
         ],
-        "school": school,
+        # Schools close on public holidays, so the player and the shared plan
+        # treat each holiday as a short break.
+        "school": {**school, "breaks": [*school["breaks"], *(
+            {key: holiday[key] for key in ("id", "name", "from", "through")}
+            for holiday in school["public_holidays"]
+        )]},
     }
 
 

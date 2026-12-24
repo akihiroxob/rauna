@@ -183,8 +183,12 @@ fn read_contact(i2c: &mut TouchBus) -> Result<Option<Point>, EspError> {
     let y = i32::from(u16::from_be_bytes([report[3] & 0x0f, report[4]]));
 
     // Match the vendor's 0xC0 panel orientation and keep the inclusive edge in bounds.
+    let panel_x = (DISPLAY_SIZE - x).clamp(0, DISPLAY_SIZE - 1) as usize;
+    let panel_y = (DISPLAY_SIZE - y).clamp(0, DISPLAY_SIZE - 1) as usize;
+    // Undo the rotation the display applies to the image.
+    let (x, y) = crate::display::panel_to_screen(panel_x, panel_y);
     Ok(Some(Point {
-        x: (DISPLAY_SIZE - x).min(DISPLAY_SIZE - 1),
-        y: (DISPLAY_SIZE - y).min(DISPLAY_SIZE - 1),
+        x: x as i32,
+        y: y as i32,
     }))
 }

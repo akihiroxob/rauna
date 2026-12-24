@@ -235,7 +235,7 @@ impl View {
             let row = (y as usize - 132) / 64;
             if (y as usize - 132) % 64 < 54
                 && let Some(contact) = inbox
-                    .contacts
+                    .contacts_by_recent()
                     .get(self.contact_page * CONTACTS_PER_PAGE + row)
             {
                 self.contact = Some(contact.id.clone());
@@ -283,8 +283,8 @@ impl View {
         let pages = inbox.contacts.len().div_ceil(CONTACTS_PER_PAGE);
         self.contact_page = self.contact_page.min(pages.saturating_sub(1));
         for (row, contact) in inbox
-            .contacts
-            .iter()
+            .contacts_by_recent()
+            .into_iter()
             .skip(self.contact_page * CONTACTS_PER_PAGE)
             .take(CONTACTS_PER_PAGE)
             .enumerate()
