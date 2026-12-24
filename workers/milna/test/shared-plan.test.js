@@ -19,7 +19,9 @@ test("the Worker resolves all shared device schedule fixtures", () => {
   assert.equal(fixtures.length, 29);
   for (const item of fixtures) {
     const { day, event } = plannedAt(item.worldSeconds);
-    assert.deepEqual([day, event.id, event.place, event.wear], [item.day, item.event, item.place, item.wear], item.japan);
+    // The shared plan names the classroom without a grade; every fixture is in the 2460 school year.
+    const place = item.place === "school/classroom" ? "school-1f/grade-2" : item.place;
+    assert.deepEqual([day, event.id, event.place, event.wear], [item.day, item.event, place, item.wear], item.japan);
     const room = event.id === "bedtime" ? "sleeping" : event.place === "home-2f/milna" ? "present" : "empty";
     assert.equal(room, item.room, item.japan);
   }

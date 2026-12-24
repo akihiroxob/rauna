@@ -37,3 +37,16 @@ export function gradeAt(birth: Birthday, time: WorldTime): number {
   const enters = birth.year + 6 + (birth.month > 4 || birth.month === 4 && birth.day > 1 ? 1 : 0);
   return Math.max(0, schoolYearAt(time) - enters + 1);
 }
+
+/** 学校の段階と年数。初等学校6年、中等学校3年、高等学校3年、大学校4年。 */
+const schools = [["初等学校", 6], ["中等学校", 3], ["高等学校", 3], ["大学校", 4]] as const;
+
+/** 初等学校から数えた学年を、学校の名前と、その学校での学年に直す。範囲の外なら undefined。 */
+export function schoolGrade(grade: number): { school: string; grade: number } | undefined {
+  let rest = grade;
+  for (const [school, years] of schools) {
+    if (rest >= 1 && rest <= years) return { school, grade: rest };
+    rest -= years;
+  }
+  return undefined;
+}

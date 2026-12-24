@@ -8,6 +8,11 @@ SOURCE = "worldbuilding/daily-life/simulation.json"
 PLAN = ROOT / "assets" / "schedule" / "milna-plan.json"
 ROOM_TABLE = ROOT / "assets" / "room" / "schedule.rs"
 ROOM = "home-2f/milna"
+# 世界設定の日課は2460年度の2年教室で書いてある。共有の予定表では、その年度の
+# ミルナの学年の教室を表す名前に置き換え、Worker が日付から実際の教室を選ぶ。
+EXAMPLE_CLASSROOM = "school-1f/grade-2"
+CLASSROOM = "school/classroom"
+CLASSROOM_NAME = "教室"
 # 日課の文と、そのあとに着ている服。
 WEAR = {
     "パジャマに着替え": "pajamas",
@@ -61,8 +66,8 @@ def day_plan(events):
         plan.append({
             "start": event["minute_of_day"],
             "id": event["id"],
-            "place": event["place_id"],
-            **({"to": event["to"]} if "to" in event else {}),
+            "place": classroom(event["place_id"]),
+            **({"to": classroom(event["to"])} if "to" in event else {}),
             "wear": wear,
             "activity": event["activity"],
         })
@@ -74,9 +79,13 @@ def day_plan(events):
     return plan
 
 
+def classroom(value):
+    return CLASSROOM if value == EXAMPLE_CLASSROOM else value
+
+
 def build_plan():
     data = json.loads((ROOT / SOURCE).read_text())
-    places = data["places"]
+    places = {**data["places"], EXAMPLE_CLASSROOM: {**data["places"][EXAMPLE_CLASSROOM], "name": CLASSROOM_NAME}}
     school = data["calendar"]["school"]
     selection = school["routine_selection"]
     routines = data["routines"]
@@ -110,7 +119,7 @@ def build_plan():
             {"id": period["id"], "from": period["from"], "through": period["through"]}
             for period in school["breaks"]
         ],
-        "places": {place: places[place]["name"] for place in sorted(used)},
+        "places": {place: places[EXAMPLE_CLASSROOM if place == CLASSROOM else place]["name"] for place in sorted(used)},
         "days": days,
     }
 

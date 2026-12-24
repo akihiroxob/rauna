@@ -1,4 +1,4 @@
-import { plannedAt, planDay, type DailyPlan } from "../config/shared-plan.js";
+import { eventsOn, plannedAt, type DailyPlan } from "../config/shared-plan.js";
 import type { SettledCommitment } from "../domain/commitments.js";
 import { spaceOf, withRelations, type LocalWorld } from "../domain/local-world.js";
 import { energyCritical, fatigueCritical } from "../domain/world-laws.js";
@@ -9,7 +9,7 @@ import type { RuntimeState } from "./simulation-runtime.js";
 
 export function scheduledCommitments(at: WorldTime, plan: DailyPlan): SettledCommitment[] {
   const midnight = Math.floor(at / daySeconds) * daySeconds;
-  return plan.days[planDay(at, plan)].map((event, index, day) => ({
+  return eventsOn(at, plan).map((event, index, day) => ({
     id: `day-${midnight / daySeconds}:plan-${event.start}`,
     purpose: event.id === "bedtime" ? "sleep" : event.id,
     locationId: event.place, startsAt: worldTime(midnight + event.start * 60),

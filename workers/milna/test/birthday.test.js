@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ageAt, birthday, gradeAt, schoolYearAt } from "../.build/test/domain/birthday.mjs";
+import { ageAt, birthday, gradeAt, schoolGrade, schoolYearAt } from "../.build/test/domain/birthday.mjs";
+import { classroomAt } from "../.build/test/config/shared-plan.mjs";
 import { birthdays } from "../.build/test/config/family.mjs";
 import { worldTime, daySeconds } from "../.build/test/domain/time.mjs";
 
@@ -63,4 +64,24 @@ test("invalid birthdays and times before birth are rejected", () => {
   assert.throws(() => birthday(2450, 13, 1), RangeError);
   assert.throws(() => birthday(2450, 1, 31), RangeError);
   assert.throws(() => ageAt(birthday(2461, 1, 1), day(0)), RangeError);
+});
+
+test("grades count through each school in turn", () => {
+  assert.deepEqual(schoolGrade(2), { school: "初等学校", grade: 2 });
+  assert.deepEqual(schoolGrade(6), { school: "初等学校", grade: 6 });
+  assert.deepEqual(schoolGrade(7), { school: "中等学校", grade: 1 });
+  assert.deepEqual(schoolGrade(10), { school: "高等学校", grade: 1 });
+  assert.deepEqual(schoolGrade(16), { school: "大学校", grade: 4 });
+  assert.equal(schoolGrade(0), undefined);
+  assert.equal(schoolGrade(17), undefined);
+});
+
+test("Milna goes to the classroom for her grade", () => {
+  // 2460 school year: second grade on the first floor.
+  assert.equal(classroomAt(day(100)), "school-1f/grade-2");
+  // 2461 school year from the first day of the fourth month.
+  assert.equal(classroomAt(day(365 + 89)), "school-1f/grade-2");
+  assert.equal(classroomAt(day(365 + 90)), "school-1f/grade-3");
+  // 2462: fourth grade moves upstairs.
+  assert.equal(classroomAt(day(365 * 2 + 1 + 90)), "school-2f/grade-4");
 });

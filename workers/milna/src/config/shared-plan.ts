@@ -1,5 +1,7 @@
 import planData from "../../../../assets/schedule/milna-plan.json" with { type: "json" };
 import { daySeconds, raunaDate, worldTime, type WorldTime } from "../domain/time.js";
+import { gradeAt } from "../domain/birthday.js";
+import { birthdays } from "./family.js";
 
 export interface PlanEvent {
   start: number;
@@ -32,6 +34,28 @@ export function schoolBreakAt(at: WorldTime, plan = sharedPlan): boolean {
   });
 }
 
+// The shared plan names Milna's classroom without a grade. Her grade on that
+// day decides the room: grades 1-3 are on the first floor, 4-6 on the second.
+// Secondary school has no floor plan yet, so the sixth-grade room stands in.
+export const classroomPlace = "school/classroom";
+
+export function classroomAt(at: WorldTime): string {
+  const grade = Math.min(Math.max(gradeAt(birthdays.milna, at), 1), 6);
+  return `school-${grade <= 3 ? 1 : 2}f/grade-${grade}`;
+}
+
+function located(event: PlanEvent, at: WorldTime): PlanEvent {
+  if (event.place !== classroomPlace && event.to !== classroomPlace) return event;
+  const room = classroomAt(at);
+  return { ...event, place: event.place === classroomPlace ? room : event.place,
+    ...(event.to === undefined ? {} : { to: event.to === classroomPlace ? room : event.to }) };
+}
+
+/** The events of one plan day, with Milna's classroom resolved for that date. */
+export function eventsOn(at: WorldTime, plan = sharedPlan): readonly PlanEvent[] {
+  return plan.days[planDay(at, plan)].map(event => located(event, at));
+}
+
 export function planDay(at: WorldTime, plan = sharedPlan) {
   return schoolBreakAt(at, plan) ? plan.schoolBreak : plan.weekdays[raunaDate(at).weekday - 1];
 }
@@ -39,7 +63,7 @@ export function planDay(at: WorldTime, plan = sharedPlan) {
 export function plannedAt(at: WorldTime, plan = sharedPlan) {
   const midnight = Math.floor(at / daySeconds) * daySeconds;
   const day = planDay(at, plan);
-  const events = plan.days[day];
+  const events = eventsOn(at, plan);
   const minute = Math.floor((at - midnight) / 60);
   let index = events.length - 1;
   while (events[index].start > minute) index--;
@@ -47,5 +71,5 @@ export function plannedAt(at: WorldTime, plan = sharedPlan) {
   const next = events[index + 1];
   const endsAt = worldTime(midnight + (next?.start ?? 1440) * 60);
   return { day, event, startsAt: worldTime(midnight + event.start * 60), endsAt,
-    next: next ?? plan.days[planDay(endsAt, plan)][0] };
+    next: next ?? eventsOn(endsAt, plan)[0] };
 }

@@ -1,6 +1,6 @@
 import { daySeconds, raunaDate, type WorldTime } from "../domain/time.js";
 import type { MemoryId } from "../domain/memory.js";
-import { ageAt, gradeAt } from "../domain/birthday.js";
+import { ageAt, gradeAt, schoolGrade } from "../domain/birthday.js";
 import { birthdays } from "../config/family.js";
 import type { ConversationMessage, Understanding } from "./understanding.js";
 
@@ -15,9 +15,14 @@ export const milnaProfile = {
   favoriteFood: "木の実の焼き菓子",
 };
 
+function gradeLabel(grade: number): string | null {
+  const stage = schoolGrade(grade);
+  return stage ? `${stage.school}の${stage.grade}年生` : null;
+}
+
 /** Milna's profile on a given world day. Her age and school grade follow her birthday. */
 export function milnaProfileAt(at: WorldTime) {
-  return { name: milnaProfile.name, firstPerson: milnaProfile.firstPerson, age: ageAt(birthdays.milna, at), grade: gradeAt(birthdays.milna, at),
+  return { name: milnaProfile.name, firstPerson: milnaProfile.firstPerson, age: ageAt(birthdays.milna, at), grade: gradeLabel(gradeAt(birthdays.milna, at)),
     personality: milnaProfile.personality, interests: milnaProfile.interests, favoriteFood: milnaProfile.favoriteFood };
 }
 

@@ -41,6 +41,7 @@
   },
   "vars": {
     "MILNA_WORKERS_AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
-    "MILNA_WHISPER_MODEL": "@cf/openai/whisper-large-v3-turbo"
+    "MILNA_WHISPER_MODEL": "@cf/openai/whisper-large-v3-turbo",
+    "MILNA_RESET_BEFORE": "2026-12-24T02:19:57Z"
   }
 }

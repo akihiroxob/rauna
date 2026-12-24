@@ -26,7 +26,7 @@ python3 tools/build_schedule.py
 | --- | --- |
 | `start` | 始まる時刻。日本時間の0時からの分。次の予定が始まるまで続く。先頭は必ず0時 |
 | `id` | 予定の種類。就寝は `bedtime`、食事は `breakfast`・`lunch`・`snack`・`dinner`。下校の移動は `way-home`、寄り道は `stop-by` |
-| `place` | 居場所。名前は `places` にある。ミルナの部屋は `home-2f/milna` |
+| `place` | 居場所。名前は `places` にある。ミルナの部屋は `home-2f/milna`。教室は学年を決めずに `school/classroom` と書く。Worker はその日のミルナの学年から、1〜3年は `school-1f/grade-N`、4〜6年は `school-2f/grade-N` の教室に直す |
 | `to` | 下校で移動している間の行き先 |
 | `wear` | `pajamas`・`home`・`uniform`・`casual`。端末が季節と日付から実際の服を選ぶ |
 | `activity` | 世界設定にある説明文。下校中の文だけは生成時に作る |
