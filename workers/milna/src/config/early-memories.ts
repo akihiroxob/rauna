@@ -1,6 +1,8 @@
 import { normalizeTags, type RuntimeMemory } from "../domain/runtime-memory.js";
 import { stableId } from "../domain/experience-learning.js";
-import { worldTime } from "../domain/time.js";
+import { worldTime, type WorldTime } from "../domain/time.js";
+import { ageAt, type Birthday } from "../domain/birthday.js";
+import { birthdays } from "./family.js";
 
 // 採用済みの文。docs/milna-memories.md と一致することをテストで確かめる。
 // 初めて世界を作るときに Memory へ保存し、以後の記憶と同じ場所で扱う。
@@ -74,17 +76,24 @@ export function earlyMemories(agentId: string): RuntimeMemory[] {
   });
 }
 
-// 家族や街について、ミルナがいつも知っていること。
-export const milnaKnowledge: readonly string[] = [
-  "ラウナの、ノラセラっていう街に住んでるよ。",
-  "誕生日は2月22日だよ。",
-  "お父さんのアルノは、エラの機器の技術者だよ。",
-  "お母さんのティレナは、植物の研究者なの。",
-  "弟のノルは4歳だよ。",
-  "エルナおばあちゃんは元先生で、歩いて5分のところに住んでるよ。",
-  "リネとレノは、8歳の友達だよ。",
-  "フィアは9歳の友達で、1つ上の学年だよ。",
-  "学校までは歩いて8分、森の入口までは15分だよ。",
-  "五日市は、5日ごとに開くんだよ。",
-  "この手鏡がどこから来たのかは、わたしにもわからないの。",
-];
+// 家族や街について、ミルナがいつも知っていること。年齢はその日の世界時刻から計算する。
+export function milnaKnowledge(at: WorldTime): readonly string[] {
+  const date = (birth: Birthday) => `${birth.month}月${birth.day}日`;
+  return [
+    "ラウナの、ノラセラっていう街に住んでるよ。",
+    `誕生日は${date(birthdays.milna)}だよ。`,
+    "お父さんのアルノは、エラの機器の技術者だよ。",
+    "お母さんのティレナは、植物の研究者なの。",
+    `弟のノルは${ageAt(birthdays.nol, at)}歳だよ。`,
+    "エルナおばあちゃんは元先生で、歩いて5分のところに住んでるよ。",
+    `お父さんの誕生日は${date(birthdays.arno)}だよ。`,
+    `お母さんの誕生日は${date(birthdays.tirena)}だよ。`,
+    `ノルの誕生日は${date(birthdays.nol)}だよ。`,
+    `エルナおばあちゃんの誕生日は${date(birthdays.elna)}だよ。`,
+    "リネとレノは、同じ学年の友達だよ。",
+    "フィアは、1つ上の学年の友達だよ。",
+    "学校までは歩いて8分、森の入口までは15分だよ。",
+    "五日市は、5日ごとに開くんだよ。",
+    "この手鏡がどこから来たのかは、わたしにもわからないの。",
+  ];
+}
