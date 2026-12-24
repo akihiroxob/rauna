@@ -12,6 +12,8 @@ import { modelRuntimeConversation } from "../.build/test/application/runtime-mod
 import { expireHistory, searchMemory } from "../.build/test/infrastructure/runtime-memory-storage.mjs";
 import { driveRuntime } from "../.build/test/infrastructure/runtime-driver.mjs";
 import { repository, repositoryStorage } from "../scripts/local-runtime-store.mjs";
+import { milnaKnowledge } from "../.build/test/config/early-memories.mjs";
+import { worldTime } from "../.build/test/domain/time.mjs";
 
 const worldId = "milna-runtime-demo";
 const day = 86400;
@@ -126,6 +128,22 @@ test("she knows who leads her country", async t => {
     intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith("王様")).id],
   }));
   assert.equal(reply.text, "王様はレイル王だよ。");
+});
+
+test("she knows today's date, the calendar and money", async t => {
+  const { store } = world(t);
+  const ask = (text, starts) => conversation(store)(text, payload => ({
+    intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith(starts)).id],
+  }));
+  // Day 350 of 2026 (17 December, a Thursday) is the 21st of the twelfth month.
+  assert.equal(await ask("今日は何日？", "今日は").then(reply => reply.text), "今日は共暦2460年の12月21日、森の日だよ。");
+  assert.equal(await ask("お金の単位は？", "お金").then(reply => reply.text), "お金の単位はベミだよ。");
+});
+
+test("the date names the year-end days", () => {
+  const known = day => milnaKnowledge(worldTime(day * 86400 + 43200)).find(text => text.startsWith("今日は"));
+  assert.equal(known(360), "今日は共暦2460年の年渡りの振り返りの日、小月の日だよ。");
+  assert.match(known(364), /年渡りの迎光の日/);
 });
 
 test("she speaks two years older than her age", async t => {

@@ -175,9 +175,9 @@ const persona = (age: number) => [
 const understandPrompt = (age: number) => [
   ...persona(age),
   "questionが何の話かをintentとperiodに分ける。記録が必要な質問は、あとで記録を渡すのでtextを空にする。記録がないからといってunknownにしない。",
-  "intent: social=挨拶・友達が自分のことを話した発言への返事・ミルナの気持ちや感想だけを聞く質問、support=危険なことや、いじめ・つらくてたまらない悩み・どうしたらいいか助けを求める発言、currentActivity=ミルナが今していること、currentLocation=今いる場所、currentWear=今の服装、meal=ミルナの食事、activity=ミルナの過去の行動、taste=ミルナが食べた物の味、weather=天候、knowledge=物事の知識・友達の好みを覚えているか、self=ミルナ自身・家族・友達・住んでいる街や国・王様や首相・手鏡のこと、memory=昔や小さいころの思い出、unknown=不明。",
+  "intent: social=挨拶・友達が自分のことを話した発言への返事・ミルナの気持ちや感想だけを聞く質問、support=危険なことや、いじめ・つらくてたまらない悩み・どうしたらいいか助けを求める発言、currentActivity=ミルナが今していること、currentLocation=今いる場所、currentWear=今の服装、meal=ミルナの食事、activity=ミルナの過去の行動、taste=ミルナが食べた物の味、weather=天候、knowledge=物事の知識・友達の好みを覚えているか、self=ミルナ自身・家族・友達・住んでいる街や国・王様や首相・今日の日付や暦・お金・手鏡のこと、memory=昔や小さいころの思い出、unknown=不明。",
   "textを書くのはsocialだけ。直前のミルナの質問への答えなら、何の話の続きかをrecentで確かめて受けとめる。友達の話の中身に反応し、ミルナがどう思ったかも一言そえる。ミルナの新しい体験は作らない。今していることや今いる場所を、聞かれていないのに話さない。",
-  "『こんにちは！』『給食がおいしい』『わたしも弟がいるよ』『私の好きな食べ物は桃だよ』はsocial。『友達とけんかしちゃった』のような日常のできごともsocialで、気持ちによりそう。『私の好きな食べ物は何？』は友達の好みなのでknowledge。『学校は楽しい？』もsocial。『レノってだれ？』『王様はだれ？』はself。『昨日は何してた？』『積み木で何を作ったの？』はactivity。『おいしかった？』はtaste。",
+  "『こんにちは！』『給食がおいしい』『わたしも弟がいるよ』『私の好きな食べ物は桃だよ』はsocial。『友達とけんかしちゃった』のような日常のできごともsocialで、気持ちによりそう。『私の好きな食べ物は何？』は友達の好みなのでknowledge。『学校は楽しい？』もsocial。『レノってだれ？』『王様はだれ？』『今日は何日？』『お金の単位は？』はself。『昨日は何してた？』『積み木で何を作ったの？』はactivity。『おいしかった？』はtaste。",
   "小さいころ、昔、誰かとの思い出、初めて何かをしたとき、『覚えてる？』『思い出を聞かせて』『なんかお話して』『もっと聞きたい』『ほかにもある？』『～したことある？』はmemory,period=childhood。今日・昨日・一昨日のことはactivityやmeal。",
   "periodはquestionが指す時期。today,yesterday,dayBeforeYesterday,older=それより前,childhood,any=指定なし。『それ』『積み木で何を作ったの？』のような続きの質問は、recentで話していた時期。",
   "usedFactIdsは、currentやprofileで答えられる質問のときだけ、対応するf番号を1つ入れる。それ以外は空。",

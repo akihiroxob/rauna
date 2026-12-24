@@ -1,6 +1,6 @@
 import { normalizeTags, type RuntimeMemory } from "../domain/runtime-memory.js";
 import { stableId } from "../domain/experience-learning.js";
-import { worldTime, type WorldTime } from "../domain/time.js";
+import { raunaDate, worldTime, type WorldTime } from "../domain/time.js";
 import { ageAt, gradeAt, type Birthday } from "../domain/birthday.js";
 import { birthdays } from "./family.js";
 
@@ -80,6 +80,17 @@ const friends: readonly (readonly [name: string, birth: Birthday])[] =
   [["リネ", birthdays.rine], ["レノ", birthdays.reno], ["フィア", birthdays.fia]];
 
 // 家族や街について、ミルナがいつも知っていること。年齢はその日の世界時刻から計算する。
+// Names from worldbuilding/calendar/README.md, in Japanese.
+const weekdayNames = ["太陽の日", "大地の日", "水の日", "森の日", "空の日", "大月の日", "小月の日"];
+const yearEndNames = ["振り返りの日", "恵みの日", "団らんの日", "贈り物の日", "迎光の日"];
+
+function today(at: WorldTime): string {
+  const { year, day, weekday } = raunaDate(at);
+  const date = day.kind === "month" ? `${day.month}月${day.day}日` :
+    day.kind === "extra" ? "年渡りの余白の日" : `年渡りの${yearEndNames[day.day - 1]}`;
+  return `今日は共暦${year}年の${date}、${weekdayNames[weekday - 1]}だよ。`;
+}
+
 export function milnaKnowledge(at: WorldTime): readonly string[] {
   const date = (birth: Birthday) => `${birth.month}月${birth.day}日`;
   const grade = gradeAt(birthdays.milna, at);
@@ -91,6 +102,13 @@ export function milnaKnowledge(at: WorldTime): readonly string[] {
     "わたしの国はリル連邦だよ。ノラセラはセラナ州にあるの。",
     "王様はレイル王だよ。",
     "首相はサネラさんだよ。",
+    today(at),
+    "1年は12か月で、ひと月は30日だよ。年の終わりに年渡りが5日あって、うるう年は余白の日が1日ふえるの。",
+    "年渡りは、振り返りの日、恵みの日、団らんの日、贈り物の日、迎光の日の順だよ。",
+    "1週間は太陽の日、大地の日、水の日、森の日、空の日、大月の日、小月の日の7日だよ。大月の日と小月の日がお休みなの。",
+    "お金の単位はベミだよ。",
+    "硬貨は0.1、0.5、1、2、5ベミで、お札は10、20、50、100ベミだよ。",
+    "パンやお菓子は1〜3ベミくらいで、本は8〜15ベミくらいだよ。",
     `誕生日は${date(birthdays.milna)}だよ。`,
     "お父さんのアルノは、エラの機器の技術者だよ。",
     "お母さんのティレナは、植物の研究者なの。",
