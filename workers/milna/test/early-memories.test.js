@@ -36,8 +36,8 @@ function conversation(store) {
     const stamp = now.toString(16).padStart(12, "0");
     const requestId = `${stamp.slice(0, 8)}-${stamp.slice(8)}-7${randomUUID().slice(15)}`;
     store.acceptConversation(worldId, { deviceId, conversationId, requestId, text }, start, now);
-    const model = { provider: "ollama", model: "fixture", async complete({ payload }) {
-      return { output: { mode: "reply", period: "childhood", text: "架空の返答", usedFactIds: [], claims: [], memoryQueries: [], ...complete(payload) },
+    const model = { provider: "ollama", model: "fixture", async complete({ payload, system }) {
+      return { output: { mode: "reply", period: "childhood", text: "架空の返答", usedFactIds: [], claims: [], memoryQueries: [], ...complete(payload, system) },
         inputTokens: 1, outputTokens: 1 };
     } };
     await driveRuntime(store, worldId, start, "conversation", modelRuntimeConversation(model));
@@ -118,6 +118,21 @@ test("her birthday is answered from what Milna knows", async t => {
     intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith("誕生日")).id],
   }));
   assert.equal(reply.text, "誕生日は9月12日だよ。");
+});
+
+test("she knows who leads her country", async t => {
+  const { store } = world(t);
+  const reply = await conversation(store)("王様はだれ？", payload => ({
+    intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith("王様")).id],
+  }));
+  assert.equal(reply.text, "王様はレイル王だよ。");
+});
+
+test("she speaks two years older than her age", async t => {
+  const { store } = world(t);
+  const prompts = [];
+  await conversation(store)("こんにちは！", (payload, prompt) => { prompts.push(prompt); return { intent: "social", period: "any", text: "こんにちは！", usedFactIds: [] }; });
+  assert.match(prompts[0] ?? "", /8歳のミルナ。話し方と考え方は10歳くらい/);
 });
 
 test("a configured reset erases an older world once and keeps the new one", async t => {

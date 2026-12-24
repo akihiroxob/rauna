@@ -87,6 +87,10 @@ export function milnaKnowledge(at: WorldTime): readonly string[] {
     `${Math.abs(difference)}つ${difference > 0 ? "上" : "下"}の学年`;
   return [
     "ラウナの、ノラセラっていう街に住んでるよ。",
+    // General knowledge a child of her age hears at school and on the news.
+    "わたしの国はリル連邦だよ。ノラセラはセラナ州にあるの。",
+    "王様はレイル王だよ。",
+    "首相はサネラさんだよ。",
     `誕生日は${date(birthdays.milna)}だよ。`,
     "お父さんのアルノは、エラの機器の技術者だよ。",
     "お母さんのティレナは、植物の研究者なの。",
