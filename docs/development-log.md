@@ -1064,4 +1064,4 @@ Mac の日本語合成音声を一時的なローカル Worker から実際の W
 - 祝日は学校も休みにした。共有の予定表と端末の部屋の表示では、長い休みと同じ扱いで、ミルナは家で過ごす。
 - ミルナの「知っていること」に、学校の長い休みと祝日の一覧を加えた。今日が祝日なら、今日の日付の答えに祝日の名前が入る。
 - 保存済みの世界には作ったときの予定表が残るので、`MILNA_RESET_BEFORE` を `2026-12-24T02:53:41Z` にして本番の Milna Worker をデプロイした（バージョン `3df4aacd`）。
-- `npm --prefix workers/milna test` は111件、`cargo test --locked --workspace` はすべて通った。`build_simulation.py --check` も通った。ファームウェアのビルドは通った。ESP32-S3 への書き込みはまだ。
+- `npm --prefix workers/milna test` は111件、`cargo test --locked --workspace` はすべて通った。`build_simulation.py --check` も通った。ファームウェアをビルドし、ESP32-S3 に書き込んだ。
