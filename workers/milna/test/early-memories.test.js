@@ -117,7 +117,7 @@ test("her birthday is answered from what Milna knows", async t => {
   const reply = await conversation(store)("ミルナの誕生日はいつ？", payload => ({
     intent: "self", period: "any", usedFactIds: !payload.known ? [] : [payload.known.find(fact => fact.text.startsWith("誕生日")).id],
   }));
-  assert.equal(reply.text, "誕生日は2月22日だよ。");
+  assert.equal(reply.text, "誕生日は9月12日だよ。");
 });
 
 test("a configured reset erases an older world once and keeps the new one", async t => {

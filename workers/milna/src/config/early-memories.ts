@@ -1,7 +1,7 @@
 import { normalizeTags, type RuntimeMemory } from "../domain/runtime-memory.js";
 import { stableId } from "../domain/experience-learning.js";
 import { worldTime, type WorldTime } from "../domain/time.js";
-import { ageAt, type Birthday } from "../domain/birthday.js";
+import { ageAt, gradeAt, type Birthday } from "../domain/birthday.js";
 import { birthdays } from "./family.js";
 
 // 採用済みの文。docs/milna-memories.md と一致することをテストで確かめる。
@@ -76,9 +76,15 @@ export function earlyMemories(agentId: string): RuntimeMemory[] {
   });
 }
 
+const friends: readonly (readonly [name: string, birth: Birthday])[] =
+  [["リネ", birthdays.rine], ["レノ", birthdays.reno], ["フィア", birthdays.fia]];
+
 // 家族や街について、ミルナがいつも知っていること。年齢はその日の世界時刻から計算する。
 export function milnaKnowledge(at: WorldTime): readonly string[] {
   const date = (birth: Birthday) => `${birth.month}月${birth.day}日`;
+  const grade = gradeAt(birthdays.milna, at);
+  const classmate = (difference: number) => difference === 0 ? "同じ学年" :
+    `${Math.abs(difference)}つ${difference > 0 ? "上" : "下"}の学年`;
   return [
     "ラウナの、ノラセラっていう街に住んでるよ。",
     `誕生日は${date(birthdays.milna)}だよ。`,
@@ -90,8 +96,7 @@ export function milnaKnowledge(at: WorldTime): readonly string[] {
     `お母さんの誕生日は${date(birthdays.tirena)}だよ。`,
     `ノルの誕生日は${date(birthdays.nol)}だよ。`,
     `エルナおばあちゃんの誕生日は${date(birthdays.elna)}だよ。`,
-    "リネとレノは、同じ学年の友達だよ。",
-    "フィアは、1つ上の学年の友達だよ。",
+    ...friends.map(([name, birth]) => `${name}は${classmate(gradeAt(birth, at) - grade)}の友達だよ。`),
     "学校までは歩いて8分、森の入口までは15分だよ。",
     "五日市は、5日ごとに開くんだよ。",
     "この手鏡がどこから来たのかは、わたしにもわからないの。",

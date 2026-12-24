@@ -320,6 +320,7 @@ function groundedText(intent: Intent, period: Period, facts: Fact[], context: Co
     if (!known) return;
     const answer = known.predicate === "name" ? `わたしは${known.value}だよ。` :
       known.predicate === "age" ? `${known.value}歳だよ。` :
+      known.predicate === "grade" ? `初等学校の${known.value}年生だよ。` :
       known.predicate === "favoriteFood" ? `${known.value}が好きだよ。` :
       known.predicate === "interests" ? `${known.value}が好きだよ。` :
       known.predicate === "personality" ? `わたしは${known.value}だよ。` : undefined;

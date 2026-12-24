@@ -22,3 +22,18 @@ export function ageAt(birth: Birthday, time: WorldTime): number {
   if (age < 0) throw new RangeError("Time before birth");
   return age;
 }
+
+/** 学校年度。第4月1日に始まり、翌年の第3月30日まで続く。年渡りと余白の日はその年の年度に入る。 */
+export function schoolYearAt(time: WorldTime): number {
+  const today = raunaDate(time);
+  return today.day.kind === "month" && today.day.month < 4 ? today.year - 1 : today.year;
+}
+
+/**
+ * 初等学校からの学年。年度の初日に6歳になっている子が1年生になり、第4月1日に1つ上がる。
+ * まだ入学していなければ0を返す。
+ */
+export function gradeAt(birth: Birthday, time: WorldTime): number {
+  const enters = birth.year + 6 + (birth.month > 4 || birth.month === 4 && birth.day > 1 ? 1 : 0);
+  return Math.max(0, schoolYearAt(time) - enters + 1);
+}
