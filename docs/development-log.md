@@ -1074,4 +1074,5 @@ Mac の日本語合成音声を一時的なローカル Worker から実際の W
 - 最初は会話の最初の発言を決まりで呼び名と読む形を試したが、「木のぼりしたよ」のような発言まで呼び名と取り違えたのでやめた。
 - `npm --prefix workers/milna test` は113件、`npm --prefix workers/line test` は8件、`cargo test --locked --workspace` はすべて通った。
 - LINE Worker（バージョン `5ef0abc9`）と Milna Worker（バージョン `ef67e32d`）をデプロイした。世界は作り直していない。ファームウェアをビルドし、ESP32-S3 に書き込んだ。
+- ESP32-S3 で初めて会う前に戻して試し、呼び名を答えると、ミルナがその呼び名で呼んだ。
 
