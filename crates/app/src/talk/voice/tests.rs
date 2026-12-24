@@ -9,6 +9,7 @@ const TIME: SystemTime = UNIX_EPOCH;
 struct Script {
     responses: Mutex<VecDeque<Option<(u16, &'static str)>>>,
     calls: Mutex<Vec<(String, bool)>>,
+    nicknames: Mutex<Vec<bool>>,
     seed: Mutex<u8>,
 }
 
@@ -17,6 +18,7 @@ impl Transport for Script {
         let mut calls = self.calls.lock().unwrap();
         calls.push((call.request, call.audio.is_some()));
         if let Some(audio) = call.audio {
+            self.nicknames.lock().unwrap().push(audio.nickname);
             assert_eq!(audio.recording.lock().unwrap().wav().len(), 44 + 3200);
             audio.uploaded.store(true, Ordering::Release);
         }
@@ -237,4 +239,20 @@ fn request_ids_carry_the_time_and_the_uuid_version() {
         api::send_key([0xff; 16]),
         "ffffffff-ffff-4fff-bfff-ffffffffffff"
     );
+}
+
+#[test]
+fn the_answer_to_the_nickname_question_is_marked_until_milna_replies() {
+    let mut line = Line::new(&[Some((202, HEARD)), Some((200, DONE)), Some((200, DONE))]);
+    line.voice.ask_nickname();
+    line.send();
+    assert_eq!(line.step(), Some(Update::Heard("こんにちは".into())));
+    assert!(!line.voice.take_named());
+    assert_eq!(line.step(), Some(Update::Reply("やっほー！".into())));
+    assert!(line.voice.take_named());
+    assert!(!line.voice.take_named());
+    // 次の発言には印を付けない。
+    line.send();
+    line.step();
+    assert_eq!(*line.script.nicknames.lock().unwrap(), [true, false]);
 }

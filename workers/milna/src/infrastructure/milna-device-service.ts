@@ -81,7 +81,8 @@ export class MilnaDeviceService extends WorkerEntrypoint<Env> {
       if (fixture === undefined && (!this.env.AI || !this.env.MILNA_WHISPER_MODEL)) return json({ code: "VOICE_UNAVAILABLE" }, 503);
       const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", wav)), byte => byte.toString(16).padStart(2,"0")).join("");
       const { deviceId, conversationId, requestId } = identity;
-      const started = await runtime.beginDeviceVoice({ deviceId, conversationId, requestId }, digest);
+      const asked = request.headers.get("X-Milna-Asked") === "nickname" ? { asked: "nickname" as const } : {};
+      const started = await runtime.beginDeviceVoice({ deviceId, conversationId, requestId, ...asked }, digest);
       if ("code" in started) return json(started, 409);
       if (started.lease) {
         if (!hasSignal(wav)) await runtime.failDeviceVoice(started.lease, "NO_SPEECH");

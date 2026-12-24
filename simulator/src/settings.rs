@@ -43,6 +43,25 @@ pub fn save(path: &Path, levels: Levels, wifi: bool) -> io::Result<()> {
     result
 }
 
+/// 初めて会ったときに聞いた呼び名を、まだ答えていないか。印のファイルで覚える。
+pub fn awaits_nickname(levels: &Path) -> bool {
+    levels.with_file_name("nickname").exists()
+}
+
+/// 会い終えたことと、呼び名の答えを待っているかを保存する。
+pub fn save_nickname_pending(levels: &Path, pending: bool) -> io::Result<()> {
+    save_met(levels, true)?;
+    let path = levels.with_file_name("nickname");
+    if pending {
+        std::fs::write(path, b"")
+    } else {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// ミルナと初めて会い終えたか。印のファイルがあるかで覚える。
 pub fn has_met(levels: &Path) -> bool {
     levels.with_file_name("met").exists()
@@ -51,6 +70,7 @@ pub fn has_met(levels: &Path) -> bool {
 pub fn save_met(levels: &Path, met: bool) -> io::Result<()> {
     let path = levels.with_file_name("met");
     if !met {
+        let _ = std::fs::remove_file(levels.with_file_name("nickname"));
         return match std::fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),

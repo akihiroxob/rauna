@@ -139,17 +139,17 @@ impl Credentials {
             let length = wav.len().to_string();
             // 文字起こしが済むまで応答が返らない。
             connection = Self::connection(TRANSCRIPTION_TIMEOUT)?;
-            connection.initiate_request(
-                Method::Post,
-                &url,
-                &[
-                    ("Authorization", &self.authorization),
-                    ("Content-Type", "audio/wav"),
-                    ("Content-Length", &length),
-                    ("X-Request-Id", &call.request),
-                    ("X-Conversation-Id", &audio.conversation),
-                ],
-            )?;
+            let mut headers = vec![
+                ("Authorization", self.authorization.as_str()),
+                ("Content-Type", "audio/wav"),
+                ("Content-Length", length.as_str()),
+                ("X-Request-Id", call.request.as_str()),
+                ("X-Conversation-Id", audio.conversation.as_str()),
+            ];
+            if audio.nickname {
+                headers.push(("X-Milna-Asked", "nickname"));
+            }
+            connection.initiate_request(Method::Post, &url, &headers)?;
             connection.write_all(wav)?;
             audio.uploaded.store(true, Ordering::Release);
         } else {

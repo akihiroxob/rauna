@@ -123,6 +123,11 @@ fn main() {
         Some((voice, (sync, history))) => (Some(voice), Some(sync), history),
         None => (None, None, Inbox::default()),
     };
+    if let (Some(voice), Some(store)) = (voice.as_mut(), &settings_store)
+        && settings::awaits_nickname(store).unwrap_or(false)
+    {
+        voice.ask_nickname();
+    }
     // 眠る前に送った発言。つながったら返事を尋ねる。
     let mut saved_voice = settings_store
         .as_ref()
@@ -358,11 +363,17 @@ fn main() {
                     nav.wifi_mut().reconnect();
                 }
                 nav.show(next);
-                if meeting.finish()
-                    && let Some(store) = &settings_store
-                    && let Err(error) = settings::save_met(&store.lock().unwrap(), true)
-                {
-                    println!("First meeting could not be saved: {error}");
+                if meeting.finish() {
+                    // 最後の言葉で呼び名を聞いたので、次の録音をその答えとして送る。
+                    if let Some(voice) = voice.as_mut() {
+                        voice.ask_nickname();
+                    }
+                    if let Some(store) = &settings_store
+                        && let Err(error) =
+                            settings::save_nickname_pending(&store.lock().unwrap(), true)
+                    {
+                        println!("First meeting could not be saved: {error}");
+                    }
                 }
             }
         } else if let Some(voice) = voice.as_mut() {
@@ -614,6 +625,12 @@ fn main() {
             || sending
             || sleep::power_button_pressed()
             || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake());
+        if voice.as_mut().is_some_and(Voice::take_named)
+            && let Some(store) = &settings_store
+            && let Err(error) = settings::save_nickname_pending(&store.lock().unwrap(), false)
+        {
+            println!("Nickname answer could not be saved: {error}");
+        }
         if forget && let Some(store) = &settings_store {
             let store = store.lock().unwrap();
             // 戻す前に話したことの返事は、初対面のあとに出さない。

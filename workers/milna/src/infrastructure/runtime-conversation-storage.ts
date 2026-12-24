@@ -3,6 +3,7 @@ import {
   type ConversationActivity, type ConversationInput, type ConversationMessage, type RuntimeReply,
 } from "../application/runtime-conversation.js";
 import { stableId } from "../domain/experience-learning.js";
+import { nicknameQuestion } from "../application/nickname.js";
 import { daySeconds, realTime, worldTime, type RealTime, type WorldTime } from "../domain/time.js";
 import type { Observation } from "../domain/belief.js";
 import { json, number, text, type Row } from "./runtime-sqlite-rows.js";
@@ -97,7 +98,11 @@ export interface TranscriptionLease {
   expiresAt: RealTime;
 }
 
-export interface VoiceIdentity { deviceId: string; conversationId: string; requestId: string }
+export interface VoiceIdentity {
+  deviceId: string; conversationId: string; requestId: string;
+  /** Set when the device asked this question just before the recording. */
+  asked?: "nickname";
+}
 
 // The audio adapter supplies the SHA-256 of the validated WAV. The database
 // stores only that digest and the request identity until text is available.
@@ -187,11 +192,20 @@ export function acceptTranscript(sql: SqlStorage, worldId: string, lease: Transc
   const at = worldTime(Math.max(desired, number(current, "simulated_to")));
   // Assign the effective input order at transcription acceptance, so a slow
   // ASR never inserts a turn before messages already accepted at that cursor.
-  const ingress = number(current, "next_ingress_order");
+  let ingress = number(current, "next_ingress_order");
+  const conversation = conversationScope(input.deviceId, input.conversationId);
+  if (voice.asked === "nickname") {
+    // The device spoke this question itself. Record it as Milna's words
+    // before the answer, so the conversation reads in the order it happened.
+    sql.exec(`INSERT INTO messages (id,agent_id,conversation_id,sender_id,direction,content,occurred_at,received_at,status,used_fact_ids_json,ingress_order)
+      VALUES (?,?,?,?,'outgoing',?,?,?,'accepted','[]',?)`,
+    stableId([lease.id, "asked"]), row.agent_id, conversation, row.agent_id, nicknameQuestion, at, now, ingress);
+    ingress++;
+  }
   const messageId = stableId([lease.id, "incoming"]);
   sql.exec(`INSERT INTO messages (id,agent_id,conversation_id,sender_id,direction,content,occurred_at,received_at,external_scope,external_id,status,ingress_order)
     VALUES (?,?,?,?,'incoming',?,?,?,?,?,'accepted',?)`,
-  messageId, row.agent_id, conversationScope(input.deviceId, input.conversationId), input.deviceId,
+  messageId, row.agent_id, conversation, input.deviceId,
   input.text, at, now, input.deviceId, input.requestId, ingress);
   sql.exec(`UPDATE pending_events SET occurred_at=?,ingress_order=?,payload_json=?,status='pending',stage='ready',
     attempt_count=0,processing_started_at=NULL,lease_until=NULL,expected_commit_id=NULL WHERE id=?`,

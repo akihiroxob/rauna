@@ -237,3 +237,46 @@ test("a question about what she has done is answered from her memories, not offh
     ? { intent: "social", text: "一度もないよ。" } : { memory: payload.memories.find(memory => memory.text.startsWith("レノとけんか")).id });
   assert.match(reply.text, /^レノとけんかした/);
 });
+
+test("the answer to the meeting question becomes her friend's nickname, and can be corrected", async t => {
+  const { store } = world(t);
+  const deviceId = randomUUID(), conversationId = randomUUID();
+  const id = () => {
+    const stamp = Date.now().toString(16).padStart(12, "0");
+    return `${stamp.slice(0, 8)}-${stamp.slice(8)}-7${randomUUID().slice(15)}`;
+  };
+  const seen = [];
+  const talk = async (text, output, asked) => {
+    const requestId = id();
+    const now = Date.now();
+    if (asked) {
+      const lease = store.beginTranscription(worldId, { deviceId, conversationId, requestId, asked: "nickname" }, "a".repeat(64), now);
+      store.acceptTranscript(worldId, lease, text, start, now + 1);
+    } else store.acceptConversation(worldId, { deviceId, conversationId, requestId, text }, start, now);
+    const model = { provider: "ollama", model: "fixture", async complete({ payload, system }) {
+      seen.push({ payload, system });
+      return { output: { period: "any", usedFactIds: [], claims: [], ...output }, inputTokens: 1, outputTokens: 1 };
+    } };
+    await driveRuntime(store, worldId, start, "conversation", modelRuntimeConversation(model));
+    return store.conversationResult(deviceId, requestId).reply;
+  };
+  const answer = await talk("りん", { intent: "social", text: "りんちゃん、よろしくね！",
+    claims: [{ subject: "相手", predicate: "呼び名", value: "りん", sourceSpan: "りん" }] }, true);
+  assert.equal(answer.text, "りんちゃん、よろしくね！");
+  // The model read the device's question just before the answer.
+  const asked = seen[0].payload.recent.at(-1);
+  assert.deepEqual([asked.kind, asked.text], ["outgoing", "ねえ、あなたのこと、なんてよんだらいい？"]);
+  await talk("こんにちは！", { intent: "social", text: "こんにちは！" });
+  assert.match(seen[1].system, /友達の呼び名は『りん』/);
+  await talk("ちがうよ、まるまるだよ", { intent: "social", text: "まるまるちゃん、よろしくね！",
+    claims: [{ subject: "相手", predicate: "名前", value: "まるまる", sourceSpan: "まるまる", correct: true }] });
+  await talk("こんにちは！", { intent: "social", text: "こんにちは！" });
+  assert.match(seen[3].system, /友達の呼び名は『まるまる』/);
+});
+
+test("words that are not a name are not kept as a nickname", async t => {
+  const { store } = world(t);
+  const reply = await conversation(store)("ないしょだよ。何が好き？", () => ({ intent: "social", text: "そっか！",
+    claims: [{ subject: "相手", predicate: "呼び名", value: "ないしょだよ。何が好き？", sourceSpan: "ないしょだよ。何が好き？" }] }));
+  assert.equal(reply.text.startsWith("そっか！"), true);
+});

@@ -102,6 +102,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut voice = client
         .clone()
         .map(|client| Voice::new(std::sync::Arc::new(client)));
+    if let Some(voice) = voice.as_mut()
+        && settings_path.as_deref().is_some_and(settings::awaits_nickname)
+    {
+        voice.ask_nickname();
+    }
     let mut sync = client.map(inbox_client::Sync::new);
     let mut inbox = if demo {
         rauna_app::inbox::demo_inbox()
@@ -182,6 +187,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let active = navigation.take_touched()
                 || talk.as_ref().is_some_and(|talk| talk.view.keeps_awake())
                 || sync.as_ref().is_some_and(inbox_client::Sync::is_sending);
+            if voice.as_mut().is_some_and(Voice::take_named)
+                && let Some(path) = &settings_path
+                && let Err(error) = settings::save_nickname_pending(path, false)
+            {
+                eprintln!("Nickname answer could not be saved: {error}");
+            }
             let forget = navigation.take_forget();
             if forget
                 && let Some(path) = &settings_path
@@ -314,11 +325,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let free = sync.as_ref().is_none_or(inbox_client::Sync::can_send);
             if let Some(next) = talk.update(release, online, voice.as_mut(), free, now) {
                 navigation.show(next);
-                if meeting.finish()
-                    && let Some(path) = &settings_path
-                    && let Err(error) = settings::save_met(path, true)
-                {
-                    eprintln!("First meeting could not be saved: {error}");
+                if meeting.finish() {
+                    // 最後の言葉で呼び名を聞いたので、次の録音をその答えとして送る。
+                    if let Some(voice) = voice.as_mut() {
+                        voice.ask_nickname();
+                    }
+                    if let Some(path) = &settings_path
+                        && let Err(error) = settings::save_nickname_pending(path, true)
+                    {
+                        eprintln!("First meeting could not be saved: {error}");
+                    }
                 }
             }
         }

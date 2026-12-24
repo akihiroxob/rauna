@@ -40,7 +40,7 @@ https://rauna-line.house-of-okayama.workers.dev
 
 ## 音声 API
 
-- POST `/v1/rauna/voice`。Content-Type は `audio/wav`、`X-Request-Id` は UUIDv7、`X-Conversation-Id` は UUIDv4。
+- POST `/v1/rauna/voice`。Content-Type は `audio/wav`、`X-Request-Id` は UUIDv7、`X-Conversation-Id` は UUIDv4。初めて会ったときに呼び名を聞いた直後の録音には `X-Milna-Asked: nickname` を付ける。Worker は質問の文を、答えの前のミルナの発言として記録する。
 - WAV は16kHz、モノラル、PCM16、最大15秒。標準44バイトヘッダーを含む最大480044バイト。
 - GET `/v1/rauna/voice/{requestId}` で処理状況・文字起こし・返答を取得する。再送は同じ送信 ID、会話 ID、音声を使う。
 

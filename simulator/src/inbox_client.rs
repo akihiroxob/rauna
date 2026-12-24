@@ -97,7 +97,8 @@ impl Client {
         let url = format!("{}{}", self.url, call.path());
         let response = if let Some(audio) = &call.audio {
             let mut recording = audio.recording.lock().unwrap();
-            self.agent
+            let request = self
+                .agent
                 .post(url)
                 .config()
                 .http_status_as_error(false)
@@ -106,8 +107,13 @@ impl Client {
                 .header("Authorization", &self.authorization)
                 .header("Content-Type", "audio/wav")
                 .header("X-Request-Id", &call.request)
-                .header("X-Conversation-Id", &audio.conversation)
-                .send(recording.wav())?
+                .header("X-Conversation-Id", &audio.conversation);
+            let request = if audio.nickname {
+                request.header("X-Milna-Asked", "nickname")
+            } else {
+                request
+            };
+            request.send(recording.wav())?
         } else {
             self.agent
                 .get(url)

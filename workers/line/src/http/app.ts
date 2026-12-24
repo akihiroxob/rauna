@@ -96,7 +96,7 @@ const forwardMilna = createMiddleware<WorkerEnv>(async context => {
   if (!service) return context.json({ code: "MILNA_UNAVAILABLE" }, 503);
   const url = new URL(context.req.url);
   const headers = new Headers({ "X-Rauna-Device-Id": context.var.deviceId });
-  for (const name of ["Content-Type", "X-Request-Id", "X-Conversation-Id"]) {
+  for (const name of ["Content-Type", "X-Request-Id", "X-Conversation-Id", "X-Milna-Asked"]) {
     const value = context.req.header(name);
     if (value) headers.set(name, value);
   }
