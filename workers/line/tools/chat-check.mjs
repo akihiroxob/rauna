@@ -66,7 +66,7 @@ const server = createServer(async (request, response) => {
 
 server.listen(port, "127.0.0.1", () => {
   console.log(`本番のミルナとの会話確認: http://127.0.0.1:${port}/`);
-  console.log(`接続先: ${new URL(origin).host}（会話はミルナの記憶に残ります）`);
+  console.log(`接続先: ${new URL(origin).host}（会話はトークンの端末にいるミルナの記憶に残ります）`);
 });
 
 const page = String.raw`<!doctype html>
@@ -103,7 +103,7 @@ const page = String.raw`<!doctype html>
     <h1>ミルナと話す<span class="badge">本番</span></h1>
     <span id="world">世界の様子を読み込んでいます…</span>
   </header>
-  <p class="note">端末と同じ世界のミルナと話します。話した内容はミルナの記憶に残り、Workers AI の無料枠も使います。端末の会話とは別の会話として扱います。</p>
+  <p class="note">トークンの端末にいるミルナと話します。世界は端末ごとに分かれます。話した内容はそのミルナの記憶に残り、Workers AI の無料枠も使います。</p>
   <section id="chat" aria-live="polite"></section>
   <div id="status"></div>
   <form id="ask">
