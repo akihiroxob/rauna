@@ -3,6 +3,7 @@ import { stableId } from "../domain/experience-learning.js";
 import { raunaDate, worldTime, type WorldTime } from "../domain/time.js";
 import { ageAt, gradeAt, type Birthday } from "../domain/birthday.js";
 import { birthdays } from "./family.js";
+import { holidayAt, sharedPlan } from "./shared-plan.js";
 
 // 採用済みの文。docs/milna-memories.md と一致することをテストで確かめる。
 // 初めて世界を作るときに Memory へ保存し、以後の記憶と同じ場所で扱う。
@@ -84,11 +85,15 @@ const friends: readonly (readonly [name: string, birth: Birthday])[] =
 const weekdayNames = ["太陽の日", "大地の日", "水の日", "森の日", "空の日", "大月の日", "小月の日"];
 const yearEndNames = ["振り返りの日", "恵みの日", "団らんの日", "贈り物の日", "迎光の日"];
 
+const span = ({ from, through }: { from: { month: number; day: number }; through: { month: number; day: number } }) =>
+  `${from.month}月${from.day}日${from.month === through.month && from.day === through.day ? "" : `から${through.day}日`}`;
+
 function today(at: WorldTime): string {
   const { year, day, weekday } = raunaDate(at);
   const date = day.kind === "month" ? `${day.month}月${day.day}日` :
     day.kind === "extra" ? "年渡りの余白の日" : `年渡りの${yearEndNames[day.day - 1]}`;
-  return `今日は共暦${year}年の${date}、${weekdayNames[weekday - 1]}だよ。`;
+  const holiday = holidayAt(at);
+  return `今日は共暦${year}年の${date}、${weekdayNames[weekday - 1]}${holiday ? `。${holiday}でお休みなの` : ""}だよ。`;
 }
 
 export function milnaKnowledge(at: WorldTime): readonly string[] {
@@ -106,6 +111,8 @@ export function milnaKnowledge(at: WorldTime): readonly string[] {
     "1年は12か月で、ひと月は30日だよ。年の終わりに年渡りが5日あって、うるう年は余白の日が1日ふえるの。",
     "年渡りは、振り返りの日、恵みの日、団らんの日、贈り物の日、迎光の日の順だよ。",
     "1週間は太陽の日、大地の日、水の日、森の日、空の日、大月の日、小月の日の7日だよ。大月の日と小月の日がお休みなの。",
+    "学校は夏休みが7月11日から8月10日、冬休みが12月21日から1月10日、春休みが3月21日から3月30日だよ。",
+    `祝日は${sharedPlan.holidays.map(holiday => `${holiday.name}（${span(holiday)}）`).join("、")}だよ。祝日は学校もお休みなの。`,
     "お金の単位はベミだよ。",
     "硬貨は0.1、0.5、1、2、5ベミで、お札は10、20、50、100ベミだよ。",
     "パンやお菓子は1〜3ベミくらいで、本は8〜15ベミくらいだよ。",

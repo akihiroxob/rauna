@@ -18,7 +18,7 @@ python3 tools/build_schedule.py
 ## 予定の引き方
 
 1. 日本時間の日付をラウナの暦に直す。[暦と表示](architecture/DECISIONS.md#暦と表示)
-2. 年渡り・余白の日と、`breaks` の期間は `schoolBreak` の予定を使う。期間は両端の日を含む。冬休みは年をまたぐ。
+2. 年渡り・余白の日と、`breaks` の期間は `schoolBreak` の予定を使う。期間は両端の日を含む。冬休みは年をまたぐ。`breaks` には長い休みのほか、祝日も入る。祝日の名前は `holidays` にある。
 3. それ以外は `weekdays` を使う。月曜が先頭で、日曜が末尾。
 4. `days` から選んだ1日のうち、`start` が現在の分以下で最も遅い予定が、いまの予定。
 

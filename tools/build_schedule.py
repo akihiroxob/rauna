@@ -119,6 +119,10 @@ def build_plan():
             {"id": period["id"], "from": period["from"], "through": period["through"]}
             for period in school["breaks"]
         ],
+        "holidays": [
+            {"id": holiday["id"], "name": holiday["name"], "from": holiday["from"], "through": holiday["through"]}
+            for holiday in school["public_holidays"]
+        ],
         "places": {place: places[EXAMPLE_CLASSROOM if place == CLASSROOM else place]["name"] for place in sorted(used)},
         "days": days,
     }

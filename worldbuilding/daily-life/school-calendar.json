@@ -10,6 +10,17 @@
     {"id":"winter","name":"冬休み","from":{"month":12,"day":21},"through":{"month":1,"day":10}},
     {"id":"spring","name":"春休み","from":{"month":3,"day":21},"through":{"month":3,"day":30}}
   ],
+  "public_holidays": [
+    {"id":"new-year","name":"年始めの日","from":{"month":1,"day":1},"through":{"month":1,"day":1},"about":"年渡りが明けた最初の日"},
+    {"id":"budding","name":"芽吹きの日","from":{"month":3,"day":15},"through":{"month":3,"day":15},"about":"春の訪れを祝い、木を植える"},
+    {"id":"young-leaves","name":"若葉の日","from":{"month":5,"day":5},"through":{"month":5,"day":5},"about":"子どもの成長を祝う"},
+    {"id":"founding","name":"建国の日","from":{"month":6,"day":10},"through":{"month":6,"day":10},"about":"共暦2280年のリル連邦憲法の制定を記念する"},
+    {"id":"waterside","name":"水辺の日","from":{"month":7,"day":20},"through":{"month":7,"day":20},"about":"川や海の恵みに感謝する"},
+    {"id":"ela","name":"エラの日","from":{"month":8,"day":22},"through":{"month":8,"day":22},"about":"エラ科学とエラ技術の歩みを記念する"},
+    {"id":"longevity","name":"長寿の日","from":{"month":9,"day":20},"through":{"month":9,"day":20},"about":"お年寄りを敬う"},
+    {"id":"harvest","name":"収穫祭","from":{"month":10,"day":15},"through":{"month":10,"day":16},"about":"秋の実りを祝う。広場に市が立つ"},
+    {"id":"books","name":"本の日","from":{"month":11,"day":3},"through":{"month":11,"day":3},"about":"学びと書物の日"}
+  ],
   "day_routines": {
     "school_day":"milna_school_day",
     "weekend":"milna_home_rest_day",

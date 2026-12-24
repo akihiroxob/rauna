@@ -17,21 +17,35 @@ export interface DailyPlan {
   weekdays: readonly string[];
   schoolBreak: string;
   breaks: readonly { from: { month: number; day: number }; through: { month: number; day: number } }[];
+  /** Public holidays. Schools close on them, so each is also in breaks. */
+  holidays: readonly { id: string; name: string; from: { month: number; day: number }; through: { month: number; day: number } }[];
   places: Readonly<Record<string, string>>;
   days: Readonly<Record<string, readonly PlanEvent[]>>;
 }
 
 export const sharedPlan: DailyPlan = planData;
 
+type Range = DailyPlan["breaks"][number];
+
+function within(range: Range, mmdd: number): boolean {
+  const from = range.from.month * 100 + range.from.day;
+  const through = range.through.month * 100 + range.through.day;
+  return from <= through ? mmdd >= from && mmdd <= through : mmdd >= from || mmdd <= through;
+}
+
 export function schoolBreakAt(at: WorldTime, plan = sharedPlan): boolean {
   const date = raunaDate(at);
   if (date.day.kind !== "month") return true;
   const mmdd = date.day.month * 100 + date.day.day;
-  return plan.breaks.some(range => {
-    const from = range.from.month * 100 + range.from.day;
-    const through = range.through.month * 100 + range.through.day;
-    return from <= through ? mmdd >= from && mmdd <= through : mmdd >= from || mmdd <= through;
-  });
+  return plan.breaks.some(range => within(range, mmdd));
+}
+
+/** The public holiday on this date, if any. */
+export function holidayAt(at: WorldTime, plan = sharedPlan): string | undefined {
+  const date = raunaDate(at);
+  if (date.day.kind !== "month") return undefined;
+  const mmdd = date.day.month * 100 + date.day.day;
+  return plan.holidays.find(range => within(range, mmdd))?.name;
 }
 
 // The shared plan names Milna's classroom without a grade. Her grade on that

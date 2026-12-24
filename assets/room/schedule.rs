@@ -5,7 +5,7 @@ use super::{
     Pastime::{self, Afternoon, Free, Reading, Studying},
 };
 
-pub(super) const VACATIONS: &[(u32, u32)] = &[(711, 810), (1221, 110), (321, 330)];
+pub(super) const VACATIONS: &[(u32, u32)] = &[(711, 810), (1221, 110), (321, 330), (101, 101), (315, 315), (505, 505), (610, 610), (720, 720), (822, 822), (920, 920), (1015, 1016), (1103, 1103)];
 
 pub(super) const SCHEDULES: [&[(u16, Occupancy, Clothes, Pastime)]; 8] = [
     &[

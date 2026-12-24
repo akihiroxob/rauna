@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import { plannedAt, schoolBreakAt } from "../.build/test/config/shared-plan.mjs";
+import { holidayAt, plannedAt, schoolBreakAt } from "../.build/test/config/shared-plan.mjs";
+import { milnaKnowledge } from "../.build/test/config/early-memories.mjs";
 import { deviceRuntimeSeed } from "../.build/test/application/runtime-config.mjs";
 import { initializeRuntime, advanceRuntime } from "../.build/test/application/simulation-runtime.mjs";
 import { scheduledSituation } from "../.build/test/application/scheduled-life.mjs";
@@ -160,4 +161,17 @@ test("current situation is grounded in execution and past meals are completed di
   assert.ok(day.activities.some(item => item.kind === "routine"));
   assert.ok(!day.activities.some(item => ["move", "grasp", "place", "rest", "weather"].includes(item.kind)));
   for (const key of ["profile", "known", "current", "state", "memories"]) assert.equal(day[key], undefined, key);
+});
+
+test("schools close on public holidays", () => {
+  // Day index 284 of 2026 is the 15th of the tenth month, the harvest festival.
+  const festival = 284 * day + 10 * 3600;
+  assert.equal(holidayAt(festival), "収穫祭");
+  assert.equal(holidayAt(festival + day), "収穫祭");
+  assert.equal(holidayAt(festival + 2 * day), undefined);
+  assert.equal(schoolBreakAt(festival), true);
+  assert.equal(plannedAt(festival).day, "milna_home_rest_day");
+  const known = text => milnaKnowledge(festival).find(item => item.startsWith(text));
+  assert.match(known("今日は"), /10月15日、.+の日。収穫祭でお休みなの/);
+  assert.match(known("祝日は"), /建国の日（6月10日）.*収穫祭（10月15日から16日）/);
 });
